@@ -148,7 +148,7 @@ describe('closing a chat from the buddy', () => {
     act(() => { seen.strip.onCloseSession('s1'); });
     expect(destroy()).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close session' })); });
-    expect(destroy()).toHaveBeenCalledWith('s1');
+    expect(destroy()).toHaveBeenCalledWith('s1', { userClose: true });
   });
 
   it('closes at once after "Don\'t show again"', async () => {
@@ -156,6 +156,6 @@ describe('closing a chat from the buddy', () => {
     window.localStorage.setItem(CLOSE_PROMPT_SUPPRESS_KEY, '1');
     await openBuddy();
     act(() => { seen.strip.onCloseSession('s1'); });
-    expect(destroy()).toHaveBeenCalledWith('s1');
+    expect(destroy()).toHaveBeenCalledWith('s1', { userClose: true });
   });
 });

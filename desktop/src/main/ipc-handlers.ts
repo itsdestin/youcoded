@@ -58,6 +58,8 @@ import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VI
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled, ownConversation } from './mesh/active';
 import { reopenOpenChats } from './reopen-open-chats';
+import { createReadState } from './read-state-wiring';
+import { chatKeysFor } from './ipc/session';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { makeMoveHost, signInForTakeover, type NewChatOwn } from './mesh-move-host';
 import { listPickerFolders } from './folders-service';
@@ -235,6 +237,9 @@ export function registerIpcHandlers(
   const movedAway = new Map<string, string>();
   const toldMoved = new Set<string>();
   if (remoteServer) remoteServer.handOverOf = (id) => movedAway.get(id);
+  /** The name the chat goes by, when it is not the session's own id. */
+  const chatNameOf = (sessionId: string): string | undefined => { const chat = opens.nameOf(sessionId); return chat && chat !== sessionId ? chat : undefined; };
+  if (remoteServer) remoteServer.chatNameOf = (id) => chatNameOf(id);
   // A visitor's terminal size goes back only while there is a window here to take it (a hidden one counts).
   if (remoteServer) remoteServer.hasOwnWindow = () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && windowRegistry?.getKind(w.webContents.id) !== 'buddy');
   runtime.fills.setExpireHandler((key, sessionId) => {
@@ -253,7 +258,11 @@ export function registerIpcHandlers(
   });
   const announceEnded = (sessionId: string, exitCode: number, ...resume: unknown[]): void => {
     const chatId = movedAway.get(sessionId);
-    if (chatId === undefined) return void sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
+    if (chatId === undefined) {
+      // WHY the chat's name too: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it.
+      const chat = chatNameOf(sessionId);
+      return void sendForSession(sessionId, IPC.SESSION_DESTROYED, chat ? [sessionId, exitCode, resume[0], chat] : [sessionId, exitCode, ...resume]);
+    }
     if (toldMoved.has(sessionId)) return;
     toldMoved.add(sessionId);
     publish(sessionId, IPC.SESSION_REPLACED, { oldId: sessionId, newId: '', chatId }, { windowArgs: [sessionId, '', chatId], everyPhone: true });
@@ -328,6 +337,12 @@ export function registerIpcHandlers(
     claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
     nativeContinue: (id) => runtime.nativeHost.continueTurn(id),
     chatgptStatus: () => runtime.chatgptAuth?.status() ?? null,
+    // The wait goes with the chat: its key is "<kind>:<conversation>", and the Mesh keeps the chat's own name for it.
+    share: (key, resetsAt) => {
+      const [kind, conversation] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+      const ui = activeMeshUi(); const chat = ui?.chatKeyFor(kind === 'claude' ? 'claude-code' : 'native', conversation);
+      if (ui && chat) void ui.setSetting(chat, 'limitWait', resetsAt === null ? '' : String(resetsAt)).catch((cause) => log('WARN', 'IPC', 'could not tell the other devices about the wait for the limit reset', { error: String(cause) }));
+    },
   });
   runtime.records.onScreenNeedChange((id) => { screens.refresh(id); limitResume.refresh(id); });
   onClosedChatInput((sessionId, chatId) => publish(sessionId, IPC.SESSION_LIVE, { sessionId, kind: 'mesh-needs-continue', chatId }));
@@ -577,11 +592,23 @@ export function registerIpcHandlers(
       } catch (cause) { log('WARN', 'IPC', 'could not list the project files that are not on this device', { error: String(cause) }); }
       checkWindow();
     }
+    // The thinking level of a built-in or Antigravity chat is the chat's own (Claude Code's went in at launch, above).
+    let ownEffort: string | undefined;
+    if (opts.resumeSessionId && sharesWithDevices(opts.provider) && !isClaudeCode(opts.provider)) {
+      ownEffort = (await chatModesOf(ownConversation(opts.resumeSessionId)).catch((): { effort?: string } => ({}) /* benign: it starts on the model's own */)).effort;
+      checkWindow();
+    }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     // The page's assistant (pages-finish step 3): a chat for a page gets its note and folder (page-assistant-session.ts).
     const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
     const info = sessionManager.createSession(opts);
     if (opts.conversationId && isClaudeCode(opts.provider)) chosenConversationIds.set(info.id, opts.conversationId);
+    // A chat that arrives with "Continue when my limit resets" armed goes on waiting here.
+    const ownChat = opts.resumeSessionId && sharesWithDevices(opts.provider) && opts.provider !== 'antigravity' ? activeMeshUi()?.chatKeyFor(meshKindOf(opts.provider), opts.resumeSessionId) : undefined;
+    if (ownChat) void activeMeshUi()?.settingsOf(ownChat).then(async (s) => {
+      const at = Number(s.limitWait || 0);
+      if (at > 0 && sessionManager.getSession(info.id)) await limitResume.carry(info.id, at);
+    }).catch((cause) => log('WARN', 'IPC', 'could not read the chat\'s wait for its limit reset', { error: String(cause) }));
     if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (isClaudeCode(info.provider)) {
@@ -644,7 +671,7 @@ export function registerIpcHandlers(
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          const resumed = await runtime.agy.resume(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ?? ownEffort ? { effort: opts.effort ?? ownEffort } : {}) });
           info.cwd = resumed.cwd; // the folder holding the saved chat (manager.ts), which may not be the one the Resume row passed
         } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
@@ -748,6 +775,7 @@ export function registerIpcHandlers(
           if (own?.mode && isNativeMode(own.mode)) await nativeHost.setStartMode(info.id, own.mode as NativePermissionMode);
           await nativeHost.create({ sessionId: info.id, cwd: info.cwd, binding: opts.binding, presetId: opts.preset });
         }
+        if (didResume && ownEffort) await nativeHost.setEffort(info.id, ownEffort);
         checkWindow();
         // The resolved preset id (a stored legacy id maps to the current one), for the badge and resume rows.
         info.harnessId = nativeHost.getHarnessId(info.id) ?? undefined;
@@ -1046,6 +1074,16 @@ export function registerIpcHandlers(
       remoteServer?.broadcast({ type: IPC.ATTENTION_CHIME, payload: {} });
     },
   });
+  const readState = createReadState({
+    mesh: activeMeshUi,
+    runningChat: (id) => meshHost()?.chatIdForSession(id) ?? null,
+    shownChat: async (id) => (await chatKeysFor(id)).meshChat,
+    summary: (id) => runtime.records.summary(id),
+    attention: runtime.replyAttention,
+  });
+  Object.assign(runtime.replyScreens, { marked: readState.marked, seen: readState.seen });
+  runtime.records.addSummaryListener(readState.summaryChanged);
+  sessionManager.on('session-exit', (id: string) => readState.closed(id, movedAway.has(id)));
   void runtime.replyAttention.start();
   // Input inside a page preview never reaches our page's listeners. Only our own windows count: the assistant drives
   // its Browser with the same events.
@@ -1874,6 +1912,7 @@ export function registerIpcHandlers(
     destroySession: async (sid, chat) => {
       trustDeclined.started(sid); // ended by the Mesh, not by the person: an unanswered trust question is not a "No" here
       movedAway.set(sid, chat ?? ''); toldMoved.delete(sid);
+      limitResume.movedAway(sid);
       try {
         const info = sessionManager.getSession(sid);
         if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error(WOULD_NOT_END);
@@ -1978,7 +2017,7 @@ export function registerIpcHandlers(
         const here = meshHost()?.sessionIdForChat(chat);
         // a tab running here keeps its own automatic name unless the chat had none under this id
         if (here && (how.renamed || how.adopted) && sessionManager.getSession(here)?.name !== title) { sendForSession(here, IPC.SESSION_RENAMED, [here, title]); broadcastRename(here, title); }
-      }, endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
+      }, endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus, movedAway.get(ended)); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
       publish(ended, IPC.SESSION_REPLACED, { oldId: ended, newId: focus, chatId: movedAway.get(ended) }, { everyPhone: true, windows: () => undefined }); } });
   }
   // Last: every door a start goes through is bound by now.

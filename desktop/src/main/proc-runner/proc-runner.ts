@@ -172,7 +172,7 @@ type ExecOpts = { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; maxBu
 
 async function execOutcome(file: string, args: string[], o: ExecOpts): Promise<{ r: RunOutcome; fail: (message: string, code: number | string | null, out: string | Buffer, err: string | Buffer) => never; cmd: string; maxBuffer: number }> {
   const maxBuffer = o.maxBuffer ?? 1024 * 1024;   // Node's own default
-  const r = await runProcess({ file, args, cwd: o.cwd, env: o.env as Record<string, string | undefined> | undefined, stdin: 'pipe', timeoutMs: o.timeout || undefined, killSignal: 'SIGTERM', maxStdout: maxBuffer, maxStderr: maxBuffer, stderrOverflow: 'kill' });
+  const r = await runProcess({ file, args, cwd: o.cwd, env: o.env as Record<string, string | undefined> | undefined, stdin: 'pipe', timeoutMs: o.timeout || undefined, killSignal: 'SIGTERM', maxStdout: maxBuffer, maxStderr: maxBuffer, stderrOverflow: 'kill', destroyPipes: true });   // as execFile: a program the child left behind must not hold the call open
   const cmd = [file, ...args].join(' ');
   const fail = (message: string, code: number | string | null, out: string | Buffer, err: string | Buffer): never => {
     const e = new ExecFileError(message); e.code = code; e.killed = r.killed !== null; e.signal = r.signal; e.stdout = out; e.stderr = err; e.cmd = cmd; throw e;

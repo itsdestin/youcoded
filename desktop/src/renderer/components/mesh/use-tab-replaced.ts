@@ -33,6 +33,8 @@ export function useTabReplaced({ registry, dispatch, inputBarRef, refill, endTab
   const swapping = useRef<string | null>(null);
   const showListRef = useRef(showList);
   showListRef.current = showList;
+  const refillRef = useRef(refill);
+  refillRef.current = refill;
 
   const settle = useCallback((id: string) => {
     const w = waiting.current.get(id);
@@ -70,6 +72,13 @@ export function useTabReplaced({ registry, dispatch, inputBarRef, refill, endTab
     return () => { window.claude.off('session:replaced', handler); for (const w of held.values()) clearTimeout(w.timer); };
   }, [registry, dispatch, swap]);
 
+  // A view that became the chat running here, under the same tab id: what the tab shows came from the view, so it is read again from this computer.
+  useEffect(() => window.claude.session.onWatchState?.((e: { sessionId: string; state: string }) => {
+    if (e.state !== 'closed' || !registry.has(e.sessionId)) return;
+    inputBarRef.current?.filesAreHere(e.sessionId);
+    refillRef.current(e.sessionId);
+  }), [registry, inputBarRef]);
+
   return {
     /** A session was announced. True: it takes a listed tab's place, so it must not come forward yet. */
     onCreated(info: { id: string; replacesTab?: string; draftChat?: string; chatId?: string; resumeSessionId?: string }): boolean {
@@ -83,7 +92,7 @@ export function useTabReplaced({ registry, dispatch, inputBarRef, refill, endTab
       return takesPlace;
     },
     /** A tab is ending, by any path. True: another tab is taking its place. */
-    onEnding(id: string, askingToClose: (fn: (c: string | null) => string | null) => void): boolean {
+    onEnding(id: string, askingToClose: (fn: (c: string | null) => string | null) => void, /** the chat's name, when the computer said it */ chat?: string): boolean {
       const replaced = swapping.current === id;
       settle(id);
       // A timer set before the tab went must not move or continue the chat the person just closed.
@@ -92,7 +101,7 @@ export function useTabReplaced({ registry, dispatch, inputBarRef, refill, endTab
       if (replaced || isWatchedChat(id)) askingToClose((c) => (c === id ? null : c));
       // Words still in a closing tab's box are the chat's, not the tab's.
       const session = registry.get().sessions.find((s) => s.id === id);
-      if (!replaced) keepDraftForChat(session?.chatId ?? session?.resumeSessionId, id);
+      if (!replaced) keepDraftForChat(chat ?? session?.chatId ?? session?.resumeSessionId, id);
       return replaced;
     },
     /** Closing a tab whose session already ended because the chat moved: it just goes, telling no other device. */

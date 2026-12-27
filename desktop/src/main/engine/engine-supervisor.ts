@@ -14,6 +14,7 @@ import { isFollowerPart } from '../../shared/gguf-split';
 import { renderPresetFile, writePresetFile, type ExternalPresetModel } from './model-presets';
 import { openEngineLog, type EngineLog } from './engine-log';
 import { slotField } from './slot-pins';
+import { scrubAppOnlyEnv } from '../child-env';
 
 /** Spawn settings from `~/.youcoded/config.json`, re-read at every spawn and idle check. */
 export interface EngineSpawnConfig {
@@ -623,7 +624,7 @@ export class EngineSupervisor extends EventEmitter {
       {
         // LLAMA_CACHE only affects llama-server's unused -hf downloads. LLAMA_API_KEY = --api-key; the router
         // passes it to model children (measured b10665).
-        env: { ...process.env, ...(this.opts.env ?? {}), LLAMA_CACHE: cfg.cacheDir, LLAMA_API_KEY: this.apiKey },
+        env: { ...scrubAppOnlyEnv({ ...process.env }), ...(this.opts.env ?? {}), LLAMA_CACHE: cfg.cacheDir, LLAMA_API_KEY: this.apiKey },
         stdio: ['ignore', 'pipe', 'pipe'],
       }
     );

@@ -133,7 +133,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
   const flagsAt: Record<string, number> = {};
   for (const name of [...byName.keys()].sort()) { const w = latest(c, byName.get(name) as number[])!; flags[name] = body<FlagBody>(w)!.on; flagsAt[name] = foldAt(c.list[w].entry.at); }
 
-  // settings: per field, the newest edit wins (what a later edit had seen first, then the later signed time, then the lower id); a 'sticky' field is true once any device said so.
+  // settings: per field, the newest edit wins (what a later edit had seen first, then the later signed time, then the lower id); a 'sticky' field is true once any device said so, a 'highest' one is the largest number written.
   // WHY an unfitting field is skipped: a `label` written under a project's key means nothing there, and must not be able to change what the project reads.
   const settings: Record<string, SettingValue> = {}; const settingsAt: Record<string, number> = {};
   const byField = new Map<string, number[]>();
@@ -145,6 +145,9 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
       settings[f] = yes.length > 0; settingsAt[f] = Math.min(...(yes.length > 0 ? yes : idx).map((i) => foldAt(c.list[i].entry.at)));
     } else if (SETTING_FIELDS[f].merge === 'union') {
       settings[f] = [...new Set(idx.flatMap((i) => tokensOf((c.list[i].body as SettingBody).value as string)))].sort().join(' '); settingsAt[f] = Math.max(...idx.map((i) => foldAt(c.list[i].entry.at)));
+    } else if (SETTING_FIELDS[f].merge === 'highest') {
+      const n = (i: number): number => Number((c.list[i].body as SettingBody).value) || 0;
+      const w = idx.reduce((a, b) => (n(b) > n(a) ? b : a)); settings[f] = (c.list[w].body as SettingBody).value as SettingValue; settingsAt[f] = foldAt(c.list[w].entry.at);
     } else { const w = latest(c, idx, true)!; settings[f] = body<SettingBody>(w)!.value as SettingValue; settingsAt[f] = foldAt(c.list[w].entry.at); }
   }
 

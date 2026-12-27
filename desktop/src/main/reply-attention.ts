@@ -62,6 +62,10 @@ export interface ReplyAttentionDeps {
   ended?(sessionId: string, kind: 'reply' | 'note' | 'question'): void;
   /** A computer window, or the buddy, now shows another chat. */
   moved?(): void;
+  /** This chat now waits unread (again): told to the person's other devices. */
+  marked?(sessionId: string, unseen: Unseen): void;
+  /** The person looks at this chat or has answered it. */
+  seen?(sessionId: string): void;
   /** Reads the saved record, by conversation id. */
   load(): Promise<SavedUnseen>;
   /** Something changed: save soon. */
@@ -131,6 +135,7 @@ export class ReplyAttention {
   notified(sessionId: string, label: string, silent = false): void { this.mark(sessionId, { at: this.now(), kind: 'note', label }, silent); }
   /** The person answered: the saved "Needs your answer" is over, seen or not. */
   answered(sessionId: string): void {
+    this.deps.seen?.(sessionId);
     if (this.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL) return;
     this.unseen.delete(this.deps.conversationOf(sessionId));
     this.deps.save();
@@ -167,7 +172,7 @@ export class ReplyAttention {
     if (facts.readable) {
       const waiting = this.unseenOf(sessionId);
       // No second chime for an unread reply, or a note that announced this ending. An earlier note gives way.
-      if (waiting?.kind === 'reply' || (waiting?.kind === 'note' && facts.announced)) return;
+      if (waiting?.kind === 'reply' || (waiting?.kind === 'note' && facts.announced)) { this.deps.marked?.(sessionId, { at: this.now(), kind: 'reply' }); return; }
       this.mark(sessionId, { at: this.now(), kind: 'reply' });
     } else if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
   }
@@ -187,11 +192,22 @@ export class ReplyAttention {
     this.screens.set(key, { door, id, sessionId: said.sessionId, front: said.front, inputAt: said.input ? now : prev?.inputAt ?? -Infinity });
     if (said.input && door === 'desktop') this.computerInputAt = now;
     this.markWatched();
+    if (said.front && said.sessionId && this.watchedNow().has(said.sessionId)) this.deps.seen?.(said.sessionId);
     if (door === 'desktop' && prev?.sessionId !== said.sessionId) this.deps.moved?.();
   }
 
   /** Somebody used one of this computer's windows, seen by main rather than reported by the page. */
   noteComputerInput(): void { this.computerInputAt = this.now(); this.markWatched(); }
+
+  /** Somebody here is looking at this conversation now. */
+  watches(conversation: string): boolean { return [...this.watchedNow()].some((id) => this.deps.conversationOf(id) === conversation); }
+
+  /** Read on another device: it no longer waits here either. */
+  readElsewhere(conversation: string): void {
+    if (!this.unseen.delete(conversation)) return;
+    this.deps.save();
+    for (const id of this.deps.sessionIds()) if (this.deps.conversationOf(id) === conversation) this.deps.reevaluate(id);
+  }
 
   /** The computer windows that say they show this chat. */
   screensShowing(sessionId: string): number[] {
@@ -223,6 +239,7 @@ export class ReplyAttention {
     this.unseen.set(conversation, unseen);
     this.trim();
     this.deps.save();
+    this.deps.marked?.(sessionId, unseen);
     if (silent || unseen.kind === 'failure') return; // amber is silent
     const now = this.now();
     if (now - this.lastChimeAt < SOUND_BURST_WINDOW_MS) return;

@@ -842,9 +842,9 @@ function AppInner() {
       if (info.provider === 'native') registry.askNativeMode(info.id);
     });
 
-    const onDestroyed = (id: string, exitCode: number = 0, focusSessionId?: string | null, resume?: EndedInfo['resume']): void => {
+    const onDestroyed = (id: string, exitCode: number = 0, focusSessionId?: string | null, resume?: EndedInfo['resume'], chat?: string): void => {
       forgetNativeStartup(id);
-      const replaced = tabs.onEnding(id, setClosePromptFor);
+      const replaced = tabs.onEnding(id, setClosePromptFor, chat);
       // It ended before its assistant was up: the message waiting for it was never sent, so its words go back in the box.
       const unsent = takeFirstMessage(id);
       if (unsent) { dispatch({ type: 'SEND_DISCARD', sessionId: id, sendId: unsent.sendId }); returnWords(id, unsent); }

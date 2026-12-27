@@ -10,11 +10,13 @@ import path from 'path';
 import { atomicWrite } from './atomic-write';
 import { reportFailure } from './report-failure';
 import { emitLocalRecordChange } from './conversations/record-changes';
+import { REASONING_LEVELS } from '../shared/reasoning-types';
 
 export interface ChatModes { effort?: string; fast?: boolean }
 // WHY beside them (2026-12-21): the chat's last permission mode on THIS device, because Claude Code writes none to its transcript when it is killed. Not part of ChatModes: screens never see it here.
 interface Entry extends ChatModes { mode?: string; modeAt?: number }
-export const EFFORT_VALUES = ['low', 'medium', 'high', 'max', 'auto'] as const;
+// Every level any assistant kind offers; Claude Code takes only LAUNCH_EFFORTS below.
+export const EFFORT_VALUES: readonly string[] = ['auto', 'off', ...REASONING_LEVELS];
 // Resolved per call (not at load): the home folder is a test's to redirect.
 const file = () => path.join(os.homedir(), '.claude', 'youcoded-chat-modes.json');
 // WHY a cap: every chat ever opened would otherwise stay in the file for good. The oldest entries go first; a chat that loses its entry simply starts from the device's last choice again.
@@ -22,7 +24,7 @@ const MAX_CHATS = 2000;
 
 const clean = (m: unknown): ChatModes => {
   const o = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
-  return { ...(typeof o.effort === 'string' && (EFFORT_VALUES as readonly string[]).includes(o.effort) ? { effort: o.effort } : {}), ...(typeof o.fast === 'boolean' ? { fast: o.fast } : {}) };
+  return { ...(typeof o.effort === 'string' && EFFORT_VALUES.includes(o.effort) ? { effort: o.effort } : {}), ...(typeof o.fast === 'boolean' ? { fast: o.fast } : {}) };
 };
 
 const cleanEntry = (m: unknown): Entry => {

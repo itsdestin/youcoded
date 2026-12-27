@@ -285,9 +285,9 @@ describe('a watch tab replaced by this device\u2019s own session of the chat', (
     rc.closeWatchesOf('native:s1', localId);
     return { sent, IPC };
   };
-  it('with its own id, the tab is closed for the window', async () => {
+  it('with its own id, the window is told the tab was replaced', async () => {
     const { sent, IPC } = await run('local-2');
-    expect(sent.map((x) => x[0])).toEqual([IPC.SESSION_DESTROYED]);
+    expect(sent.map((x) => x[0])).toEqual([IPC.SESSION_REPLACED]);
   });
   it('with the SAME id (a native chat), the tab stays and only stops being a watched one: an end-of-tab event would remove the local session\u2019s tab', async () => {
     const { sent, IPC } = await run('s1');
