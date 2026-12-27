@@ -1075,13 +1075,15 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     // WHY the pick is dropped only where the press ends: any other answer goes on, and `model-missing` is exactly what the pick answers
     if (why === 'signed-out' || why === 'claude-missing') { keepModelPick(p.fact.chatId, null); setMeshPrompt(null); setSignInStop(why); return; }
     if (why) { keepModelPick(p.fact.chatId, null); setMeshPrompt(null); reportContinueFailure({ reason: why as never }, 'ResumeBrowser.meshContinue'); return; }
-    const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }), {
+    const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }).catch(() => undefined /* the popup's failure line says it */), {
       flag: mine, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
       waiting: () => { if (!mine.stopped) setMeshPrompt((m) => m && { ...m, busy: true, waiting: true, failure: undefined }); },
     });
     if (r === 'stopped') return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setMeshPrompt(null); return; }
+    // a popup the person closed is not reopened to say it failed
+    if (!r?.ok && mine.stopped) return;
     // WHY the offer instead of the dead end: the chat can still continue here without its project
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ chatId: p.fact.chatId }); return; }
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
@@ -1149,6 +1151,8 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
       }).map((r) => {
         const f = r.mesh ? byId.get(r.mesh.sessionId) : undefined;
         if (!r.mesh || !f) return r;
+        // the same row when nothing about it changed, so a poke does not redraw every card
+        if (JSON.stringify({ ...f, transcriptHere: r.mesh.transcriptHere }) === JSON.stringify(r.mesh)) return r;
         // a row built from the mesh alone has no file, so its size is the chat's (the same number the bar uses)
         return { ...r, mesh: { ...f, transcriptHere: r.mesh.transcriptHere }, ...(r.mesh.transcriptHere === false ? { size: f.bytesTotal ?? f.bytesHere } : {}) };
       }));

@@ -594,5 +594,5 @@ export const sameProjectWords = {
 export const chatTroubleWords = {
   waiting: { line: 'Waiting', chip: 'Waiting' },
   stopped: { line: 'This chat has stopped syncing.', chip: 'Stopped syncing' },
-  unreadable: { line: "An older copy of this chat on this computer can't be read.", chip: "Part can't be read" },
+  unreadable: { get line() { return `An older copy of this chat on this ${deviceNoun()} can't be read.`; }, chip: "Part can't be read" },
 } as const;
