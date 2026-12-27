@@ -68,6 +68,7 @@ function world() {
   const handlers = new Map<string, (...a: any[]) => void>();
   const ipcMain: any = { handle: vi.fn(), on: vi.fn((ch: string, fn: any) => { handlers.set(ch, fn); }) };
   const sm: any = new EventEmitter();
+  sm.isShuttingDown = () => false;
   sm.createSession = vi.fn(); sm.destroySession = vi.fn(); sm.listSessions = vi.fn(() => []); sm.getSession = vi.fn();
   sm.sendInput = vi.fn(); sm.resizeSession = vi.fn(() => true);
   sm.ackOutput = vi.fn(); sm.bounceSize = vi.fn();

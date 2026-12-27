@@ -829,6 +829,8 @@ export class SessionManager extends EventEmitter {
     this.handoffStopping.delete(id);
     const session = this.sessions.get(id);
     if (!session) return false;
+    // WHY said first: the app ending a program is not the program ending itself (trust-declined.ts).
+    this.emit('session-destroying', id);
     // Native sessions (no worker) also emit session-exit.
     this.endSession(id, 0);
     if (session.worker) {

@@ -275,6 +275,8 @@ export function registerIpcHandlers(
 
   // The computer's one reading of a Claude Code session's live facts (permission mode, /model, /compact, clear).
   const trustDeclined = createTrustDeclined();
+  // WHY: closing the window or quitting on an unanswered trust question is not a "No": the chat must still reopen
+  sessionManager.on('session-destroying', (id: string) => trustDeclined.started(id));
   const liveFacts = new SessionLiveFacts({
     onPromptShown: (id, title) => { if (title === TRUST_PROMPT_TITLE) trustDeclined.asked(id); },
     publish,
