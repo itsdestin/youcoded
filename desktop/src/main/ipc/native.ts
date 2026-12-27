@@ -14,6 +14,9 @@ import { skillsDeps } from './skills';
 import { createHash } from 'crypto';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { controlled, forwarded, ifWatched, movingWords, watchFailureText } from './watched';
+import { chatKeysFor } from './session';
+import { setChatModes } from '../chat-modes';
+import { reportFailure } from '../report-failure';
 import { promptBlocks } from '../agy/attachments';
 import { activeMeshUi } from '../mesh/active';
 import { noteMilestone } from '../analytics-service';
@@ -150,6 +153,14 @@ async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessio
 /** Only text paths reach the host. */
 const textPaths = (attachments: unknown): string[] => (Array.isArray(attachments) ? attachments : []).filter((a): a is string => typeof a === 'string');
 
+/** The thinking level is the chat's own and goes with it to the other devices (chat-modes.ts). */
+async function keepEffort(sessionId: string, effort: string): Promise<void> {
+  try {
+    const k = await chatKeysFor(sessionId);
+    if (!k.watched) await setChatModes(k.conversationId, { effort }, k.meshChat);
+  } catch (cause) { reportFailure({ what: 'remember this chat\'s thinking level', cause, where: 'native.effort' }); }
+}
+
 export const nativeChannels: MainChannelDef[] = [
   // Answers {status:'sent'|'queued'|'failed'} for truthful bubbles; send() never throws.
   defineChannel({
@@ -267,6 +278,7 @@ export const nativeChannels: MainChannelDef[] = [
     name: IPC.NATIVE_SWITCH_MODEL, kind: 'handle', peerAllowed: true, scope: 'session',
     // the running device checks the model against ITS OWN list and does the switch; a refusal comes back as the picker's own "failed" answer (it never closes as if it changed)
     watched: forwarded(({ binding, summarize }: { sessionId: string; binding: unknown; summarize?: boolean }) => ({ binding, ...(summarize === undefined ? {} : { summarize }) }), (r) => ({ status: 'failed' as const, reason: 'error' as const, detail: watchFailureText(r) })),
+    holdWhileMoving: { answer: (to) => ({ status: 'failed' as const, reason: 'error' as const, detail: movingWords(to) }) },
     handler: async ({ sessionId, binding, summarize }, ctx) => {
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
@@ -275,7 +287,11 @@ export const nativeChannels: MainChannelDef[] = [
           const { effort, mode } = binding as { effort?: unknown; mode?: unknown };
           // WHY not native:set-permission-mode: that channel's word is recorded as the app's own `permissionMode`, where "auto" switches a check off.
           if (typeof mode === 'string' && mode) return await ctx.runtime.agy.setMode(sessionId, mode);
-          if (typeof effort === 'string' && effort) return await ctx.runtime.agy.setEffort(sessionId, effort);
+          if (typeof effort === 'string' && effort) {
+            const set = await ctx.runtime.agy.setEffort(sessionId, effort);
+            if (set.status === 'switched') await keepEffort(sessionId, effort);
+            return set;
+          }
           return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
         }
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
@@ -298,10 +314,13 @@ export const nativeChannels: MainChannelDef[] = [
   // Thinking effort for ONE chat; the host refuses unknown values.
   defineChannel({
     name: IPC.NATIVE_SET_EFFORT, kind: 'handle',
+    holdWhileMoving: { answer: (to) => ({ status: 'failed' as const, reason: 'error' as const, detail: movingWords(to) }) },
     handler: async ({ sessionId, effort }, ctx) => {
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
-        return await ctx.runtime.nativeHost.setEffort(sessionId, effort);
+        const set = await ctx.runtime.nativeHost.setEffort(sessionId, effort);
+        if (set.status === 'changed') await keepEffort(sessionId, String(effort));
+        return set;
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),

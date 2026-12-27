@@ -81,6 +81,6 @@ describe('a watched chat that moved to another computer', () => {
     const showing = rc.show(w.devs.watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
     host.watching.router.chatMoved('chat-1'); await settle(); await settle();
     expect(asked[0]?.[2]).toBe('run-1');
-    expect(sent.find((m) => m.channel === IPC.SESSION_DESTROYED)?.args).toEqual(['run-1', 0, 'run-9']);
+    expect(sent.find((m) => m.channel === IPC.SESSION_REPLACED)?.args.slice(0, 2)).toEqual(['run-1', 'run-9']);
   });
 });

@@ -577,6 +577,12 @@ export function registerIpcHandlers(
       } catch (cause) { log('WARN', 'IPC', 'could not list the project files that are not on this device', { error: String(cause) }); }
       checkWindow();
     }
+    // The thinking level of a built-in or Antigravity chat is the chat's own (Claude Code's went in at launch, above).
+    let ownEffort: string | undefined;
+    if (opts.resumeSessionId && sharesWithDevices(opts.provider) && !isClaudeCode(opts.provider)) {
+      ownEffort = (await chatModesOf(ownConversation(opts.resumeSessionId)).catch((): { effort?: string } => ({}) /* benign: it starts on the model's own */)).effort;
+      checkWindow();
+    }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     // The page's assistant (pages-finish step 3): a chat for a page gets its note and folder (page-assistant-session.ts).
     const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
@@ -644,7 +650,7 @@ export function registerIpcHandlers(
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          const resumed = await runtime.agy.resume(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ?? ownEffort ? { effort: opts.effort ?? ownEffort } : {}) });
           info.cwd = resumed.cwd; // the folder holding the saved chat (manager.ts), which may not be the one the Resume row passed
         } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
@@ -748,6 +754,7 @@ export function registerIpcHandlers(
           if (own?.mode && isNativeMode(own.mode)) await nativeHost.setStartMode(info.id, own.mode as NativePermissionMode);
           await nativeHost.create({ sessionId: info.id, cwd: info.cwd, binding: opts.binding, presetId: opts.preset });
         }
+        if (didResume && ownEffort) await nativeHost.setEffort(info.id, ownEffort);
         checkWindow();
         // The resolved preset id (a stored legacy id maps to the current one), for the badge and resume rows.
         info.harnessId = nativeHost.getHarnessId(info.id) ?? undefined;
@@ -1978,7 +1985,7 @@ export function registerIpcHandlers(
         const here = meshHost()?.sessionIdForChat(chat);
         // a tab running here keeps its own automatic name unless the chat had none under this id
         if (here && (how.renamed || how.adopted) && sessionManager.getSession(here)?.name !== title) { sendForSession(here, IPC.SESSION_RENAMED, [here, title]); broadcastRename(here, title); }
-      }, endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
+      }, endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus, movedAway.get(ended)); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
       publish(ended, IPC.SESSION_REPLACED, { oldId: ended, newId: focus, chatId: movedAway.get(ended) }, { everyPhone: true, windows: () => undefined }); } });
   }
   // Last: every door a start goes through is bound by now.

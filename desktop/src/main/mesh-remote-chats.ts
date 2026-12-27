@@ -170,10 +170,8 @@ function asTab<T>(value: T, from: string, to: string): T {
 /** What a phone is sent for one thing a window would be sent about a watched chat. */
 export function phoneMessages(channel: string, args: unknown[]): Array<{ type: string; payload: unknown }> {
   const [a, b, c] = args as [any, any, any];
-  // WHY nothing: a phone hears a hand-over from publish (ipc-handlers.ts endedInto); a second copy would be the same news twice
-  if (channel === IPC.SESSION_REPLACED) return [];
-  // WHY a named replacement is sent as a hand-over: a window reads the third value as the new tab; a phone reads it as the computer's focus, and would drop the chat off the screen
-  if (channel === IPC.SESSION_DESTROYED) return [{ type: channel, payload: { sessionId: a, exitCode: b, ...(c ? { handingOver: true } : {}) } }, ...(c ? [{ type: IPC.SESSION_REPLACED, payload: { oldId: a, newId: c } }] : [])];
+  if (channel === IPC.SESSION_REPLACED) return [{ type: channel, payload: { oldId: a, newId: b, ...(c ? { chatId: c } : {}) } }];
+  if (channel === IPC.SESSION_DESTROYED) return [{ type: channel, payload: { sessionId: a, exitCode: b } }];
   if (channel === IPC.SESSION_REFILL) return [{ type: channel, payload: { sessionId: a } }];
   if (channel === IPC.SESSION_RENAMED) return [{ type: channel, payload: { sessionId: a, name: b } }];
   if (channel === IPC.SESSION_META_CHANGED) return [{ type: channel, payload: { sessionId: a, ...b } }];
@@ -596,19 +594,23 @@ if (r.state === 'sent') {
     // WHY no end-of-tab event when the replacement has the SAME id (a native chat keeps one id on every device): the window has one tab under that id, now the local session's, and ending "the watch tab" removed it. It only stops being a watched one.
     // (`inDoubt`: a send the other device never confirmed is still said to be in doubt)
     if (focusSessionId === sessionId) { for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed', ...(e.unconfirmed.size > 0 ? { inDoubt: [...e.unconfirmed.values()].map((u) => u.sendId) } : {}) }]); return; }
-    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, focusSessionId ? [sessionId, 0, focusSessionId] : [sessionId, 0]);
+    // Replaced by the local session of the same chat (the same tab in place), or simply gone.
+    const chatId = this.#d.chatOfVersion?.(e.version) ?? undefined;
+    for (const w of e.windows) {
+      if (focusSessionId) this.#d.toWindow(w, IPC.SESSION_REPLACED, chatId ? [sessionId, focusSessionId, chatId] : [sessionId, focusSessionId]);
+      else this.#d.toWindow(w, IPC.SESSION_DESTROYED, [sessionId, 0]);
+    }
     // WHY said here too: a window's record of who runs a chat (watch-state.ts) outlives the tab. A built-in chat started here later has this same id and was still named after the other device. After the destroy, so no tab is refilled.
     if (!focusSessionId) for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed' }]);
   }
+  /** The window's own tab of a chat that moved away has ended; the chat now shows in `focusSessionId`. Phones hear it from publish (ipc-handlers.ts). */
+  endedInto(windowId: number, endedSessionId: string, focusSessionId: string, chatId?: string): void {
+    if (windowId !== PHONE_VIEW) this.#d.toWindow(windowId, IPC.SESSION_REPLACED, chatId ? [endedSessionId, focusSessionId, chatId] : [endedSessionId, focusSessionId]);
+  }
   /**
-   * This device now runs the chat itself: each watch tab of it is replaced by the local session `focusSessionId` (one chat, one tab). The window gets the close WITH that session named, so it keeps the same chat selected and
+   * This device now runs the chat itself: each watch tab of it is replaced by the local session `focusSessionId` (one chat, one tab). The window is told the old tab was replaced by that session, so it keeps the same chat selected and
    * carries what was typed in the old tab (renderer/state/swap-tab.ts). A tab with a send still unconfirmed is NOT closed: that message could not be carried, and two tabs is a loud, harmless state while a lost message is not.
    */
-  /** The window's own tab of a chat that moved away has ended (the hand-over); the chat now shows in `focusSessionId`. The same end-of-tab event a watch tab gets, with the new tab named: the window keeps the typed-but-unsent text (run 10). */
-  endedInto(windowId: number, endedSessionId: string, focusSessionId: string): void {
-    // WHY its own event (not a second session:destroyed with a third value): see IPC.SESSION_REPLACED
-    this.#d.toWindow(windowId, IPC.SESSION_REPLACED, [endedSessionId, focusSessionId]);
-  }
   closeWatchesOf(chatId: string, focusSessionId?: string): void {
     for (const e of [...this.#by.values()]) {
       if (this.#d.chatOfVersion?.(e.version) !== chatId) continue;
