@@ -5,6 +5,7 @@ beforeEach(()=>Object.defineProperty(window,'localStorage',{value:queueBrowserSt
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { pendingQueueSend } from '../src/renderer/state/pending-queue-send';
 import { announce } from '../src/renderer/utils/announce';
+import { setConnectionMode } from '../src/renderer/platform';
 vi.mock('../src/renderer/utils/announce',()=>({announce:vi.fn()}));
 afterEach(()=>{delete(window as any).claude;window.localStorage.clear();vi.mocked(announce).mockClear();});
 describe('host queued Claude submission',()=>{
@@ -147,6 +148,32 @@ describe('host queued Claude submission',()=>{
     expect(action.mock.calls.length).toBeGreaterThan(5);expect(action.mock.calls.every(([,a]:any)=>a.kind==='identity')).toBe(true);
    }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);}
   }finally{vi.useRealTimers();}
+ });
+ it('names a full disk, not Claude Code or the chat, when that is why a send failed, and gives the words back',async()=>{
+  const words="Your disk is full, so your message wasn't sent. Free up some space, then try again.";
+  const { RESTORE_UNSENT_EVENT }=await import('../src/renderer/state/submit-outgoing');
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});
+  const restored=vi.fn();window.addEventListener(RESTORE_UNSENT_EVENT,restored);
+  try{
+   // The conversation could not be linked.
+   (window as any).claude={session:{queue:{action:vi.fn(async()=>({status:'rejected',message:'x',retryable:true,reason:'disk-full'}))},sendInput:vi.fn()}};
+   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'one',content:'one',paths:[],dispatch:vi.fn()});
+   await vi.advanceTimersByTimeAsync(12000);
+   await vi.waitFor(()=>expect(restored).toHaveBeenCalledTimes(1));
+   // The message itself could not be saved.
+   (window as any).claude={session:{queue:{action:vi.fn(async(_sid:string,a:any)=>a.kind==='identity'?{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}}:{status:'rejected',message:'x',reason:'disk-full'})},sendInput:vi.fn()}};
+   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'two',content:'two',paths:[],dispatch:vi.fn()});
+   await vi.waitFor(()=>expect(restored).toHaveBeenCalledTimes(2));
+   expect(vi.mocked(announce).mock.calls).toEqual([[words],[words]]);
+  }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);vi.useRealTimers();}
+ });
+ it('on another device, says it is the computer whose disk is full',async()=>{
+  setConnectionMode('remote');
+  try{
+   (window as any).claude={session:{queue:{action:vi.fn(async()=>({status:'rejected',message:'x',reason:'disk-full'}))},sendInput:vi.fn()}};
+   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'x',content:'x',paths:[],dispatch:vi.fn()});
+   await vi.waitFor(()=>expect(announce).toHaveBeenCalledWith("The disk on your computer is full, so your message wasn't sent. Free up some space, then try again."));
+  }finally{setConnectionMode('local');}
  });
  it('an unreadable saved send never blocks later messages in the conversation',async()=>{
   window.localStorage.setItem('youcoded:pending-queue-send:s:broken','{not json');

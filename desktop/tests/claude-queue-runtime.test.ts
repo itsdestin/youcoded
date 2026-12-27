@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { ClaudeQueue } from '../src/main/claude-queue';
+import { ClaudeQueueStore } from '../src/main/claude-queue-store';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ClaudeQueueRuntime } from '../src/main/claude-queue-runtime';
@@ -301,6 +302,32 @@ describe('instance-owned Claude queue runtime', () => {
    expect(await runtime.action('s',{kind:'enqueue',queueId:id.identity.queueId,payload:{sendEpoch:id.identity.sendEpoch,sendId:'first',originalText:'hi',attachments:[],displayContent:'hi'}})).toMatchObject({status:'queued'});
    expect(bind.mock.calls.length).toBe(2);void original;
   }finally{bind.mockRestore();await runtime.close();}
+ });
+ it('says the disk is full when that is why the conversation could not be linked, and stops saying so once it links',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'queue-runtime-'));roots.push(root);
+  const bridge=Object.assign(new EventEmitter(),{attachQueueTransport:vi.fn(),setQueueInitializer:vi.fn(),isReady:():boolean=>true,executeQueueClear:vi.fn()});
+  const manager={getSession:()=>({id:'s',cwd:root,provider:'claude'}),sendInput:vi.fn(()=>true),queueWorkerCommand:vi.fn(async()=>({status:'revoked'}))};
+  const runtime=new ClaudeQueueRuntime({userDataRoot:()=>root,bridge:bridge as any,manager:manager as any,inputSafe:()=>false,working:()=>false,publish:vi.fn(),noteSend:vi.fn()});
+  const full=()=>Object.assign(Error('ENOSPC: no space left on device, mkdir'),{code:'ENOSPC'});
+  const bind=vi.spyOn(ClaudeQueue.prototype,'bind').mockRejectedValueOnce(full()).mockRejectedValueOnce(full()).mockRejectedValueOnce(Error('disk busy'));
+  try{
+   bridge.emit('native-ready','s','inc');bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null});
+   await vi.waitFor(()=>expect(bind).toHaveBeenCalledTimes(1));
+   expect(await runtime.action('s',{kind:'identity'})).toMatchObject({status:'rejected',retryable:true,reason:'disk-full'});
+   // A later failure for another cause must not keep blaming the disk.
+   const other=await runtime.action('s',{kind:'identity'});expect(other).toMatchObject({status:'rejected',retryable:true});expect(other).not.toHaveProperty('reason');
+   expect((await runtime.action('s',{kind:'identity'})).status).toBe('identity');
+  }finally{bind.mockRestore();await runtime.close();}
+ });
+ it('says the disk is full when that is why a message could not be saved, and only then',async()=>{
+  const f=await fixture();const id=await f.runtime.action('s',{kind:'identity'});if(id.status!=='identity')throw Error('identity');
+  const send=(sendId:string)=>f.runtime.action('s',{kind:'enqueue',queueId:id.identity.queueId,payload:{sendEpoch:id.identity.sendEpoch,sendId,originalText:'hi',attachments:[],displayContent:'hi'}});
+  const save=vi.spyOn(ClaudeQueueStore.prototype,'save').mockRejectedValueOnce(Object.assign(Error('ENOSPC: no space left on device, rename'),{code:'ENOSPC'})).mockRejectedValueOnce(Object.assign(Error('EIO: i/o error'),{code:'EIO'}));
+  try{
+   expect(await send('a')).toMatchObject({status:'rejected',reason:'disk-full'});
+   const other=await send('b');expect(other.status).toBe('rejected');expect(other).not.toHaveProperty('reason');
+   expect(await send('c')).toMatchObject({status:'queued'});
+  }finally{save.mockRestore();await f.runtime.close();}
  });
  it('keeps sending after the helper inside Claude Code introduces itself again',async()=>{
   const f=await fixture();const before=await f.runtime.action('s',{kind:'identity'});if(before.status!=='identity')throw Error('identity');

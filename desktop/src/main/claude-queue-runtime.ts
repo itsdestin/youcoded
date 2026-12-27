@@ -38,7 +38,9 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
-interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; observed?: string; clearing?: boolean; transitioning?: boolean }
+interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; observed?: string; clearing?: boolean; transitioning?: boolean; /** Why the last attempt to link failed. */ linkError?: unknown }
+/** The refusal's cause when the disk would not take the write (ENOSPC), else nothing. */
+const diskFull = (error: unknown): { reason?: 'disk-full' } => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOSPC' ? { reason: 'disk-full' } : {};
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
@@ -84,6 +86,7 @@ export class ClaudeQueueRuntime {
     // Only with a link: marking a failed FIRST link "transitioning" fails every later send. An unlinked chat is
     // retried by the next state report or send.
     if (b.queueId) b.transitioning = true;
+    b.linkError = error;
     this.note(id, 'Queue link failed', error);
    });
   };
@@ -256,8 +259,8 @@ export class ClaudeQueueRuntime {
   try {
    await b.ready;
    // A send retries a failed first link: the helper's next state report only comes after a turn, which needs the link.
-   if (!b.queueId && b.seenConversationId) { const conversationId = b.seenConversationId; b.ready = b.ready.then(() => this.link(id, b, conversationId)).catch(error => this.note(id, 'Queue link failed', error)); await b.ready; }
-   if (!b.queueId) { this.note(id, 'Conversation queue not linked yet'); return { status: 'rejected', message: 'Conversation queue is still starting.', retryable: true }; }
+   if (!b.queueId && b.seenConversationId) { const conversationId = b.seenConversationId; b.ready = b.ready.then(() => this.link(id, b, conversationId)).catch(error => { b.linkError = error; this.note(id, 'Queue link failed', error); }); await b.ready; }
+   if (!b.queueId) { this.note(id, 'Conversation queue not linked yet'); return { status: 'rejected', message: 'Conversation queue is still starting.', retryable: true, ...diskFull(b.linkError) }; }
    const { queue, transport } = await this.get(); const root = b.queueId;
    let snapshot=queue.snapshot(root);
    // Only a NEW deliberate identity lookup may roll a fully drained history. Enqueue retries retain their captured epoch.
@@ -327,7 +330,7 @@ export class ClaudeQueueRuntime {
     }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
-  } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
+  } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.', ...diskFull(error) }; }
  }
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
