@@ -49,9 +49,7 @@ describe('youcoded:resume-here', () => {
     let done!: Promise<boolean>;
     await act(async () => { done = resumeHere(two, tab); await vi.waitFor(() => expect(tabs().length).toBe(2)); });
     const inStrip = () => [...document.querySelectorAll('[data-session-id]')].map((e) => e.getAttribute('data-session-id'));
-    const made = tabs().find((t) => t !== tab)!;
-    expect(made).toBeTruthy();
-    expect(inStrip()).not.toContain(tab);
+    await waitFor(() => { expect(tabs().find((t) => t !== tab)).toBeTruthy(); expect(inStrip()).not.toContain(tab); });
     await act(async () => { answer({ ok: false, failure: { reason: 'cannot-start', here: true } }); await done; });
     await waitFor(() => expect(inStrip()).toContain(tab));
   });

@@ -16,7 +16,7 @@ import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type 
 // Fixed step lists: each must keep every promise (the first three fail when their old fix is switched off).
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
-const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe' | 'restart', d = -1, settle = true): Step => ({ k, d, settle });
+const step = (k: 'finish' | 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe' | 'restart', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
   ['a start cut off by a restart does not end the tab the new run of the app opened', seq(3, [move(0, 1, 'slow-start'), step('say'), step('say', 1), step('say', 2), step('restart'), step('continue', 1), step('say', 1), step('continue', 0)])],
@@ -81,6 +81,13 @@ const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(en
 describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
     for (const [name, one] of KEPT) for (const kind of ['claude', 'native'] as const) it(`${name} (${kind} chat)`, async () => { await run({ ...one, kind }, env.TRACEK ? say : undefined); }, 120_000);
+    // B had an older copy open from before linking, the chat's computer is removed, and a reply is being written in that copy when the chat is moved onto B
+    for (const kind of ['claude', 'native'] as const) it(`a move onto a copy still writing a reply waits for the reply, then goes through, and the reply is kept (${kind} chat)`, async () => {
+      const seen: string[] = [];
+      await run({ ...seq(3, [step('remove'), step('begin', 0, false), move(1, 0), step('finish', 0), move(1, 0)]), both: 'less', kind }, (l) => { seen.push(l); });
+      // (`reply-running` is the answer the move window waits on: pending-move.ts presses again until the reply has ended)
+      expect(seen.filter((l) => l.includes('->')).map((l) => l.trim()).slice(0, 2)).toEqual(['-> {"ok":false,"reason":"reply-running"}', '-> {"ok":true}']);
+    }, 120_000);
     for (const kind of ['claude', 'native'] as const) it(`the window that pressed "Continue here" gets the program the hand-over started, not a second one (${kind} chat)`, async () => {
       const seen: string[] = [];
       await run({ ...seq(2, [step('say'), step('continue', 1), step('say', 1)]), kind }, (l) => { seen.push(l); });
