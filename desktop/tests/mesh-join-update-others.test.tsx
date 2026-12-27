@@ -9,6 +9,7 @@ const device = (name: string, ageDays: number, self = false) => ({ id: name, nam
 const rig = (devices: ReturnType<typeof device>[], paired: string[] = []) => {
   (window as any).claude = { mesh: { state: async () => ({ on: true, devices: paired.map((name) => ({ name })) }) }, syncSpaces: { listDevices: async () => devices } };
 };
+const bar = () => document.querySelector('[data-update-others]');
 const flush = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 
 beforeEach(() => {
@@ -21,15 +22,16 @@ describe('the bar about devices still to update', () => {
   it('names the others seen in the last 60 days that are not paired, until dismissed', async () => {
     rig([device('Here', 0, true), device('Laptop', 1), device('Phone', 2), device('Old', 90), device('Desk', 3)], ['desk']);
     render(<UpdateOthersBar />); await flush();
-    expect(screen.getByText('Also update YouCoded on Laptop and Phone. Chats and files sync again once they are updated and paired.')).toBeTruthy();
+    const named = bar()!.textContent!;
+    expect(['Laptop', 'Phone', 'Old', 'Desk', 'Here'].filter((n) => named.includes(n))).toEqual(['Laptop', 'Phone']);
     act(() => screen.getByRole('button', { name: 'Dismiss' }).click());
-    expect(screen.queryByText(/Also update/)).toBeNull();
+    expect(bar()).toBeNull();
     cleanup(); render(<UpdateOthersBar />); await flush();
-    expect(screen.queryByText(/Also update/)).toBeNull();
+    expect(bar()).toBeNull();
   });
   it('says nothing to someone with one device, or when every other one is paired', async () => {
     rig([device('Here', 0, true), device('Laptop', 1)], ['Laptop']);
     render(<UpdateOthersBar />); await flush();
-    expect(screen.queryByText(/Also update/)).toBeNull();
+    expect(bar()).toBeNull();
   });
 });
