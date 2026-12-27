@@ -94,4 +94,49 @@ describe('devices that rebuilt their history', () => {
     W.tick += 100; expect(A.waitsForRebuild(B, tip)).toBe(true);                         // 400 s online
     W.tick += 200; expect(A.waitsForRebuild(B, tip)).toBe(false);                        // past ten minutes online: a divergence
   }, 120_000);
+
+  // WHY the higher-numbered first: the lower one goes first, and it must learn that the other is rebuilding although that one only waits
+  it.each([['two', ['A', 'B'], ['B', 'A']], ['three', ['A', 'B', 'C'], ['C', 'B', 'A']]])('%s devices all rebuilt while none was connected, the highest-numbered on first: they still join', async (_n, names, order) => {
+    const w = new FilesWorld(names); await w.all();
+    w.write('A', 'shared.txt', 's\n'); await settle(w);
+    for (const n of names) w.offline.add(n);
+    for (const n of names) await loseAndRebuild(w, n);
+    w.write(order[0], 'own.txt', 'own\n');
+    for (let i = 0; i < 3; i++) await w.step({});
+    w.queue = [];
+    for (const n of order) { w.offline.delete(n); await w.devs.get(n)!.project.hello(); for (let i = 0; i < 4; i++) await w.step({}); }
+    await settle(w);
+    for (const n of names) expect([w.read(n, 'own.txt'), w.read(n, 'shared.txt')], n).toEqual(['own\n', 's\n']);
+    noDiverged(w, names);
+    // "your history is being rebuilt" goes once the others' word that they were rebuilding has run out (ten minutes)
+    for (let i = 0; i < 320; i++) await w.step({});
+    for (const n of names) expect((await w.devs.get(n)!.project.status()).attention.map((a) => a.reason), n).not.toContain('history-rebuilt');
+  }, 600_000);
+
+  it.each([['A', 'B'], ['B', 'A']])('two rebuilt devices that heard each other and were both restarted (%s first) still join', async (first, second) => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'shared.txt', 's\n'); await settle(w);
+    await loseAndRebuild(w, 'A'); await loseAndRebuild(w, 'B'); w.write('B', 'own.txt', 'own\n');
+    await w.step({}); await w.step({});
+    w.queue = [];
+    await w.device(first); await w.device(second);
+    await settle(w);
+    for (const n of ['A', 'B']) expect(w.read(n, 'own.txt'), n).toBe('own\n');
+    noDiverged(w, ['A', 'B']);
+  }, 600_000);
+
+  // (today's behaviour: its history and theirs share nothing, so the person is asked; nothing of its files is touched meanwhile)
+  it('a third device with its old history, away while the two rebuilt ones joined, is asked whether it is the same project', async () => {
+    const w = new FilesWorld(['A', 'B', 'C']); await w.all();
+    w.write('A', 'shared.txt', 's\n'); await settle(w);
+    w.offline.add('C');
+    await loseAndRebuild(w, 'A'); await loseAndRebuild(w, 'B'); w.write('B', 'own.txt', 'own\n');
+    await w.device('B');
+    for (let i = 0; i < 40; i++) await w.step({ only: ['A', 'B'] });
+    w.offline.delete('C'); await w.devs.get('C')!.project.hello();
+    for (let i = 0; i < 40; i++) await w.step({});
+    expect(w.events('C').map((e) => e.type)).toContain('diverged');
+    expect(w.read('C', 'shared.txt')).toBe('s\n');
+    expect(w.read('A', 'own.txt')).toBe('own\n');
+  }, 600_000);
 });
