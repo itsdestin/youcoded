@@ -117,6 +117,7 @@ describe('pairing a box with no screen', () => {
     expect(out).toContain('That code does not look right. Check it and try again.');
     expect(out.join('\n')).not.toContain(code);                                                      // the typed code is never echoed
     expect(await pairWithoutScreen(serviceTarget(box), typist([], []))).toBe('already-in-a-set');     // a box that now has other devices in its set
+    expect(await serviceTarget(box).join(code)).toEqual({ ok: false, error: 'already-in-a-set' });   // asked directly, without the command line's look first
   });
 
   it('a declined pairing ends as failed with a fixed phrase; already in a set and cancelled are told apart', async () => {
