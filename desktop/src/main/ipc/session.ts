@@ -43,7 +43,7 @@ import { forwarded, ifWatched, meshMoveHold, movingWords, watchFailureText } fro
 /** A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not. */
 const isSubmittedLine = (text: unknown): boolean => typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text);
 export { meshMoveHold, movingWords };
-import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
+import { meshHost, notifyAfterExit, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 import { isVisit, withMeshChats } from '../mesh-lists';
@@ -169,6 +169,8 @@ async function closeSession(sessionId: string, userClose: boolean, only?: 'view'
   // WHY noted now and not after the program has ended: a move under way for this chat must find the close before it decides anything, and a program can be slow to end.
   const told = ui && chat && instance ? ui.userClosedChat(chat, instance, said).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' })) : null;
   const closed = await ending;
+  // a chat whose program had already ended has no exit left to say it: a watching device drops its tab too
+  if (userClose && !watched) notifyAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode: 0 } });
   // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
   log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);
   await told;
