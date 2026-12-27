@@ -28,6 +28,9 @@ export interface Rig {
   settle: () => Promise<void>;
   /** Hook events and transcript events, as the core feeds them to the record. */
   note: (type: string, payload: unknown) => void;
+  /** A busy computer: output handed over from here on is not taken in until `parse()`, while timers keep firing. */
+  holdParsing: () => void;
+  parse: () => void;
   /** How many times the screens told the queue that input became safe. */
   wakes: () => number;
 }
@@ -38,6 +41,7 @@ export function makeRig(opts: { started?: boolean; claude?: boolean } = {}): Rig
   records.begin(S);
   let parsing = 0;
   let current: Terminal | null = null;
+  let held: Array<() => void> | null = null;
   let created = 0;
   const sent: any[] = [];
   const publish = createPublish({
@@ -60,7 +64,10 @@ export function makeRig(opts: { started?: boolean; claude?: boolean } = {}): Rig
       current = term; created++;
       return {
         get rows() { return term.rows; }, get buffer() { return term.buffer; },
-        write: (d: string, cb?: () => void) => { parsing++; term.write(d, () => { parsing--; cb?.(); }); },
+        write: (d: string, cb?: () => void) => {
+          const go = () => { parsing++; term.write(d, () => { parsing--; cb?.(); }); };
+          if (held) held.push(go); else go();
+        },
         resize: (c: number, r: number) => term.resize(c, r),
         dispose: () => { if (current === term) current = null; term.dispose(); },
       } as unknown as ScreenTerminal;
@@ -91,6 +98,8 @@ export function makeRig(opts: { started?: boolean; claude?: boolean } = {}): Rig
     now: () => t,
     output: (data) => { screens.noteOutput(S, data); },
     advance, settle,
+    holdParsing: () => { held = []; },
+    parse: () => { const all = held ?? []; held = null; for (const go of all) go(); },
     note: (type, payload) => { records.note(S, type, payload); },
     wakes: () => wakes,
   };

@@ -269,6 +269,9 @@ export class SessionScreens {
       s.pending--;
       if (s.pending > 0) return;
       if (s.tickWhenReady) { s.tickWhenReady = false; this.tick(sessionId); }
+      // WHY again: on a busy computer the look set up when the text arrived can run before it is taken in. A question prints once and
+      // then stands still, so without this nothing ever reads it: no card, and messages pass as if Claude were listening.
+      this.scheduleScan(sessionId, s);
       for (const notify of [...(this.queueWaiters.get(sessionId) ?? [])]) notify();
       for (const wake of [...(this.updateWaiters.get(sessionId) ?? [])]) wake();
       // No safety check here: the receiver makes it, and only when a message could move (reading the screen per chunk is not free).

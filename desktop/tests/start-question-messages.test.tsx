@@ -90,3 +90,19 @@ describe('the card of an open question', () => {
     expect(rig.records.liveFill(S).filter((e) => (e.payload as { kind?: string }).kind === 'prompt-show')).toHaveLength(0);
   });
 });
+
+describe('the computer reading a question', () => {
+  // A question prints once and then stands still: if the one look comes before the text is taken in, nothing looks again.
+  it('reads it even when the look came before the terminal had taken the text in', async () => {
+    const rig = makeRig();
+    rig.records.begin(S);
+    rig.screens.refresh(S);
+    rig.holdParsing();
+    rig.output('\x1b[2J\x1b[H' + '─'.repeat(70) + '\r\n /home/me\r\n\r\n This is your home folder, so Yes lasts for this session only.\r\n Files here can run code without asking.\r\n\r\n Learn more: https://code.claude.com/docs/en/permissions\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to cancel');
+    await rig.advance(2000);
+    rig.parse();
+    await rig.settle();
+    await rig.advance(2000);
+    expect(rig.lives().filter((l) => l.kind === 'prompt-show').map((l) => l.title)).toEqual(['Trust This Folder?']);
+  });
+});
