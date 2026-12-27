@@ -2,6 +2,9 @@
 // carries the claim), a claim the server is known to hold, and one question to another device. The rules of who runs live in the engine
 // (automations/mesh-runs.ts); nothing here decides anything.
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { meshSwitch } from './config';
 import { asMap, asText, type CborValue } from './crypto/cbor';
 import { toHex } from './crypto/bytes';
 import { encodeEntry } from './crypto/roster';
@@ -17,6 +20,10 @@ export const isAutomationKind = (kind: string): boolean => kind === KIND_ASK || 
 const TRIES = 3;
 const TRY_MS = 3_000;
 const STORED_MS = 10_000;
+/** A claim further ahead than this comes from a wrong clock (the engine's own slack). */
+const AHEAD_MS = 5 * 60_000;
+/** There while this device is in a set with others, so that is known when the Mesh cannot start. */
+const inSetFile = (userData: string): string => path.join(userData, 'mesh', 'in-a-set');
 
 export interface MeshAnswer { ok: boolean; reason?: string }
 export interface MeshPeers {
@@ -32,6 +39,8 @@ export interface AutomationMesh {
   answerWith(fn: Answerer): void;
 }
 type Answerer = (from: string, body: string) => Promise<MeshAnswer>;
+
+const NOT_RUNNING: MeshPeers = { self: '', devices: [], superHost: null, online: [], cloudCaching: true, link: null };
 
 /** The app's own engine, which registers once and may do so before the Mesh has started. */
 let appAnswer: Answerer | null = null;
@@ -60,7 +69,12 @@ export class AutomationsPort implements AutomationMesh {
 
   async peers(): Promise<MeshPeers | null> {
     const svc = this.svc; const members = svc.roster.activeDevices(); const self = svc.status().deviceId;
-    if (members.length < 2 || !svc.isMember(self)) return null;
+    const others = members.length >= 2 && svc.isMember(self);
+    const mark = inSetFile(svc.o.userData);
+    if (!others) { await fs.promises.rm(mark, { force: true }); return null; }
+    await fs.promises.writeFile(mark, '');
+    // no records yet (still starting): nothing could be read or claimed
+    if (!svc.chatOwner.records) return NOT_RUNNING;
     const link = this.linkNumber();
     const online = link === null ? [] : await svc.devicesOnline();
     return {
@@ -73,8 +87,20 @@ export class AutomationsPort implements AutomationMesh {
   async records(): Promise<{ caughtUp: boolean; list: { id: string; fields: Record<string, string | boolean> }[] }> {
     const log = this.svc.chatOwner.records; const link = this.svc.link;
     const caughtUp = !!log && !!link && this.linkNumber() !== null && await this.within(link.caughtUp(log.group), STORED_MS, false);
-    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map((r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: r.settings }));
-    return { caughtUp, list };
+    const list = (await this.svc.recordSettings()).filter((r) => r.key.startsWith(AUTOMATION_PREFIX)).map(async (r) => ({ id: r.key.slice(AUTOMATION_PREFIX.length), fields: await this.claimedByNow(r.key, r.settings) }));
+    return { caughtUp, list: await Promise.all(list) };
+  }
+  /** `claimed` as this device reads it: the largest claim that is not ahead of its clock. WHY not the record's largest: one device with a clock far ahead would outrank every later claim, for good. */
+  private async claimedByNow(key: string, settings: Record<string, string | boolean>): Promise<Record<string, string | boolean>> {
+    const limit = this.svc.now() + AHEAD_MS;
+    if (!(Number(settings.claimed ?? 0) > limit)) return settings;
+    const { claimed: _ahead, ...rest } = settings;
+    let best = 0;
+    for (const e of await this.svc.chatOwner.records!.entries(key)) {
+      const b = e.body;
+      if (b?.kind === 'setting' && b.known && b.field === 'claimed' && Number(b.value) <= limit) best = Math.max(best, Number(b.value));
+    }
+    return best ? { ...rest, claimed: String(best) } : rest;
   }
 
   async write(id: string, fields: Record<string, string | boolean>): Promise<boolean> {
@@ -88,7 +114,7 @@ export class AutomationsPort implements AutomationMesh {
     const newest = new Map<string, Buffer>();
     for (const e of await log.entries(key)) {
       const b = e.body;
-      if (b?.kind === 'setting' && b.known && b.field in fields) newest.set(b.field, Buffer.from(encodeEntry(e.entry)));
+      if (b?.kind === 'setting' && b.known && b.value === fields[b.field]) newest.set(b.field, Buffer.from(encodeEntry(e.entry)));
     }
     if (!newest.size) return false;
     return this.within(link.sendDurable({ group: log.group, kind: 'ctl.entries', body: { entries: [...newest.values()] } }).then(() => true), STORED_MS, false);
@@ -125,9 +151,15 @@ export class AutomationsPort implements AutomationMesh {
 }
 
 /** The engine's view on a real device: `running` is the Mesh when it is on. */
-export function appAutomationMesh(running: () => MeshService | null): AutomationMesh {
+export function appAutomationMesh(running: () => MeshService | null, app: () => { userData: string; packaged?: boolean } | null = () => null): AutomationMesh {
+  // Not running: null only when the person has it off or this device is in no set; otherwise the engine must not run on its own.
+  const without = async (): Promise<MeshPeers | null> => {
+    const at = app();
+    if (!at || !(await meshSwitch(at)).on) return null;
+    return fs.promises.access(inSetFile(at.userData)).then(() => NOT_RUNNING, () => null /* benign: never in a set with others */);
+  };
   return {
-    peers: async () => (await running()?.automations.peers()) ?? null,
+    peers: async () => { const svc = running(); return svc ? svc.automations.peers() : without(); },
     records: async () => (await running()?.automations.records()) ?? { caughtUp: false, list: [] },
     write: async (id, fields) => (await running()?.automations.write(id, fields)) ?? false,
     ask: async (device, body) => (await running()?.automations.ask(device, body)) ?? null,
