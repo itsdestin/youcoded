@@ -23,7 +23,7 @@
  "_added_assistants_list": "2026-12-22: assistants:list (a paired phone or remote browser lists your own assistants so one can be picked for a new chat; making, changing and deleting them stays computer-only) - LISTED FOR DESTIN'S EXPLICIT SIGN-OFF (polish campaign, not merged).",
  "_added_local_engine_settings": "2026-12-25: engine:settings-facts, models:settings-facts, models:speed-test, models:undo-last-change (card #388: the facts the local-engine settings windows draw from, Test speed, and Undo the change) - the same footing as models:set-settings and engine:set-config, which a phone already calls; Destin approved the phone layout of these windows on the design deck (L-3); LISTED FOR HIS EXPLICIT SIGN-OFF on the after-build deck.",
  "_added_mesh_visit": "A phone may ask about a chat stuck on a paired device and act on it.",
-  "total": 415,
+  "total": 416,
  "total": 411,
  "_added_git": "2026-12-22: the nine git: channels (card #112, everyday extras) — Destin approved remote access doing what the desktop does; a private file is refused.",
  "_added_everyday_extras": "2026-12-22: friends and presence, integrations, bug reports, and reopening closed chats (card #112, everyday extras) — Destin approved remote access doing what the desktop does.",
