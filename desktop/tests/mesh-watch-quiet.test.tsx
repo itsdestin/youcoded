@@ -26,7 +26,7 @@ describe('a watched chat in mid-reply', () => {
     const view = render(<ChatProvider><Probe /></ChatProvider>);
     act(() => { dispatch({ type: 'SESSION_INIT', sessionId: SID }); dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 1 }); });
     watch('live');
-    const spins = () => (view.container.textContent ?? '') !== '';
+    const spins = () => !!view.container.querySelector('.braille-spinner');
     expect([seen.stop, seen.thinking, spins()]).toEqual([true, true, true]);
     watch(away);
     expect([seen.stop, seen.thinking, spins()]).toEqual([false, false, false]);

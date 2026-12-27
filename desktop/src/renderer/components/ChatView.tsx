@@ -18,6 +18,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMe
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
+import { useUnsentQueued } from '../state/unsent-here';
 import { workbenchQueuePreview, workbenchModelLoading } from '../workbench-mode';
 import ToolCard from './ToolCard';
 import type { PromptCardButton } from './PromptCard';
@@ -28,12 +29,11 @@ import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
 import { usePreparingPicture } from '../state/preparing-picture-store';
-import BrowserAskCard, { PhoneBrowserAskCard, useChatBrowserPrompt } from './browser/BrowserAskCard';
+import BrowserAskCard, { PhoneBrowserAskCard, useChatBrowserPrompt, useOwnBrowser } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
 import { AskBubble } from './ask-card/AskCard';
 import { AskSlot } from './ask-card/AskSlot';
 import { askKey, useAskQueue } from '../state/ask-queue';
-import { browserSupported } from '../state/browser-store';
 import AttentionBanner, { isPlanLimitMessage } from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
 import { useObservedRef } from '../hooks/use-observed-ref';
@@ -53,6 +53,8 @@ import ChatEdgeFade from './ChatEdgeFade';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useSwitchFirstFrame } from '../hooks/use-switch-first-frame';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
+import { isWatchedChat, useIsWatchedChat, useWatchQuiet } from '../state/watch-state';
+import { useCopyFolder } from './mesh/WatchedFiles';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { assistantName } from '../utils/assistant-name';
@@ -62,6 +64,7 @@ import { usePopupOpen } from '../hooks/use-esc-close';
 import { CardKeysLiveContext } from '../state/card-keys-context';
 import { HelperAsksBelowContext } from '../state/helper-asks-below-context';
 import { OnScreenContext } from '../state/on-screen-context';
+import { StillContext } from './BrailleSpinner';
 import { useStickToBottom } from '../hooks/use-stick-to-bottom';
 
 // Matches the .jump-to-bottom exit transition in globals.css.
@@ -169,6 +172,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Guard: use-provider-type.test.tsx "a paused caller…".
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
+  const quiet = useWatchQuiet(sessionId);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
   const preparingPicture = usePreparingPicture(sessionId);
   useNoToolsNotice(sessionId, state.sessionContext);
@@ -244,7 +248,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // cwd and filters by sessionId; the live tracker keeps it current afterward.
   // Not gated on drawerOpen — pills can be clicked without opening the drawer.
   useEffect(() => {
-    if (!cwd || !sessionId) return;
+    // WHY not for a chat another device runs: its folder and id are that device's, and this device's own sidecar must never be read (or written) for them.
+    if (!cwd || !sessionId || isWatchedChat(sessionId)) return;
     // Remember this session's cwd so the inline filepath pills (rendered deep in
     // markdown, without a cwd prop) can resolve a clicked path against the whole
     // project's artifacts.
@@ -288,6 +293,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const queuedStripRef = useRef<HTMLDivElement>(null);
   const modelStatusRef = useRef<HTMLDivElement>(null);
   // Coming back after the model went to sleep: load it and re-read this chat in the background.
+  // a watched chat's file menu offers this device's copy, so it is asked for while the chat is on screen
+  useCopyFolder(sessionId, useIsWatchedChat(sessionId) && visible);
   useReturnWarm({ rootRef: chatRootRef, sessionId, visible, modelId: state.modelInfo?.modelId, modelState: state.modelState,
     everResident: state.modelEverResident, isThinking: state.isThinking, load: (modelId, sid) => { void window.claude.models.load(modelId, sid); } });
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)
@@ -328,7 +335,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const helperAsks = useMemo(() => helperAsksOf(state.toolCalls), [state.toolCalls]);
   const toolAsks = useMemo(() => [...awaitingTools, ...helperAsks], [awaitingTools, helperAsks]);
   // Everything that waits on the person takes turns: one card on show, the rest behind it.
-  const ownBrowser = browserSupported();
+  const ownBrowser = useOwnBrowser(sessionId);
   const ownBrowserPrompt = useChatBrowserPrompt(sessionId);
   const browserPrompt = ownBrowser ? ownBrowserPrompt : state.browserAsk?.id ?? null;
   const waitingAsks = useMemo(() => [
@@ -757,7 +764,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // Pick this option in the live Ink menu (a digit, or verified navigation),
       // then mark the card answered — only once Claude Code took it (answerPrompt).
       noteExitChoice(sessionId, label);
-      const sent = answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }));
+      const prompt = getSessionForRows(sessionId)?.timeline.find((e: any) => e.kind === 'prompt' && e.prompt.promptId === promptId) as any;
+      const sent = answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }), { promptId, instance: prompt?.prompt?.instance });
       void sent?.then((r) => { if (!r.ok) forgetExitChoice(sessionId); });
       return sent;
     },
@@ -781,7 +789,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const QUEUED_STRIP_GAP = 'var(--chat-float-gap, 0.375rem)'; // the shared stack gap — see :root in globals.css
   // Measure the real strip with review-only rows too, keeping the composer clearance.
   const queuePreview = workbenchQueuePreview();
-  const hasQueuedMessages = state.queuedMessages.length > 0 || (!!queuePreview && queuePreview !== 'idle-after');
+  const unsentHere = useUnsentQueued(sessionId);
+  const queued = unsentHere.length ? [...unsentHere, ...queuedRows] : queuedRows;
+  const hasQueuedMessages = queued.length > 0 || (!!queuePreview && queuePreview !== 'idle-after');
   useEffect(() => {
     const root = chatRootRef.current;
     if (!root) return;
@@ -849,6 +859,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     {/* WHY: clocks inside this chat (thinking line, running-command seconds)
         stand still while it is hidden — see on-screen-context.ts. */}
     <OnScreenContext.Provider value={visible}>
+    <StillContext.Provider value={quiet}>
     <div
       // Fix: previously toggled display:none/flex, which forced a full reflow of
       // both views on every chat↔terminal toggle (the #1 cause of visual jank
@@ -1156,7 +1167,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               (published on chatRootRef, see the WHY there). */}
           <QueuedMessagesStrip
             ref={queuedStripRef}
-            queuedMessages={queuedRows}
+            queuedMessages={queued}
             // WHY none of the three for Antigravity: its rows live on this screen only and agy has no queue to cancel, edit or jump (a steer is already
             // with the agent), so the strip stays a visual that says "waiting" until the recorded line takes the row away.
             onCancel={onCancelQueued && provider !== 'antigravity' ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
@@ -1240,6 +1251,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         sessionId={sessionId}
       />
     </div>
+    </StillContext.Provider>
     </OnScreenContext.Provider>
     </HelperAsksBelowContext.Provider>
     </CardKeysLiveContext.Provider>

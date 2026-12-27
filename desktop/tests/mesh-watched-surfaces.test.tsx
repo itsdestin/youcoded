@@ -86,7 +86,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     render(<ExpiredApprovalActions words={{ icon: 'file', title: 'Run a command' }} sessionId={W} toolName="Bash" input={{ command: 'ls' }} onDismiss={onDismiss} />);
     // nothing to press but the way out: the answer belongs to the device running the chat
     expect(screen.getAllByRole('button')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close this card' }));
     expect(onDismiss).toHaveBeenCalled();
     expect(reads).toEqual([]);
   });

@@ -51,6 +51,8 @@ class BackendService : Service() {
     @Volatile private var generation = 0
     private var hostServer: HostSocketServer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    // WHY: Mesh same-wifi discovery (desktop/src/main/mesh/direct/discovery.ts) needs this to receive multicast packets; held only while it runs.
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var installer: RuntimeInstaller
     private lateinit var statusNotifier: StatusNotifier
@@ -110,6 +112,8 @@ class BackendService : Service() {
         foregroundWatcher?.let { (application as android.app.Application).unregisterActivityLifecycleCallbacks(it); foregroundWatcher = null }
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         setKeepAwake(false)
+        // WHY: a held multicast lock outlives the service otherwise and keeps the wifi radio in its costly listening mode
+        setMulticastLock(false)
         scope.cancel()
         _state.value = State.Starting()
         super.onDestroy()
@@ -174,9 +178,9 @@ class BackendService : Service() {
             // Where picked files are copied, so their cards can show the picture (attachment-read.ts).
             "YOUCODED_ATTACHMENTS_DIR" to attachmentRoot(this).path,
         ))
-        val launchedAt = System.currentTimeMillis() // logged when ready: how long the page waits for it
-        // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
-        val key = SecretKeyStore.key(applicationContext) // null: left out of the line below
+        // WHY before the process starts (review A1): a secret-store problem must never leave a half-started backend; open() never throws.
+        val opened = SecretKeyStore.open(applicationContext)
+        val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)
@@ -184,7 +188,10 @@ class BackendService : Service() {
         pb.environment().putAll(env)
         val p = pb.start()
         p.outputStream.use { stdin ->
-            val secrets = org.json.JSONObject().put("token", token).put("key", key)
+            // WHY keyStore travels with the key: the backend must know whether the Android Keystore really holds it, and whether it was lost
+            // (SecretVault.kt). When the Keystore is unusable the backend gets the old secret with word basic_text (Mesh refuses, saved keys keep working).
+            val secrets = org.json.JSONObject().put("token", token).put("keyStore", opened.storeWord)
+            opened.keyHex?.let { secrets.put("key", it) }
             stdin.write((secrets.toString() + "\n").toByteArray())
         }
         synchronized(this) {
@@ -210,6 +217,8 @@ class BackendService : Service() {
         // If it died mid-reply nobody would release the lock (a restarted backend starts with nothing on), so the
         // phone stayed awake up to 4 hours with no work running. Releasing here is harmless if none was held.
         setKeepAwake(false)
+        // WHY too: same reason as above, the backend that took the multicast lock is the only one that could give it back
+        setMulticastLock(false)
         if (gen == generation && !ready) _state.value = State.Failed(lastLines(log), RuntimeInstaller.isOutOfSpace(null, installer.files.usableSpace))
         return ready
     }
@@ -254,6 +263,17 @@ class BackendService : Service() {
         // The backend says a sign-in (Claude, ChatGPT) just finished: bring YouCoded back in front of the browser.
         "bringToFront" -> { SignInReturn.bringBack(applicationContext); null }
         "keepAwake" -> { setKeepAwake(params.optBoolean("on")); null }
+        // Mesh battery exemption (desktop/src/main/mesh/battery.ts): is the app exempt, and open Android's own question.
+        "batteryExemption" -> getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        "batteryExemptionRequest" -> {
+            // WHY only on screen: like openExternal, Android refuses a screen opened from a hidden app; the backend then answers "could not" and the screen stays as it was
+            if (!MainActivity.visible) throw IllegalStateException("The app must be on screen.")
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            null
+        }
+        // Mesh pair-again (desktop/src/main/mesh/key-loss.ts): the backend has removed the old Mesh key file; forget the "key lost" record so the next start reports the Keystore normally.
+        "acknowledgeKeyLoss" -> { SecretKeyStore.acknowledgeLoss(applicationContext); null }
+        "multicastLock" -> { setMulticastLock(params.optBoolean("on")); null }
         // The backend's live summary ("2 working · 1 waiting for you"): update the always-on notification and show/clear "needs you" alerts.
         "status" -> { tellForeground(); statusNotifier.show(params); null }
         "notify" -> { Notifier.show(applicationContext, params.optString("title"), params.optString("body")); null }
@@ -267,6 +287,16 @@ class BackendService : Service() {
             if (!wl.isHeld) wl.acquire(4 * 60 * 60 * 1000L) // a ceiling, so a forgotten "on" cannot drain the battery forever
         } else {
             wakeLock?.takeIf { it.isHeld }?.release()
+        }
+    }
+
+    private fun setMulticastLock(on: Boolean) {
+        if (on) {
+            val l = multicastLock ?: applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                .createMulticastLock("YouCoded:discovery").also { it.setReferenceCounted(false); multicastLock = it }
+            if (!l.isHeld) l.acquire()
+        } else {
+            multicastLock?.takeIf { it.isHeld }?.release()
         }
     }
 

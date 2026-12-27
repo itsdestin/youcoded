@@ -3,6 +3,7 @@
 //   1. PEER_CHANNELS  - the allow-list of what a paired device may ask a host to do. Anything not listed is refused (fails closed).
 //   2. WATCHER_LIMITS - what a device that is only watching cannot do (the phone's limits, on a computer too).
 //   3. peer context   - who a peer is when the host serves its call.
+import { isChatEffort } from '../../../shared/reasoning-types';
 import { byKind, isMeshChatKind } from '../../../shared/mesh-chat-kind';
 import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
@@ -218,6 +219,7 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   },
   'native:set-permission-mode': (p) => (plain(p) && onlyKeys(p, ['mode']) && (p.mode === 'ask' || p.mode === 'auto-edit' || p.mode === 'full-auto') ? { ok: true, payload: { mode: p.mode } } : { ok: false, refusal: 'bad-request' }),
   'native:get-permission-mode': emptyCall,
+  'native:set-effort': (p) => (plain(p) && onlyKeys(p, ['effort']) && isChatEffort(p.effort) ? { ok: true, payload: { effort: p.effort } } : { ok: false, refusal: 'bad-request' }),
   // one press of Claude Code's mode cycle (Shift+Tab), done by the running device the way its own screen does: never raw keys from the peer
   'mode:cycle': emptyCall,
   // /fast and /effort of a Claude Code chat: a closed pair (which setting, one of its fixed values). The running device types the command itself, the way its own screen does.
@@ -242,6 +244,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     return att ? { ok: true, payload: { text: p.text, attachments: att, sendId: p.sendId } } : { ok: false, refusal: 'bad-request' };
   },
   // Stop for a native chat (Claude Code chats stop through the queue's `stop`), retry / continue on an ended step, end a background command, and the native queue's own remove / send-now
+  // "Continue when it resets" on a chat stopped by a plan limit: the running device holds the wait and does the sending
+  'session:limit-resume': (p) => (plain(p) && onlyKeys(p, ['action']) && (p.action === 'arm' || p.action === 'cancel' || p.action === 'continue') ? { ok: true, payload: { action: p.action } } : { ok: false, refusal: 'bad-request' }),
   'native:interrupt': emptyCall,
   'native:retry': emptyCall,
   'native:continue-turn': emptyCall,

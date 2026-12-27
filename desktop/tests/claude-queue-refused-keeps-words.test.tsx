@@ -4,7 +4,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { announce } from '../src/renderer/utils/announce';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { sendToClaudeCode, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
-import { allPendingQueueSends } from '../src/renderer/state/pending-queue-send';
+import { allUnconfirmedSends } from '../src/renderer/state/unconfirmed-sends';
 vi.mock('../src/renderer/utils/announce', () => ({ announce: vi.fn() }));
 
 beforeEach(() => Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true }));
@@ -42,7 +42,7 @@ describe('a refused queue send', () => {
     const dispatch = send(async (_s, a) => (a.kind === 'identity' ? identity : { status: 'rejected', message: 'missing file' }));
     await vi.waitFor(() => expect(retained(dispatch)).toHaveLength(1));
     expect(retained(dispatch)[0]).toMatchObject({ note: 'not-sent' });
-    expect(allPendingQueueSends()).toHaveLength(0);
+    expect(allUnconfirmedSends()).toHaveLength(0);
   });
 
   it('says which attached file is gone', async () => {
@@ -68,7 +68,7 @@ describe('a refused queue send', () => {
         return answers[n];
       });
       if (n < 2) await vi.waitFor(() => expect(restored).toHaveBeenCalled());
-      else await vi.waitFor(() => expect(allPendingQueueSends()).toHaveLength(0));
+      else await vi.waitFor(() => expect(allUnconfirmedSends()).toHaveLength(0));
       window.removeEventListener(RESTORE_UNSENT_EVENT, restored);
     }
     expect(new Set(ids).size).toBe(1);
@@ -82,6 +82,6 @@ describe('a refused queue send', () => {
     await vi.waitFor(() => expect(retained(dispatch)).toHaveLength(1));
     window.removeEventListener(RESTORE_UNSENT_EVENT, restored);
     expect(retained(dispatch)[0]).toMatchObject({ note: 'unsure' });
-    expect(allPendingQueueSends()).toHaveLength(1);
+    expect(allUnconfirmedSends()).toHaveLength(1);
   });
 });

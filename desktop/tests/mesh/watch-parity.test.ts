@@ -243,6 +243,19 @@ describe('stop and the other controls from a watching device', () => {
       { kind: 'checkout', itemId: 'item-3', token: { checkoutId: 'co-1', sessionId: HOST_SESSION, draftRevision: 2 } },
     ]);
   });
+  it('the usage-limit buttons (continue at the reset, cancel, continue now) act on the running device\'s chat', async () => {
+    const x = await world({ reply: () => ({ ok: true }) });
+    for (const action of ['arm', 'cancel', 'continue']) expect(await x.rc.hostCall(HOST_SESSION, 'session:limit-resume', { action })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(x.appCalls).toEqual(['arm', 'cancel', 'continue'].map((action) => expect.objectContaining({ channel: 'session:limit-resume', payload: { sessionId: HOST_SESSION, action } })));
+    for (const bad of [{ action: 'now' }, { action: 'arm', sessionId: 'victim' }, {}]) expect(checkPeerCall('session:limit-resume', bad)).toMatchObject({ ok: false });
+  });
+  it('the thinking level of a built-in chat is set on the running device', async () => {
+    const x = await world({ reply: () => ({ status: 'changed' }) });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:set-effort', { effort: 'high' })).toMatchObject({ ok: true, result: { status: 'changed' } });
+    expect(x.appCalls).toEqual([expect.objectContaining({ channel: 'native:set-effort', payload: { sessionId: HOST_SESSION, effort: 'high' } })]);
+    for (const ok of ['auto', 'off', 'minimal', 'max']) expect(checkPeerCall('native:set-effort', { effort: ok })).toMatchObject({ ok: true });
+    for (const bad of [{ effort: 'huge' }, { effort: 'low', sessionId: 'victim' }, {}]) expect(checkPeerCall('native:set-effort', bad)).toMatchObject({ ok: false });
+  });
   it('native retry, continue, kill background command and the native queue\'s remove / send-now', async () => {
     const x = await world({ reply: () => true });
     for (const [what, payload] of [['retry', {}], ['continue', {}], ['kill-shell', { shellId: 'sh-1' }], ['queue-remove', { queueId: 'q1' }], ['queue-send-now', { queueId: 'q2' }]] as const) expect((await x.rc.nativeControl(HOST_SESSION, what, payload as any)).ok, what).toBe(true);

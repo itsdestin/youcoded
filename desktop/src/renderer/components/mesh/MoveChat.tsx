@@ -29,6 +29,7 @@ import { backgroundCommandList } from '../../state/background-commands';
 import { useSpecialistSummary } from '../../hooks/useSpecialists';
 import { clearNotSent } from '../../state/watch-not-sent';
 import { getWatchState, type WatchState } from '../../state/watch-state';
+import { shareDraft } from '../../state/chat-draft';
 import { resumeModelArg } from '../../../shared/model-ids';
 import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
@@ -200,7 +201,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     },
     openChat: (chatId) => bridge()!.openChat(chatId, true),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
-    carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
+    carryDraft: (to) => shareDraft(sessionId, to),
     destroyOld: () => { void window.claude.session.destroy(sessionId, { only: watch ? 'view' : 'running' }); },
     oldSessionId: sessionId,
     shown: () => alive.current,

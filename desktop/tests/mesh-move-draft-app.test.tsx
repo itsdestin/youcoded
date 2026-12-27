@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Two-computer runs 11-13, through the REAL App: the window that LOST a chat to a move. The engine's events on that device, in the order the run logs show:
-//   1. session:destroyed [old, 0]          (the chat's own tab ends)
-//   2. session:created   {new watch tab}   (the window selects every new tab)
-//   3. session:replaced [old, new]      (the engine names the new tab; its own event, so a phone gets it unambiguously)
+//   1. session:replaced [old, '']          (the chat's session here ended; the tab stays)
+//   2. session:created   {new watch tab, replacesTab: old}
+//   3. session:replaced [old, new]         (the old tab goes; the new one comes forward only if the old one was on screen)
 // The person was looking at a DIFFERENT chat and had typed text in the old tab: they must stay where they are, and the text must be waiting in the new tab. Nothing is sent.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent } from '@testing-library/react';
@@ -32,13 +32,13 @@ describe('a chat taken to another device, seen by the window that lost it (whole
   const composer = () => document.querySelector<HTMLTextAreaElement>('#root textarea.input-bar-textarea')!;
   const WATCH = { id: 'watch-1', name: 'Moved chat', cwd: '/home/destin/busy-app', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1_753_800_000_000, provider: 'claude', model: 'claude-sonnet-4-6' };
   // The three engine events on the losing device, in the orders the logs allow: the old tab's own end can arrive before the new tab exists (a), or only after the engine already named the new one (b).
-  const ORDERS = { a: ['end', 'create', 'name'], b: ['create', 'name', 'end'], c: ['create', 'name'] } as const;
+  const ORDERS = { a: ['end', 'create', 'name'], b: ['create', 'name'] } as const;
   const events = async (order: keyof typeof ORDERS) => {
     const old = app.sessionIds[0];
     for (const step of ORDERS[order]) {
       await act(async () => {
-        if (step === 'end') fireBridge('sessionDestroyed', old, 0);
-        else if (step === 'create') fireBridge('sessionCreated', WATCH);
+        if (step === 'end') fireBridge('sessionReplaced', old, '', 'claude-code:moved-chat');
+        else if (step === 'create') fireBridge('sessionCreated', { ...WATCH, replacesTab: old });
         else fireBridge('sessionReplaced', old, WATCH.id);
       });
       if (step === 'create') await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
@@ -49,7 +49,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
   beforeEach(async () => { vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); app = await mountBusyApp({ sessions: 2 }); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it.each(['a', 'b', 'c'] as const)('on a DIFFERENT chat (event order %s): stays there, and the typed text waits in the new tab', async (order) => {
+  it.each(['a', 'b'] as const)('on a DIFFERENT chat (event order %s): stays there, and the typed text waits in the new tab', async (order) => {
     const [x, y] = app.sessionIds;
     await app.switchTo(x); await app.type('DRAFT-L1'); await app.switchTo(y);
     await events(order);
@@ -59,7 +59,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     expect(composer().value).toBe('DRAFT-L1');       // the draft is in the moved chat's new tab
   });
 
-  it.each(['a', 'b', 'c'] as const)('on the OLD tab itself (event order %s): the new tab comes to the front with the typed text', async (order) => {
+  it.each(['a', 'b'] as const)('on the OLD tab itself (event order %s): the new tab comes to the front with the typed text', async (order) => {
     const [x] = app.sessionIds;
     await app.switchTo(x); await app.type('DRAFT-L2');
     await events(order);
@@ -77,7 +77,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
   });
 
   // Two-computer try F: the watch tab came long after the old tab's session had ended (the other device was slow to answer).
-  const endForMove = async (old: string) => { await act(async () => { fireBridge('sessionDestroyed', old, 0, null, true, 'claude-code:moved-chat'); }); await app.wait(100); };
+  const endForMove = async (old: string) => { await act(async () => { fireBridge('sessionReplaced', old, '', 'claude-code:moved-chat'); }); await app.wait(100); };
   const open = async (info: Record<string, unknown>) => {
     await act(async () => { fireBridge('sessionCreated', info); });
     await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
@@ -143,7 +143,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
   // Words typed and not sent stay until sent, edited or removed: a tab closed from another device (or any close) keeps them for the chat's next tab.
   const closeAndReopen = async (info: Record<string, unknown>) => {
     const [x] = app.sessionIds;
-    await act(async () => { fireBridge('sessionDestroyed', x, 0, null, false, 'conv-own'); }); await app.wait(100);
+    await act(async () => { fireBridge('sessionDestroyed', x, 0, null, undefined, 'conv-own'); }); await app.wait(100);
     await act(async () => { fireBridge('sessionCreated', { ...WATCH, id: 'again', ...info }); });
     await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: 'again', payload: {} }); });
     await app.wait(500);   // (the window selects every new tab)
@@ -179,7 +179,7 @@ describe('"Close session" open over a watched tab that the chat then arrives to 
     expect(asking()).toBe(true);
     await act(async () => { applyWatchState({ sessionId: y, hostDevice: 'phone', version: 'cd34', state: 'live' }); });
     await act(async () => { fireBridge('sessionCreated', { id: 'here-1', name: 'Arrived', cwd: '/home/destin/busy-app', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1_753_800_000_000, provider: 'claude', model: 'claude-sonnet-4-6' }); });
-    await act(async () => { fireBridge('sessionDestroyed', y, 0, 'here-1'); });
+    await act(async () => { fireBridge('sessionReplaced', y, 'here-1'); });
     await app.wait(500);
     expect(asking()).toBe(false);
   });
