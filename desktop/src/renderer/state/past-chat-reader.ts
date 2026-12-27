@@ -39,7 +39,7 @@ export function usePastChatContinued(): number {
 }
 
 /** The first message, with the id of the bubble already drawn. */
-export interface HeldMessage { words: string; paths: string[]; sendId: string }
+export interface HeldMessage { words: string; paths: string[]; sendId: string; /** drawn as a "Queued" row instead of a bubble (starting-sends.ts) */ row?: true }
 
 // The past chat owns the words until the computer says the chat is open (not merely
 // announced: a start can still fail). Opened: App.adoptPast moves them. Failed:

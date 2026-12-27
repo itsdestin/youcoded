@@ -84,6 +84,22 @@ describe('a chat whose assistant is still starting (whole app)', () => {
     expect(document.querySelector('[data-chat-starting]')).toBeNull();
   });
 
+  it('shows it as Queued while a start question is up, and sends it only when the question has gone', async () => {
+    await send('held by a question');
+    await act(async () => { await app.emit('sessionLive', { sessionId: id, kind: 'prompt-show', promptId: 'q1', title: 'Trust This Folder?', buttons: [{ label: 'Yes', input: '1' }] }); });
+    await app.wait(500);
+    expect(bubbles('held by a question')).toBe(1); // once: in the strip, no bubble beside it
+    expect(document.querySelector('.queued-messages-strip')?.textContent).toContain('held by a question');
+    await started(); // the chat counts as started before the card closes
+    await app.wait(500);
+    expect([typed(), box().value]).toEqual([[], '']);
+    await act(async () => { await app.emit('sessionLive', { sessionId: id, kind: 'prompt-dismiss', promptId: 'q1' }); });
+    await app.wait(1000);
+    expect(typed().filter((t) => t.includes('held by a question'))).toHaveLength(1);
+    expect(bubbles('held by a question')).toBe(1);
+    expect(document.querySelector('.queued-messages-strip')).toBeNull();
+  });
+
   it('keeps a second early message in the box', async () => {
     await send('first one');
     await send('second one');

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext, useSyncExternalStore } from 'react';
 import { mayTakeFocus } from '../hooks/use-focus-composer-after-switch';
 import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { announce, announceFailed } from '../utils/announce';
@@ -79,7 +79,9 @@ import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
 import { usePendingUploads } from './composer/use-pending-uploads';
 import { useDraftSync } from './composer/use-draft-sync';
-import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
+import { takeFirstMessage, useFirstMessagePending, isPastTabId, peekFirstMessage, type HeldMessage } from '../state/past-chat-reader';
+import { usePendingPromptActive } from '../state/startup-dialog-store';
+import { subscribeScreenInputBlocks, getScreenInputBlock } from '../state/screen-input-store';
 import { newSendId } from '../state/send-ids';
 
 // Keys that move the cursor or edit what is typed. Up, Down, Home and End stay with chat scrolling.
@@ -1171,8 +1173,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     [sessionId, disabled, dispatch, view, provider, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand],
   );
 
+  // WHY waited for: the chat counts as started a moment before its start question leaves the screen and its card closes. Taken then,
+  // the message would be refused and put back in the box instead of going out after the answer.
+  const questionUp = usePendingPromptActive(sessionId);
+  const screenHeld = useSyncExternalStore(subscribeScreenInputBlocks, () => !!getScreenInputBlock(sessionId));
+  // A question turned up while the message waited: from here it shows as "Queued", not as a sent bubble.
+  useEffect(() => {
+    const held = firstPending && (questionUp || screenHeld) && isClaudeCode(provider) && !isPastTabId(sessionId) ? peekFirstMessage(sessionId) : undefined;
+    if (!held || held.row) return;
+    held.row = true;
+    dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
+  }, [firstPending, questionUp, screenHeld, provider, sessionId, dispatch]);
   useEffect(() => {
     if (!firstPending || disabled || starting || sendBlocked) return;
+    if (isClaudeCode(provider) && (questionUp || screenHeld)) return;
     const held = takeFirstMessage(sessionId);
     if (!held) return;
     // Sent directly, not put in the box first: its bubble is already on screen and the box is the person's own.
@@ -1192,7 +1206,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       setText(back.text);
       setAttachments(chipsFor(back.attachments));
     }
-  }, [firstPending, disabled, starting, sendBlocked, sessionId, setText, setAttachments, sendMessage, dispatch]);
+  }, [firstPending, disabled, starting, sendBlocked, questionUp, screenHeld, provider, sessionId, setText, setAttachments, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {
