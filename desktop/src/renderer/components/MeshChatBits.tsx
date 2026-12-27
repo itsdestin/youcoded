@@ -122,7 +122,8 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   const asks = why || (prompt.ask && !away);
   // WHY no "<name> is offline" without knowing: with no network the one true sentence is the title; otherwise the popup's own question, or where the chat runs
   const title = asks ? 'Continue this chat here?' : reach === 'known' ? `${name} is offline` : reach === 'offline' ? watchWords.offlineHere : away ? runsOn : 'Continue this chat here?';
-  const awayBody = prompt.kind === 'offline' && fact.contents === 'here' ? runsOn : reach === 'known' ? watchWords.storedOffline(name) : null;
+  // (a chat already readable here has nothing to add to the title)
+  const awayBody = !(prompt.kind === 'offline' && fact.contents === 'here') && reach === 'known' ? watchWords.storedOffline(name) : null;
   return (
     <Dialog open onClose={onClose} busy={tooLate} layer={3} size="panel" title={title} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
