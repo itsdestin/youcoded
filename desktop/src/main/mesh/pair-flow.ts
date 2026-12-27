@@ -98,6 +98,7 @@ export class PairingHost {
     return { out: await this.release(out), done: true };
   }
   dropConnection(conn: string): void {
+    if (this.#prompt?.conn === conn) this.#prompt = null;
     this.#existing.dropConnection(conn);
   }
   /** The human's answer. Resolves with the messages to send back; the welcome is released only once everything is durable. */
