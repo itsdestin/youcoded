@@ -1182,7 +1182,7 @@
     "useServices": 1
   },
   "renderer/components/ResumeBrowser.tsx": {
-    "ResumeBrowser": 2
+    "ResumeBrowser": 1
   },
   "renderer/components/RuntimeBinding.tsx": {
     "loadLastBinding": 1,
@@ -1505,9 +1505,6 @@
     "start": 1,
     "close": 1
   },
-  "renderer/state/pending-queue-send.ts": {
-    "allPendingQueueSends": 1
-  },
   "renderer/state/phone-session-actions.ts": {
     "closeSession": 1
   },
@@ -1535,9 +1532,6 @@
   },
   "renderer/state/switch-marks.ts": {
     "emit": 1
-  },
-  "renderer/state/welcome-back.ts": {
-    "forgetReopenList": 1
   },
   "renderer/utils/sounds.ts": {
     "sleepSoon": 1,

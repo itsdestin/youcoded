@@ -3,7 +3,7 @@ import type { SessionProvider } from '../shared/types';
 import type { WelcomeBackStore } from './welcome-back-store';
 import { log } from './logger';
 
-export interface ReopenStart {
+interface ReopenStart {
   name: string;
   cwd: string;
   provider: Exclude<SessionProvider, 'shell'>;
