@@ -8,6 +8,7 @@ import { TalkOnlyOffer, TalkOnlyOfferFlow } from '../src/renderer/components/mes
 import { SessionCardMeta } from '../src/renderer/components/SessionCardDetails';
 import { withAvailability } from '../src/renderer/utils/project-availability';
 import { talkOfferWords } from '../src/renderer/components/mesh/mesh-words';
+import { stuckWords } from '../src/renderer/components/mesh/mesh-words';
 
 afterEach(() => { cleanup(); delete (window as { claude?: unknown }).claude; });
 const install = (continueHere: (r: unknown) => Promise<unknown>) => { (window as unknown as { claude: unknown }).claude = { mesh: { continueHere } }; };
@@ -15,7 +16,7 @@ const install = (continueHere: (r: unknown) => Promise<unknown>) => { (window as
 describe('the offer popup', () => {
   it('says exactly the owner\'s words: title, one sentence, "Continue on this device", Cancel — and nothing that says "talk"', () => {
     render(<TalkOnlyOffer open busy={false} onContinue={() => {}} onCancel={() => {}} />);
-    expect(screen.getByText('The project for this chat is not on this device.')).toBeInTheDocument();
+    expect(screen.getByText(talkOfferWords.lead())).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue without project files' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/talk here|talk only|talk-only/i);
@@ -46,17 +47,17 @@ describe('the offer popup', () => {
     const Parent = () => { const [open, setOpen] = React.useState(true); return open ? <TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => setOpen(false)} onStarted={() => {}} onFailed={() => {}} /> : null; };
     render(<Parent />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    expect(await screen.findByText(/Claude isn’t signed in on this computer/)).toBeInTheDocument();
+    expect(await screen.findByText(stuckWords.signedOut('computer'), { exact: false })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/Claude isn’t signed in on this computer/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(stuckWords.signedOut('computer'), { exact: false })).toBeNull());
   });
   it('a refusal for no Claude sign-in shows the sign-in stop, not a failure toast about "that device"', async () => {
     install(vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } })));
     const onFailed = vi.fn();
     render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    expect(await screen.findByText(/Claude isn’t signed in on this computer/)).toBeInTheDocument();
+    expect(await screen.findByText(stuckWords.signedOut('computer'), { exact: false })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(onFailed).not.toHaveBeenCalled();
   });
@@ -83,7 +84,7 @@ describe('the offer popup', () => {
   });
   it('closed (no target) draws nothing', () => {
     render(<TalkOnlyOfferFlow target={null} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
-    expect(screen.queryByText('The project for this chat is not on this device.')).toBeNull();
+    expect(screen.queryByText(talkOfferWords.lead())).toBeNull();
   });
 });
 
@@ -101,14 +102,18 @@ describe('the "(Not Available)" mark', () => {
     expect(screen.getByText('(Not Available)', { exact: false }).textContent?.trim()).toBe('(Not Available)');
     expect(screen.getByText('MyProject').parentElement?.textContent).toBe('MyProject\u00A0(Not Available)');
     // WHY (live run: "p.. (Not Available)"): a short name (12 characters or fewer) is never shortened at all
+    // styling-hook: what gives way on a narrow row is only visible as these classes here
     expect(screen.getByText('MyProject').className).not.toContain('truncate');
+    // styling-hook: what gives way on a narrow row is only visible as these classes here
     expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);  // the mark never does
   });
   it('a long project name is what gives way on a narrow row, never below 12 characters, and the mark stays whole', () => {
     render(<SessionCardMeta session={past({ missingProject: true, projectPath: '/home/x/a-rather-long-project-name' })} showProject />);
     const name = screen.getByText('a-rather-long-project-name');
+    // styling-hook: what gives way on a narrow row is only visible as these classes here
     expect(name.className).toContain('truncate');
     expect(name.style.minWidth).toBe('12ch'); // inline: 12ch has no scale class (design lint)
+    // styling-hook: what gives way on a narrow row is only visible as these classes here
     expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);
   });
   it('a card whose project is here has no mark', () => {

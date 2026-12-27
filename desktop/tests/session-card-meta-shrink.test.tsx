@@ -17,6 +17,7 @@ describe('SessionCardMeta shrink order', () => {
     const s = { projectPath: '/h/a-rather-long-project-name', size: 230_000, lastModified: Date.now() - 3600_000, sessionId: 's' } as never;
     const { container } = render(<SessionCardMeta session={s} showProject />);
     const project = container.querySelector('[data-meta-segment="project"]') as HTMLElement;
+    // styling-hook: the shrink classes are the layout being tested; jsdom measures nothing
     expect(project.className).toBe('flex items-center gap-1 min-w-0');
     expect(project.getAttribute('style')).toBeNull();
   });

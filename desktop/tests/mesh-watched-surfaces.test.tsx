@@ -15,6 +15,7 @@ import { ArtifactThumbnail } from '../src/renderer/components/ArtifactThumbnail'
 import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
 import { createArtifactToolUseTracker } from '../src/renderer/state/artifact-tool-use-tracker';
 import { sendClaudeCommand } from '../src/renderer/state/claude-control';
+import { notFromRemote } from '../src/shared/watch-limits';
 
 const chatTools = vi.hoisted(() => ({ calls: new Map<string, unknown>() }));
 vi.mock('../src/renderer/state/chat-context', async (real) => ({ ...(await real<object>()), useChatState: () => ({ toolCalls: chatTools.calls }) }));
@@ -77,7 +78,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     cleanup();
     render(<TerminalToolbar sessionId={W} />);
     for (const k of ['Ctrl', 'Esc', 'Tab', 'Enter', 'Space', 'Left', 'Right']) expect(screen.getByRole('button', { name: k })).toBeDisabled();
-    expect(screen.getByText(/not currently supported from a remote client/)).toBeInTheDocument();
+    expect(screen.getByText(notFromRemote('').trim(), { exact: false })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Esc' }));
     expect(reads).toEqual([]);
   });

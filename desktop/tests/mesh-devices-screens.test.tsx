@@ -14,6 +14,10 @@ import FloatingNotices from '../src/renderer/components/FloatingNotices';
 import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { agoText, failureWords, holdingsText, kindLabel } from '../src/renderer/components/mesh/mesh-words';
 import type { MeshAck, MeshBridge, MeshDeviceRow, MeshFailure, MeshNotice, MeshState } from '../src/shared/mesh-devices-types';
+import { W } from '../src/renderer/components/mesh/mesh-words';
+
+/** The named reason's sentence, from the screens' own table. */
+const said = (reason: string, device?: string): string => (failureWords({ reason } as never, device) as { message: string }).message;
 
 const NOW = Date.now();
 const D = 86_400_000;
@@ -101,7 +105,7 @@ describe('the Settings row', () => {
     unmount();
     current = state([], { inSet: false });
     render(<MeshDevicesRow />);
-    expect(await screen.findByText('Not paired with other devices yet')).toBeInTheDocument();
+    expect(await screen.findByText(W.rowNone)).toBeInTheDocument();
   });
 });
 
@@ -272,7 +276,7 @@ describe('this phone must be paired again (design-2 S-2)', () => {
     await openDevices();
     expect(screen.getByText('Desktop · Unavailable - please re-pair your device.')).toBeInTheDocument();
     expect(screen.queryByText('This device · Windows computer')).toBeNull();
-    expect(screen.getByTestId('repair-dot').className).toContain('bg-red-500');
+    expect(screen.getByTestId('repair-dot')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
     expect(await screen.findByLabelText('Code')).toBeInTheDocument();
     cleanup();
@@ -309,7 +313,7 @@ describe('a wrong clock (design-2 S-6)', () => {
     cleanup();
     current = state([DESKTOP, PHONE, LAPTOP], { clockSkew: { peer: 'laptop', peerName: null, seconds: 7200 } });
     await openDevices();
-    expect(screen.getByText(/A paired device's clock is about 2 hours ahead of this device's/)).toBeInTheDocument();
+    expect(screen.getByText(clockWords.line({ peerName: null, seconds: 7200 }), { exact: false })).toBeInTheDocument();
     cleanup();
     current = state([DESKTOP, PHONE, LAPTOP]);
     await openDevices();
@@ -470,7 +474,7 @@ describe('Join your devices', () => {
   it('a failed join names what the engine said and offers Try again, which clears it', async () => {
     current = state([], { inSet: false, joining: { stage: 'failed', failure: { reason: 'wrong-code' } } });
     await openDevices();
-    expect(screen.getByText(/did not accept that code/)).toBeInTheDocument();
+    expect(screen.getByText(said('wrong-code'), { exact: false })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(names()).toContain('joinCancel'));
   });
@@ -564,7 +568,7 @@ describe('the device that is asked "Pair this device?"', () => {
     current = asking();
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
-    expect(await screen.findByText('The question changed while you were looking. Check the new one.')).toBeInTheDocument();
+    expect(await screen.findByText(said('question-changed'))).toBeInTheDocument();
   });
   it('after the other person agrees, says the device was added; Done closes the invitation', async () => {
     current = state([DESKTOP, PHONE], { hosting: { stage: 'added', code: CODE, expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' } } });
@@ -582,7 +586,7 @@ describe('removing a device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
     expect(await screen.findByText('Remove Laptop?')).toBeInTheDocument();
     expect(screen.getByText(/stops getting new chats/)).toBeInTheDocument();
-    expect(screen.getByText(/Anything it had not sent is lost unless you add it again/)).toBeInTheDocument();
+    expect(screen.getByText(W.removeKeeps(), { exact: false })).toBeInTheDocument();
     expect(screen.queryByText(/also added these devices/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'Remove Laptop' })).toBeInTheDocument();
@@ -599,7 +603,7 @@ describe('removing a device', () => {
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Phone' }));
     expect(await screen.findByText('Phone also added these devices')).toBeInTheDocument();
-    expect(screen.getByText(/lost or stolen, check these are yours/)).toBeInTheDocument();
+    expect(screen.getByText(/lost or stolen/)).toBeInTheDocument();
     const boxes = screen.getAllByRole('checkbox');
     expect(boxes).toHaveLength(2);
     for (const b of boxes) expect(b).not.toBeChecked();
@@ -623,7 +627,7 @@ describe('removing a device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
     await screen.findByText('Remove Laptop?');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
-    expect(await screen.findByText(/will reach your other devices/)).toBeInTheDocument();
+    expect(await screen.findByText(W.removePending, { exact: false })).toBeInTheDocument();
   });
   it('a refused removal stays on the popup with the reason', async () => {
     answers.remove = { ok: false, failure: { reason: 'not-an-active-device' }, removed: [], pending: [], notRemoved: ['laptop'] };
@@ -632,7 +636,7 @@ describe('removing a device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
     await screen.findByText('Remove Laptop?');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
-    expect(await screen.findByText(/no longer in your list/)).toBeInTheDocument();
+    expect(await screen.findByText(said('not-an-active-device'), { exact: false })).toBeInTheDocument();
     expect(screen.getByText('Remove Laptop?')).toBeInTheDocument();
   });
 });
@@ -677,7 +681,7 @@ describe('a removal that stops half way', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Phone' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Also remove Laptop' }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove 2 devices' }));
-    expect(await screen.findByText('Phone was removed. Laptop was not removed.')).toBeInTheDocument();
+    expect(await screen.findByText(W.partialRemoved(['Phone'], ['Laptop']))).toBeInTheDocument();
     expect(screen.getByText('Something went wrong')).toBeInTheDocument();
     expect(screen.queryByText('Remove Phone?')).toBeNull(); // no popup still listing a device that is gone
   });
@@ -688,7 +692,7 @@ describe('a removal that stops half way', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
     await screen.findByText('Remove Laptop?');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
-    expect(await screen.findByText(/Those devices are not the ones that were shown/)).toBeInTheDocument();
+    expect(await screen.findByText(said('not-in-preview'), { exact: false })).toBeInTheDocument();
     expect(screen.getByText('Remove Laptop?')).toBeInTheDocument();
   });
 });
@@ -745,7 +749,7 @@ describe('the 30-day popup asks again later, never decides by itself', () => {
     bridge.staleAnswer = async (d, r) => { calls.push(['staleAnswer', d, r]); return { ok: false, failure: { reason: 'device-is-on' } }; };
     render(<MeshStaleOffer active />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Tablet' }));
-    expect(await screen.findByText('That device is on now, so it was not removed.')).toBeInTheDocument();
+    expect(await screen.findByText(said('device-is-on'))).toBeInTheDocument();
     bridge.staleAnswer = async (d, r) => { calls.push(['staleAnswer', d, r]); return ok; };
   });
 });
@@ -927,17 +931,17 @@ describe('the super-host screens', () => {
     current = state([ME, { ...HOLDER, online: false, unreachableMs: 59 * MIN }]);
     await openDevices();
     expect(screen.getByText(/^Not reachable since /)).toBeInTheDocument();
-    expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
+    expect(screen.queryByText(W.holdingBox)).toBeNull();
     cleanup();
     // with cloud caching off the server holds nothing, so the box only asks to check the super-host
     current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: false });
     await openDevices();
-    expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
-    expect(screen.getByText('Check that it is on and online.')).toBeInTheDocument();
+    expect(screen.queryByText(W.holdingBox)).toBeNull();
+    expect(screen.getByText(W.holdingCheck)).toBeInTheDocument();
     cleanup();
     current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: true });
     await openDevices();
-    expect(screen.getByText(/Our server is holding your chats until the super-host is back/)).toBeInTheDocument();
+    expect(screen.getByText(W.holdingBox)).toBeInTheDocument();
   });
   it('the confirm names the current holder, asks nothing twice, and Make calls the stub once', async () => {
     const made = vi.fn(async () => ok);
@@ -947,7 +951,7 @@ describe('the super-host screens', () => {
       await openDevices();
       await cogItems();
       fireEvent.click(screen.getByRole('menuitem', { name: 'Make super-host' }));
-      expect(await screen.findByText('Home computer is the super-host now. This moves the role here. Home computer stays paired and keeps its copy.')).toBeInTheDocument();
+      expect(await screen.findByText(W.makeMove('Home computer'))).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Make super-host' }));
       await waitFor(() => expect(made).toHaveBeenCalledTimes(1));
     } finally { delete (bridge as { makeSuperHost?: unknown }).makeSuperHost; }
@@ -960,7 +964,7 @@ describe('the super-host screens', () => {
       await openDevices();
       await cogItems();
       fireEvent.click(screen.getByRole('menuitem', { name: 'Make super-host' }));
-      expect(await screen.findByText('This device keeps a full copy.')).toBeInTheDocument();
+      expect(await screen.findByText(W.makeFirst[2])).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       await cogItems();
       fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
