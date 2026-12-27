@@ -83,7 +83,7 @@ export interface MeshServiceOptions {
   /** test seam: a kill at a named step of deleting a version */
   eraseStep?: (name: string) => void;
   /** test seam: the app's sessions, as deleting a version sees them */
-  sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'endSession' | 'dropUnsent' | 'watchedWaiting' | 'takeInWaiting' | 'needsUpdate'>;
+  sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'pauseWaiting' | 'resumeWaiting' | 'endSession' | 'dropUnsent' | 'watchedWaiting' | 'takeInWaiting' | 'needsUpdate'>;
   /** How long a chat file the app has no session for must have been left alone before a deletion may remove it (tests: 0). */
   fileQuietMs?: number;
   /** Where the older sync keeps its copies of chats, and the chat search index. Absent: there are none (tests). */

@@ -1923,6 +1923,8 @@ export function registerIpcHandlers(
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     busyWhy: (id) => runtime?.records.busyWhy(id) ?? '',
     holdWaiting: async (id) => { nativeHost.holdQueued(id); await claudeQueues?.hold(id); },
+    pauseWaiting: async (id) => [...nativeHost.pauseQueued(id), ...await claudeQueues?.pause(id) ?? []],
+    resumeWaiting: async (id, ids) => { await nativeHost.resumeQueued(id, ids); await claudeQueues?.resume(id, ids); },
     showHelpers: (id, kind, keys) => {
       const of = (re: RegExp): Set<string> => new Set(keys.flatMap((k) => re.exec(k)?.[1] ?? []));
       const events = kind === 'claude-code' ? transcriptWatcher.helperEvents(id, of(/(?:^|\/)subagents\/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$/))

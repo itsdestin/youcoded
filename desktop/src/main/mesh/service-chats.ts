@@ -938,7 +938,8 @@ export class MeshChats {
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
       replyWhy: (chat) => moveHost()?.replyWhy?.(chat) ?? '',
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
-      holdWaiting: async (chat) => { await moveHost()?.holdWaiting?.(chat); },
+      pauseWaiting: async (chat) => (await moveHost()?.pauseWaiting?.(chat)) ?? [],
+      resumeWaiting: async (chat, ids) => { await moveHost()?.resumeWaiting?.(chat, ids); },
       providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
       savedProvider: (chat) => this.#providers.get(chat),
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,
@@ -1611,10 +1612,11 @@ export class MeshChats {
           // WHY before the move: the move holds the chat, and a fetch can take minutes. A Cancel or a close ends the wait at once
           const ended = new Promise<null>((done) => { p.ended.signal.addEventListener('abort', () => done(null), { once: true }); });
           const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), press }), ended]);
-          const off = this.presses.refusal(press) ?? coming; if (off) return { ok: false, reason: off };
+          const off = this.presses.refusal(press) ?? coming; if (off) { if (off !== 'chat-arriving') this.mesh.bg('let waiting messages go', this.#mover.release(chat)); return { ok: false, reason: off }; }
         }
       }
       const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}) });
+      if (!check && !r.ok && !['reply-running', 'message-waiting', 'chat-arriving'].includes(r.reason)) this.mesh.bg('let waiting messages go', this.#mover.release(chat));
       if (!check) this.mesh.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
     } finally { if (!check) { this.#initiated.delete(chat); this.#showOwed(chat); } }
   }
