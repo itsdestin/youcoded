@@ -20,7 +20,7 @@ describe('Antigravity permission card', () => {
   afterEach(async () => { cleanup(); await new Promise((r) => setTimeout(r, 0)); delete (window as any).claude; });
 
   const ask = (suggestions?: string[]): ToolCallState => ({
-    id: 'tool-a', toolName: 'Bash', input: { command: 'ls' }, status: 'awaiting-approval', requestId: 'agy:s1:1',
+    id: 'tool-a', toolName: 'Bash', input: { command: 'ls' }, status: 'awaiting-approval', requestId: 'agy-s1:1',
     ...(suggestions ? { permissionSuggestions: suggestions } : {}),
   } as unknown as ToolCallState);
   const renderCard = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
@@ -41,7 +41,7 @@ describe('Antigravity permission card', () => {
     renderCard(ask(['agy:always-allow']));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
-    expect(respond.mock.calls[0][0]).toBe('agy:s1:1');
+    expect(respond.mock.calls[0][0]).toBe('agy-s1:1');
     expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' } });
     cleanup();
 
@@ -106,10 +106,10 @@ describe('Antigravity permission card', () => {
     const actions: any[] = [];
     applyHookEvent({
       sessionId: 's1', type: 'PermissionRequest', timestamp: 1,
-      payload: { tool_name: 'Bash', tool_input: { command: 'ls' }, _requestId: 'agy:s1:1', permission_suggestions: ['agy:always-allow'] },
+      payload: { tool_name: 'Bash', tool_input: { command: 'ls' }, _requestId: 'agy-s1:1', permission_suggestions: ['agy:always-allow'] },
     } as any, (a: any) => actions.push(a));
     const req = actions.find((a) => a.type === 'PERMISSION_REQUEST');
-    expect(req).toMatchObject({ requestId: 'agy:s1:1', toolName: 'Bash', permissionSuggestions: ['agy:always-allow'] });
+    expect(req).toMatchObject({ requestId: 'agy-s1:1', toolName: 'Bash', permissionSuggestions: ['agy:always-allow'] });
   });
 });
 
@@ -121,17 +121,17 @@ describe('Antigravity question card', () => {
     const respond = vi.fn().mockResolvedValue(true);
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
     const question = (options: string[]) => ({ question: 'Which one?', header: '', multiSelect: false, options: options.map((label) => ({ label })) });
-    const tool = { toolUseId: 'call_1', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'agy:s1:1', input: { questions: [question(['red', 'blue']), question(['small', 'large'])] } } as unknown as ToolCallState;
+    const tool = { toolUseId: 'call_1', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'agy-s1:1', input: { questions: [question(['red', 'blue']), question(['small', 'large'])] } } as unknown as ToolCallState;
     render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
     fireEvent.click(screen.getByRole('radio', { name: 'blue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.click(screen.getByRole('radio', { name: 'small' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
-    expect(respond.mock.calls[0]).toMatchObject(['agy:s1:1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
+    expect(respond.mock.calls[0]).toMatchObject(['agy-s1:1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
   });
 
-  it.each([['agy:s1:1', true], ['native-1', false], ['cc-1', false]])('%s: ticked options and typed text are sent apart only for Antigravity', async (requestId, apart) => {
+  it.each([['agy-s1:1', true], ['native-1', false], ['cc-1', false]])('%s: ticked options and typed text are sent apart only for Antigravity', async (requestId, apart) => {
     const respond = vi.fn().mockResolvedValue(true);
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
     const input = { questions: [{ question: 'Which?', header: '', multiSelect: true, options: [{ label: 'Red' }, { label: 'Red, Blue' }] }] };

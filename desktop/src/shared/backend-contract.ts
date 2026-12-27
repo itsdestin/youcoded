@@ -1189,7 +1189,7 @@ interface SessionBridge {
  *  return a handle for `off()`. */
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
-  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void): BridgeHandler;
+  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }, chat?: string) => void): BridgeHandler;
   /** `oldId` ended and `newId` is the tab that shows the chat now. */
   sessionReplaced(cb: (oldId: string, newId: string, chatId?: string) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;

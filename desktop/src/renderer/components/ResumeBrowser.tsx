@@ -1161,7 +1161,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     const off = (window as any).claude.mesh?.onNoticesChanged?.(() => { if (document.hidden) { pending = true; return; } refreshMeshFacts(); });
     const shown = (): void => { if (!document.hidden && pending) { pending = false; refreshMeshFacts(); } };
     document.addEventListener('visibilitychange', shown);
-    return () => { off?.(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
+    return () => { if (typeof off === 'function') off(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
   }, [open, refreshMeshFacts]);
   // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
   const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;
