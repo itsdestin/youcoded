@@ -5,6 +5,7 @@
 //   { handled: true }                         fully intercepted
 //   { handled: true, alsoSendToPty: string }  intercepted, but still forward the text
 // A leading backslash ("\/clear") bypasses handling.
+import { isWatchedChat } from './watch-state';
 import type { ChatAction, TimelineEntry, UsageSnapshot, SessionChatState } from './chat-types';
 import { buildCopyPayload } from '../utils/extract-copy-blocks';
 import { copyText } from '../components/context-menu/clipboard';
@@ -196,10 +197,11 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       }
 
       // Saved so chips update; the event makes them read it now (hooks/useModelModes.ts).
-      const modesApi = window.claude?.modes;
+      // WHY nothing is saved here for a chat another device runs: Fast mode and effort are the settings of the device running it, which saves them itself; this device's own file would show a value the chat does not have.
+      const modesApi = input.sessionId && isWatchedChat(input.sessionId) ? undefined : window.claude?.modes;
       const save = (mode: { fast: boolean } | { effort: string }, what: string, where: string) => {
         // The chip follows the saved value, so a failed save must be told.
-        Promise.resolve(modesApi!.set(mode))
+        Promise.resolve(modesApi!.set({ ...mode, ...(input.sessionId ? { sessionId: input.sessionId } : {}) }))
           .then(() => window.dispatchEvent(new Event(MODES_SAVED_EVENT)))
           .catch((cause: unknown) => reportFailure({ what, cause, where, show: 'toast' }));
       };

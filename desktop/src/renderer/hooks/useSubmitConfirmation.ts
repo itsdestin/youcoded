@@ -1,3 +1,4 @@
+import { isWatchedChat } from '../state/watch-state';
 import type { SessionProvider } from '../../shared/types';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { useCallback, useEffect, useRef } from 'react';
@@ -97,6 +98,8 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
     }
 
     // A single byte takes pty-worker's passthrough path, so it arrives as a keystroke, not paste.
+    // A chat another device runs has no terminal here: a bare Enter would reach nothing, and the host confirms its own sends (the proxy's answer), so there is nothing to retry from this device.
+    if (isWatchedChat(info.sessionId)) { tracked.delete(messageId); return; }
     window.claude.session.sendInput(info.sessionId, '\r');
     // One retry only; the bubble stays pending.
     pressedRef.current.add(messageId);

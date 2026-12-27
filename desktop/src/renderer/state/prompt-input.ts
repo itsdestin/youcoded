@@ -2,6 +2,7 @@ import type { PromptButton } from '../../shared/ink-select-parser';
 import { answerInkMenu, type InkMenuResult } from './ink-menu-driver';
 import { getVisibleScreenText, onBufferReady } from '../hooks/terminal-registry';
 import { nextTerminalUpdate } from '../hooks/usePlanMenu';
+import { getWatchState } from './watch-state';
 
 // The one way a PromptCard button answers a Claude Code Ink select menu. Deliberately
 // bypasses pty-input-gate.ts: driving the live menu is the point.
@@ -69,7 +70,14 @@ export async function sendPromptInput(sessionId: string, button: PromptButton): 
       if (lock === 'held') Promise.resolve().then(() => session.menuLock(sessionId, LOCK_HOLDER, 'release')).catch(() => {});
     }
   }
-  return typeAnswer(sessionId, button) ? { ok: true } : UNREACHABLE;
+  // Destin, watching deck W-13: full parity. A numbered answer takes the same one-at-a-time lock as the verified ones, held a moment past the digit, so this window and a paired device answering at once cannot send two digits.
+  // (A bridge with no menu lock sends at once, as before it existed.)
+  const digitLock = typeof session.menuLock === 'function' ? await acquireMenuLock(session, sessionId) : 'unlocked';
+  if (digitLock === 'busy') return { ok: false, reason: 'busy', typed: false };
+  const typed = typeAnswer(sessionId, button);
+  // benign: the lease frees the lock on the host by itself if this release is lost
+  if (digitLock === 'held') setTimeout(() => { Promise.resolve(session.menuLock?.(sessionId, LOCK_HOLDER, 'release')).catch(() => {}); }, 400);
+  return typed ? { ok: true } : UNREACHABLE;
 }
 
 const UNREACHABLE = { ok: false, reason: 'unreachable', typed: false } as const;
@@ -87,14 +95,28 @@ function typeAnswer(sessionId: string, button: PromptButton): boolean {
 
 /** Answer a card, calling `complete` when it is true to say so: a digit as soon as it is sent; a verified
  *  answer only on success, since Claude Code may never have received it. */
-export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void): Promise<PromptAnswerResult> | undefined {
-  if (button.pick) {
+const session0 = (): { menuLock?: unknown } | undefined => window.claude?.session;
+export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void, card?: { promptId: string; instance?: string }): Promise<PromptAnswerResult> | undefined {
+  // Destin, watching deck W-13: full parity. A chat another device runs has no terminal here: the pick goes to the running device, which does the typing against ITS card.
+  if (card && getWatchState(sessionId)) {
+    return window.claude.session.promptAnswer(sessionId, { kind: 'card', promptId: card.promptId, ...(card.instance ? { instance: card.instance } : {}), label: button.label }).then((r): PromptAnswerResult => {
+      if (r.status === 'done') { complete(); return { ok: true }; }
+      return { ok: false, reason: WATCH_REASON[r.reason] ?? 'unreachable', typed: false };
+    }, (): PromptAnswerResult => ({ ok: false, reason: 'unreachable', typed: false }));
+  }
+  if (button.pick || (session0()?.menuLock)) {
     return sendPromptInput(sessionId, button).then((r) => { if (r.ok) complete(); return r; });
   }
   if (!typeAnswer(sessionId, button)) return Promise.resolve(UNREACHABLE);
   complete();
   return undefined;
 }
+
+/** The running device's refusal words, as the card's own failure kinds (PROMPT_FAILURE_COPY says each). */
+const WATCH_REASON: Record<string, Exclude<PromptAnswerResult, { ok: true }>['reason']> = {
+  'already-answered': 'menu-gone', 'menu-gone': 'menu-gone', 'menu-changed': 'menu-changed', 'bad-choice': 'menu-changed', 'not-taken': 'not-taken', busy: 'busy', unreachable: 'unreachable',
+  'text-mismatch': 'not-taken', 'draft-in-terminal': 'not-taken',
+};
 
 /** If an answer ever throws: says nothing about the unknown cause. */
 export const PROMPT_UNKNOWN_FAILURE = "That may not have reached Claude Code. Check terminal view to see where it stands.";

@@ -114,4 +114,28 @@ describe('InputBar on a chat another device runs', () => {
     rerender(tree('sess-w'));
     expect(box().value).toBe('');                      // the same words: gone, so they cannot be sent again by accident
   });
+
+  it('"@" never searches this device for a folder that is on the other one', async () => {
+    const findFiles = vi.fn(); const listAllFiles = vi.fn();
+    Object.assign((window as any).claude, { fs: { findFiles }, artifacts: { listAllFiles } });
+    render(<ChatProvider><SkillProvider><InputBar sessionId="sess-w" provider="native" folder="/home/them/project" /></SkillProvider></ChatProvider>);
+    fireEvent.change(screen.getByPlaceholderText('Message your assistant...'), { target: { value: 'read @no', selectionStart: 8 } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 250)); });
+    expect(findFiles).not.toHaveBeenCalled();
+    expect(listAllFiles).not.toHaveBeenCalled();
+  });
+
+  it('a long paste is sent as its words, never as a file on this device', async () => {
+    Object.assign((window as any).claude, { fs: { savePastedText: vi.fn().mockResolvedValue('/home/me/youcoded-paste-1-abc123.txt') } });
+    const box = renderComposer();
+    const long = 'word '.repeat(2000);
+    fireEvent.paste(box, { clipboardData: { getData: () => long, items: [], files: [], types: ['text/plain'] } });
+    expect(await screen.findByRole('button', { name: 'Remove Pasted text' })).toBeInTheDocument();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect((window as any).claude.native.send).toHaveBeenCalled());
+    const args = (window as any).claude.native.send.mock.calls[0];
+    expect(args[1]).toContain('word word');
+    expect(args[2]).toEqual([]);
+    expect(uploadAttachment).not.toHaveBeenCalled();
+  });
 });

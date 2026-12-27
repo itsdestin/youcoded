@@ -44,8 +44,6 @@
     "dist",
     // MESH JOIN, temporary: tests that wait for a later package, matched to tests/mesh-join-pending.json by
     // tests/mesh-join-standins.test.ts. This list only ever shrinks, and goes when the join is done.
-    "src/renderer/components/InputBar.watched.test.tsx",
-    "src/renderer/state/watch-parity-send.test.ts",
     "tests/agy-host.test.ts",
     "tests/agy-store.test.ts",
     "tests/app-chat-moves-away-screens.test.tsx",
