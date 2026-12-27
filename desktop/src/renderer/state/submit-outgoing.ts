@@ -20,7 +20,8 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, DISK_FULL_NOT_SENT, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
+import { isRemoteMode } from '../platform';
+import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, diskFullNotSent, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
@@ -130,7 +131,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       // cannot be told apart.
       console.warn('[queue] not ready:', identity);
       throw new QueueSendNotice('reason' in identity && identity.reason === 'disk-full'
-        ? DISK_FULL_NOT_SENT
+        ? diskFullNotSent(isRemoteMode())
         : 'retryable' in identity && identity.retryable
           ? CHAT_NOT_ANSWERING
           : CHAT_COULDNT_TAKE_MESSAGE, false);
@@ -146,7 +147,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // other answer may have, so the person checks before sending again rather than risking a double.
     console.warn('[queue] send not accepted:', result);
     throw result.status === 'rejected'
-      ? new QueueSendNotice(result.reason === 'disk-full' ? DISK_FULL_NOT_SENT : CHAT_COULDNT_TAKE_MESSAGE, false)
+      ? new QueueSendNotice(result.reason === 'disk-full' ? diskFullNotSent(isRemoteMode()) : CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.

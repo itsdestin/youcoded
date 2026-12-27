@@ -166,6 +166,14 @@ describe('host queued Claude submission',()=>{
    expect(vi.mocked(announce).mock.calls).toEqual([[words],[words]]);
   }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);vi.useRealTimers();}
  });
+ it('on another device, says it is the computer whose disk is full',async()=>{
+  const { setConnectionMode }=await import('../src/renderer/platform');setConnectionMode('remote');
+  try{
+   (window as any).claude={session:{queue:{action:vi.fn(async()=>({status:'rejected',message:'x',reason:'disk-full'}))},sendInput:vi.fn()}};
+   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'x',content:'x',paths:[],dispatch:vi.fn()});
+   await vi.waitFor(()=>expect(announce).toHaveBeenCalledWith("The disk on your computer is full, so your message wasn't sent. Free up some space, then try again."));
+  }finally{setConnectionMode('local');}
+ });
  it('an unreadable saved send never blocks later messages in the conversation',async()=>{
   window.localStorage.setItem('youcoded:pending-queue-send:s:broken','{not json');
   window.localStorage.setItem('youcoded:pending-queue-send:s:odd',JSON.stringify({kind:'enqueue',queueId:'root'}));
