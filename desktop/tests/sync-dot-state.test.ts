@@ -1,6 +1,6 @@
 // desktop/tests/sync-dot-state.test.ts
 import { describe, it, expect } from 'vitest';
-import { syncDotFor, findSpaceFor, lastSyncedLabel, latestUnresolvedError, deriveSyncBoxState, oversizeNotice, type SyncStatusData } from '../src/renderer/components/sync-dot-state';
+import { syncPillFor, syncDotFor, findSpaceFor, lastSyncedLabel, latestUnresolvedError, deriveSyncBoxState, oversizeNotice, type SyncStatusData } from '../src/renderer/components/sync-dot-state';
 
 const status = (over: Partial<SyncStatusData> = {}): SyncStatusData => ({
   enabled: true,
@@ -18,6 +18,19 @@ describe('findSpaceFor', () => {
   });
   it('returns null for a folder with no space', () => {
     expect(findSpaceFor('C:\\Users\\x\\elsewhere', status())).toBeNull();
+  });
+});
+
+describe('the chip every project has', () => {
+  const root = '/p/notes';
+  const space = (extra: Record<string, unknown>) => status({ spaces: [{ id: 'project:notes', root, state: 'active', kind: 'project', remote: null, ...extra }] as never });
+  it('says "Only on this device" for one that never left it, with Sync on or off', () => {
+    expect(syncPillFor('/elsewhere', status())?.short).toBe('Only on this device');
+    expect(syncPillFor(root, { ...space({}), enabled: false })?.short).toBe('Only on this device');
+  });
+  it('does not say it for a project that may have copies elsewhere', () => {
+    expect(syncPillFor(root, space({ state: 'stopped' }))?.short).toBe('Sync paused');
+    expect(syncPillFor(root, { ...space({ remote: 'r' }), enabled: false })?.short).toBe('Sync off');
   });
 });
 
@@ -64,7 +77,7 @@ describe('syncDotFor', () => {
     }));
     expect(d?.color).toBe('green');
   });
-  it('gray "Sync stopped" for a stopped project, even while Sync is on', () => {
+  it('a stopped project says so, never that it is only here, even while Sync is on', () => {
     const s = status();
     s.spaces = s.spaces.map((sp) =>
       sp.id === 'project:budget-app' ? { ...sp, state: 'stopped' as const } : sp);
@@ -275,5 +288,35 @@ describe('oversizeNotice', () => {
     expect(mixed.header).toMatch(/files/);
     expect(mixed.header).not.toMatch(/conversation/);
     expect(mixed.body).not.toMatch(/\d/);
+  });
+});
+
+describe('a shared project that keeps failing to save here', () => {
+  it('shows the problem mark even when GitHub sync is off or never held the folder', () => {
+    const status = { enabled: false, spaces: [], recentEvents: [], failing: [{ folder: '/home/me/Budget', why: 'disk full' }] };
+    expect(syncPillFor('/home/me/Budget', status)?.short).toBe('Sync problem');
+    expect(syncPillFor('/home/me/Budget', { ...status, failing: [] })?.short).not.toBe('Sync problem');
+  });
+});
+
+describe('a project kept in step between the person\'s own devices', () => {
+  const root = 'C:\\Users\\x\\YouCoded\\Projects\\shared';
+  const mesh = [{ id: 'project:shared', kind: 'project' as const, root, state: 'active' as const, mesh: true as const }];
+
+  it('reads Synced, with GitHub sync off or on, and is found so Stop syncing is offered', () => {
+    for (const enabled of [false, true]) {
+      const st = status({ enabled, mesh });
+      expect(syncPillFor(root, st)).toMatchObject({ short: 'Synced', tone: 'ok' });
+      expect(findSpaceFor(root, st)?.id).toBe('project:shared');
+    }
+  });
+
+  it('a failing save still outranks it', () => {
+    expect(syncPillFor(root, status({ mesh, failing: [{ folder: root, why: 'no room' }] }))?.short).toBe('Sync problem');
+  });
+
+  it('is not one of GitHub\'s spaces, so it never reads there as a half-finished set-up', () => {
+    const st = status({ mesh });
+    expect(st.spaces.map((s) => s.id)).not.toContain('project:shared');
   });
 });

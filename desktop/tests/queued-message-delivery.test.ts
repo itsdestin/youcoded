@@ -321,7 +321,8 @@ describe('a chat\'s queue as the screens see it (wired the way the app wires it)
   });
 
   it('Stop sends exactly one Escape even with an unhealthy helper; Clear waits for cleanup, runs once and keeps messages paused', async () => {
-    const f = await wired(); f.setSafe(); await f.send('pending', 'retain me'); const unhealthy = vi.spyOn(f.bridge, 'isReady').mockReturnValue(false);
+    const f = await wired(); f.setSafe(); f.setWorking(true); await f.send('pending', 'retain me'); f.setWorking(false); // waiting in the strip, not just sent (a Stop takes a just-sent message back)
+    const unhealthy = vi.spyOn(f.bridge, 'isReady').mockReturnValue(false);
     expect(await f.runtime.action('s', { kind: 'stop' })).toMatchObject({ status: 'done' }); unhealthy.mockRestore();
     expect(f.manager.sendInput).toHaveBeenCalledExactlyOnceWith('s', '\x1b');
     await f.transport().poll('s', 'inc'); const offered = f.idleOffer(); const staged = await f.transport().poll('s', 'inc'); expect(staged.kind).toBe('stage');

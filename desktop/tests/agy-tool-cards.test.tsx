@@ -280,7 +280,7 @@ describe('a question beside the other card rules', () => {
     const chat = new Chat();
     announce(chat, { title: 'Run ask_question' });
     await chat.ask(1, { sessionId: 's', toolCall: call({ name: 'ask_question', rawInput }), options: [] });
-    chat.state = chatReducer(chat.state, { type: 'PERMISSION_RESPONDED', sessionId: S, requestId: `agy:${S}:1` } as never);
+    chat.state = chatReducer(chat.state, { type: 'PERMISSION_RESPONDED', sessionId: S, requestId: chat.askIds.get(1)! } as never);
     expect(chat.question('2', undefined, form)).toBe('c');
     expect(chat.cards()).toHaveLength(1);
   });
@@ -290,7 +290,7 @@ describe('a question beside the other card rules', () => {
     announce(chat, { name: 'ask_question', rawInput });
     expect(chat.question('1', 'c', form)).toBe('c');
     await chat.ask(2, { sessionId: 's', toolCall: call({ title: 'Run ask_question' }), options: [] });
-    expect(chat.cards().find((c) => c.toolUseId === 'c')).toMatchObject({ toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: `agy:${S}:1` });
+    expect(chat.cards().find((c) => c.toolUseId === 'c')).toMatchObject({ toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: expect.stringMatching(/^agy-/) });
   });
 
   it('is drawn once: its card does not also open to list the same question as arguments', () => {

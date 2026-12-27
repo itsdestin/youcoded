@@ -1,6 +1,6 @@
 import { Button } from '../ui';
 import { formatFileSize, REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../shared/remote-file-limits';
-import { downloadFile, fileExit } from './download-file';
+import { canDownload, canShare, downloadFile, shareFile } from './download-file';
 
 // The card a phone shows for a file over its preview ceiling (remote-file-limits.ts): name,
 // size, Download. Shared by ActiveArtifactView and BinaryContent so they cannot differ.
@@ -42,11 +42,12 @@ export function RemoteFileCard({ path, sizeBytes, reason, projectRoot, artifactI
         </div>
         {reason === 'too-large' && (
           <p className="text-xs text-fg-muted mt-1">
-            Too big to preview on a phone (limit {limit}). {fileExit() === 'Share' ? 'Share it to open it in another app.' : 'Download it instead.'}
+            Too big to preview on a phone (limit {limit}). {canShare() ? 'Share it to open it in another app.' : 'Download it instead.'}
           </p>
         )}
-        <div className="mt-3">
-          <Button variant="primary" size="sm" onClick={download}>{fileExit() === 'Share' ? 'Share' : 'Download'}</Button>
+        <div className="mt-3 flex gap-2">
+          {canDownload() && <Button variant="primary" size="sm" onClick={download}>Download</Button>}
+          {canShare() && <Button variant="primary" size="sm" onClick={() => { void shareFile(path); }}>Share</Button>}
         </div>
       </div>
     </div>

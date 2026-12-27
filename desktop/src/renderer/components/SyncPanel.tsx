@@ -23,6 +23,7 @@ import { SyncAdditionalBackups, SyncBackupDialogs, useBackupActions } from './Sy
 import { SyncWarningsSection } from './SyncWarningsSection';
 import { SyncLogSection, useSyncLog } from './SyncLogSection';
 import { SyncEditBackendForm as EditBackendForm } from './SyncEditBackendForm';
+import { BackupStatusAndRestore, backupProviders } from './mesh/BackupStatusAndRestore';
 
 
 // Sync copies only ~/YouCoded's Personal + Projects (sync-spaces/managed-roots.ts); memory,
@@ -548,6 +549,9 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                   onRetry={() => { const retry = actionFailure.retry; setActionFailure(null); retry(); }} />
               </div>
             )}
+
+            {/* WHY first (walkthrough-1 Q-1/Q-2): the GitHub backup's status pill and the one "Restore from backup" row; they draw nothing where this device has no cloud backup of its own. `configured` = the backups this device has set up. */}
+            <BackupStatusAndRestore configured={backupProviders(status?.backends, !!main.spacesStatus?.enabled)} />
 
             <SyncMainBackup main={main} status={status} />
 

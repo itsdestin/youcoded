@@ -143,7 +143,8 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   }, [select]);
   // Ask first, as the main window does, unless "Don't show again" is set (one stored setting for both).
   const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
-  const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  // The buddy's tab X is the person's own close, so it travels to the other devices.
+  const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id, { userClose: true }); }, []);
   const chatStore = useChatStore();
   const closeSession = useCallback((id: string) => {
     // Waiting messages are lost with the chat, and work is cut off, so it asks even with "Don't show again" on.

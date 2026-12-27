@@ -6,8 +6,7 @@
 interface CloseAnswer {
   /** false = Cancel — the window stays open, nothing else happens. */
   close: boolean;
-  /** Only when `close`. true = keep tracked so Welcome back offers these again;
-   *  missing/false = untrack each owned session before destroying it. */
+  /** Sent by the window; nothing reads it. */
   reopen?: boolean;
 }
 
@@ -16,6 +15,8 @@ export interface CloseRequestPush {
   sessions: number;
   /** 'update' = Restart to update asked, 'restart' = Settings' Restart now: the prompt words it so, not as a close. */
   reason?: 'update' | 'restart';
+  /** The window also says that some chats may not have synced (mesh/quit-sync.ts). */
+  unsynced?: boolean;
 }
 
 export interface CloseRequestManagerDeps {
@@ -43,7 +44,7 @@ export const UPDATE_REQUEST_KEY = -1;
 export interface CloseRequestManager {
   /** Ask windowId's renderer to confirm. While one is outstanding, another call for the same
    *  window reuses it (`send` is not called again) and both promises resolve together. */
-  request(windowId: number, sessions: number, send: (push: CloseRequestPush) => void, opts?: { reason?: 'update' | 'restart' }): Promise<CloseAnswer>;
+  request(windowId: number, sessions: number, send: (push: CloseRequestPush) => void, opts?: { reason?: 'update' | 'restart'; unsynced?: boolean }): Promise<CloseAnswer>;
   /** The renderer answered. A no-op if the request already settled. */
   answer(requestId: string, answer: CloseAnswer): void;
   /** The window reloaded or crashed with its prompt open: settle as Cancel, or every later
@@ -71,9 +72,7 @@ export function applyCloseAnswer(
   effects: CloseAnswerEffects,
 ): boolean {
   if (!answer.close) return false;
-  if (!answer.reopen) {
-    for (const sid of currentlyOwned) effects.untrack(sid);
-  }
+  // Closing a window or quitting is not closing a chat: they stay listed and open again at the next launch.
   for (const sid of currentlyOwned) {
     effects.destroySession(sid);
     effects.releaseSession(sid);
@@ -101,7 +100,7 @@ export function createCloseRequestManager(deps: CloseRequestManagerDeps): CloseR
       const entry: PendingRequest = { requestId, resolvers: [], onQuit: opts?.reason ? CANCEL : KEEP_TRACKED };
       pending.set(windowId, entry);
       const promise = new Promise<CloseAnswer>((resolve) => entry.resolvers.push(resolve));
-      send(opts?.reason ? { requestId, sessions, reason: opts.reason } : { requestId, sessions });
+      send({ requestId, sessions, ...(opts?.reason ? { reason: opts.reason } : {}), ...(opts?.unsynced ? { unsynced: true } : {}) });
       return promise;
     },
 

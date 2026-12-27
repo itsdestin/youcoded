@@ -28,7 +28,8 @@ const sources = (o: { takeover?: string | null; recorded?: string | null; transc
   transcript: async () => (o.transcript ? { mode: o.transcript, ...o.times } : null),
 });
 const stored: (string | null)[] = [];
-const deps = { setNativeMode: async (_id: string, m: string | null) => { stored.push(m); }, log: () => {} };
+let skipOn = true;   // this device's Skip permissions switch
+const deps = { setNativeMode: async (_id: string, m: string | null) => { stored.push(m); }, log: () => {}, skipAllowed: async () => skipOn };
 const claude: ResumeStartOpts = { provider: 'claude', resumeSessionId: 's', cwd: '/p', skipPermissions: false };
 const run = (o: Partial<ResumeStartOpts>, s: ResumeModeSources) => resolveResumeMode({ ...claude, ...o }, s, deps);
 /** What Claude Code is actually started with, and so what the badge says at once. */
@@ -52,6 +53,26 @@ describe('lastTranscriptMode', () => {
     expect((await lastTranscriptMode(file([rec('bypassPermissions'), rec('someday')])))?.mode).toBe('someday');
     expect(await lastTranscriptMode(file([{ type: 'user' }]))).toBeNull();
     expect(await lastTranscriptMode('/nowhere/x.jsonl')).toBeNull();
+  });
+});
+
+describe('a chat with Skip permissions, reopened or moved here', () => {
+  afterEach(() => { skipOn = true; });
+  const cases = [
+    ['reopened, as recorded', sources({ recorded: 'bypass' }), {}],
+    ['moved here', sources({ takeover: 'bypass' }), {}],
+    ['reopened with no record', sources(), { skipPermissions: true }],
+  ] as const;
+
+  it.each(cases)('keeps it where this device allows it (%s)', async (_name, from, o) => {
+    const out = await run(o, from);
+    expect([out.skipPermissions, out.skipHeld]).toEqual([true, undefined]);
+  });
+
+  it.each(cases)('starts without it where the switch is off, and says so (%s)', async (_name, from, o) => {
+    skipOn = false;
+    const out = await run(o, from);
+    expect([out.skipPermissions, out.skipHeld, badge(out) === 'bypass']).toEqual([false, true, false]);
   });
 });
 

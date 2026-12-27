@@ -1,4 +1,5 @@
 // The question form: one question a page, with Back, a box for the person's own words, the count and Next on one line.
+import { getWatchState } from '../../state/watch-state';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ToolCallState } from '../../../shared/types';
 import { Button, CheckboxMark, CloseButton, Textarea } from '../ui';
@@ -13,9 +14,11 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // The answers go back through `updatedInput`. Words typed with nothing picked ARE the answer; typed beside a single
 // pick they ride along as a note; with several picks allowed they join the list.
 
-export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed }: {
+export function AskUserQuestionCard({ tool, requestId, sessionId, asker, onResponded, onFailed }: {
   tool: ToolCallState;
   requestId: string;
+  /** The chat the card is in: a chat another device runs answers through that device (watching deck W-13). */
+  sessionId?: string;
   onResponded?: () => void;
   onFailed?: () => void;
   /** A specialist's own question names it. */
@@ -26,7 +29,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   // the hook deps below.
   const questions = useMemo(() => normalizeQuestions(tool.input), [tool.input]);
   // Antigravity questions are ours end to end like native ones (main/agy/questions.ts), so they answer by position too.
-  const isNative = requestId.startsWith('native-') || requestId.startsWith('agy:');
+  const isNative = requestId.startsWith('native-') || requestId.startsWith('agy-');
   // WHY: native asks have independent request-local positions; Claude Code's
   // legacy answer map and card state were keyed by question wording. Q22 keeps
   // that CC behavior, including duplicates, without inventing CC transport IDs.
@@ -48,6 +51,14 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
     return !!sel?.size || !!(text[key] ?? '').trim();
   };
   const allAnswered = questions.every((_q, qi) => answered(qi));
+
+  // Shaped for usePermissionRespond: true = delivered, false = the card is closed (someone else answered), a throw = unconfirmed.
+  const answerWatched = useCallback(async (request: Parameters<typeof window.claude.session.promptAnswer>[1]) => {
+    const r = await window.claude.session.promptAnswer(sessionId!, request);
+    if (r.status === 'done') return true;
+    if (r.reason === 'already-answered' && onFailed) return false;
+    throw new Error(r.reason);
+  }, [sessionId, onFailed]);
 
   const handleSelect = useCallback((key: string, label: string, multiSelect: boolean) => {
     setAnswers(prev => {
@@ -78,7 +89,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
     const annotationsObj: Record<string, { notes: string }> = {};
     // `picked` / `typed` (Antigravity only): its form takes the ticked options and the typed text apart, and the joined line cannot be split
     // again when a label holds a comma. Native and Claude Code answers are unchanged.
-    const sendApart = requestId.startsWith('agy:');
+    const sendApart = requestId.startsWith('agy-');
     const orderedAnswers: Array<{ answer: string; note?: string; picked?: string[]; typed?: string }> = [];
     for (const [qi, q] of questions.entries()) {
       const key = keyFor(q.question, qi);
@@ -96,6 +107,12 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       }
     }
     const hasNotes = Object.keys(notesObj).length > 0;
+    // Destin, watching deck W-13: full parity. A question asked in a chat another device runs: the running device builds the answer from ITS OWN copy of the question
+    // (a watching device only says which options were picked) and the first answer from any device wins.
+    if (sessionId && getWatchState(sessionId)) {
+      await respond(() => answerWatched({ kind: 'question', requestId, reply: { kind: 'answers', answers: answersObj, ...(hasNotes ? { notes: notesObj } : {}), ...(isNative && !sendApart ? { orderedAnswers } : {}) } }));
+      return;
+    }
     await respond(() => window.claude.session.respondToPermission(requestId, {
       decision: {
         behavior: 'allow',
@@ -109,11 +126,12 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         },
       },
     }));
-  }, [allAnswered, responding, questions, answers, text, requestId, isNative, respond]);
+  }, [allAnswered, responding, questions, answers, text, requestId, sessionId, isNative, respond, answerWatched]);
 
   const handleDeny = useCallback(async () => {
+    if (sessionId && getWatchState(sessionId)) { await respond(() => answerWatched({ kind: 'question', requestId, reply: { kind: 'deny' } })); return; }
     await respond(() => window.claude.session.respondToPermission(requestId, { decision: { behavior: 'deny' } }));
-  }, [requestId, respond]);
+  }, [requestId, sessionId, respond, answerWatched]);
 
   const q = questions[at];
   const key = keyFor(q.question, at);

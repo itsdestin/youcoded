@@ -58,7 +58,7 @@ export async function previewResumeSkip(ui: MeshDevicesUi | null, id: string, pr
   // WHY read ONCE and applied twice (review F7): equal answers mean the chat decides; different ones mean the caller's default does.
   const carried = await lastChatMode(false, resumeModeSources({ ui, native: false, id, folder: local, logOnly: !!(plan && 'note' in plan && plan.note) }, true));
   if (!carried) return null;
-  const deps = { setNativeMode: async () => {}, log: () => {} };
+  const deps = { setNativeMode: async () => {}, log: () => {}, skipAllowed: async () => true };   // the preview asks about the chat only; the switch itself is hidden when off
   const [off, on] = await Promise.all([false, true].map(async (skipPermissions) => !!(await applyCarriedMode({ provider: 'claude', resumeSessionId: id, skipPermissions }, carried, deps)).skipPermissions));
   return off === on ? off : null;
 }

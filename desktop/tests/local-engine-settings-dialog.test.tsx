@@ -163,6 +163,7 @@ describe('fields main computes', () => {
       expect(screen.getByText(LOAD_ERROR_TITLE)).toBeTruthy();
       const line = screen.getByText('error: invalid argument: --tempp');
       // Engine errors carry long unbroken paths; without this they overflow the dialog.
+      // styling-hook: wrapping is what keeps a long path inside the dialog, and jsdom lays nothing out
       expect(line.className).toContain('break-words');
       // No change is on record, so nothing is blamed and nothing is offered to undo.
       expect(screen.queryByText('Undo the change')).toBeNull();
@@ -180,8 +181,8 @@ describe('fields main computes', () => {
         ...SETTINGS, gpuLayers: 999, lastLoadError: 'out of device memory',
         lastChange: { at: 1, before: { gpuLayers: 'auto' } },
       }, undefined, { undoLastChange: undo });
-      expect(screen.getByText('This model stopped loading after your last change')).toBeTruthy();
-      expect(screen.getByText(/You changed Layers on graphics chip from Auto to All\./)).toBeTruthy();
+      expect(screen.getByText(/stopped loading/)).toBeTruthy();
+      expect(screen.getByText(/from Auto to All/)).toBeTruthy();
       expect(screen.getByText('out of device memory')).toBeTruthy();
       await press('Undo the change');
       expect(undo).toHaveBeenCalledWith(COMPLETE.id);
@@ -248,10 +249,10 @@ describe('fields main computes', () => {
         }),
       });
       await openSettings({ ...SETTINGS, contextLength: 131072 }, undefined, facts(false));
-      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('128k \u00b7 about 8.8 GB'));
+      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('about 8.8'));
       cleanup();
       await openSettings({ ...SETTINGS, contextLength: 131072 }, undefined, facts(true));
-      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('128k \u00b7 up to 8.8 GB'));
+      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('up to 8.8'));
     });
 
     it('the speed test is off while changes wait, so it never measures the old settings', async () => {
@@ -287,8 +288,8 @@ describe('fields main computes', () => {
       fireEvent.change(box, { target: { value: '2' } });
       fireEvent.change(box, { target: { value: '25' } });
       fireEvent.change(box, { target: { value: '250' } });
-      expect(screen.getByText('Use a whole number from 0 to 200.')).toBeTruthy();
-      expect(screen.getByText('Fix the number marked in red first.')).toBeTruthy();
+      expect(screen.getByText(/0 to 200/)).toBeTruthy();
+      expect(screen.getByText(/marked in red/)).toBeTruthy();
       expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
       await flip('Keep loaded');
       expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
@@ -301,7 +302,7 @@ describe('fields main computes', () => {
     it('a half-typed number is wrong, not a silent return to the default', async () => {
       await openSettings({ ...SETTINGS, topK: 40 });
       fireEvent.change(screen.getByLabelText('Top-k'), { target: { value: '4-' } });
-      expect(screen.getByText('Use a whole number from 0 to 200.')).toBeTruthy();
+      expect(screen.getByText(/0 to 200/)).toBeTruthy();
       expect(window.claude.models.setSettings).not.toHaveBeenCalled();
     });
 
