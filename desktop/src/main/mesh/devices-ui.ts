@@ -23,6 +23,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
+import type { MoveMark } from './move-mark';
 import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
@@ -1022,6 +1023,12 @@ export class MeshDevicesUi {
     void this.#svc.fetchAttached(this.chatKeyFor(kind, conversationId)).catch((cause) => reportFailure({ what: 'fetch the files attached in a saved chat (they cannot be opened yet)', cause, where: 'mesh.attachments' }));
   }
   /** For a chat that starts here with files attached on another device (the chat names them by that device's path): what the assistant is told, and the folder it may read. */
+  async moveNote(kind: MeshChatKind, conversationId: string): Promise<string | undefined> {
+    return this.#svc.inSet() ? (await this.#svc.moveNote(this.chatKeyFor(kind, conversationId))) ?? undefined : undefined;
+  }
+  async moveMarks(kind: MeshChatKind, conversationId: string): Promise<MoveMark[]> {
+    return this.#svc.inSet() ? this.#svc.moveMarks(this.chatKeyFor(kind, conversationId)) : [];
+  }
   async attachedNote(kind: MeshChatKind, conversationId: string): Promise<{ note: string; dir: string | null } | undefined> {
     const chat = this.chatKeyFor(kind, conversationId);
     const files = await this.#svc.attachedElsewhere(chat);
