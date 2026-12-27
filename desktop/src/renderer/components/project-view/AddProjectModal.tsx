@@ -50,6 +50,7 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
   // With global Sync off, every sync promise softens to "once you turn on Sync". null = unknown
   // (no syncspaces handlers) — show no note.
   const [syncEnabled, setSyncEnabled] = useState<boolean | null>(null);
+  const [home, setHome] = useState<string | null>(null);
   const cancelledRef = useRef(false);
   const inFlightRef = useRef(false);
   const worked = useWorkedFolders();
@@ -57,7 +58,7 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
   useEffect(() => {
     cancelledRef.current = false;
     (window as any).claude.syncSpaces.status()
-      .then((s: any) => { if (!cancelledRef.current) setSyncEnabled(!!s?.enabled); })
+      .then((s: any) => { if (!cancelledRef.current) { setSyncEnabled(!!s?.enabled); setHome(s?.home ?? null); } })
       .catch(() => { if (!cancelledRef.current) setSyncEnabled(null); });
     return () => { cancelledRef.current = true; };
   }, []);
@@ -222,14 +223,15 @@ export default function AddProjectModal({ onClose, onAdded, startAt }: Props) {
               <ChoiceText title="Keep it where it is">Only on {thisDevice()}. The folder doesn't move and nothing changes.</ChoiceText>
             </button>
 
-            <button
+            {/* The home folder is never synced, so it is never offered. */}
+            {existing.path !== home && <button
               // Drop a stale error so it does not reappear after cancelling ImportProjectModal.
               onClick={() => { setError(null); setStep({ kind: 'move', path: existing.path, baseName: existing.baseName }); }}
               disabled={busy}
               className={CHOICE}
             >
               <ChoiceText title="Move it into YouCoded so it syncs">The folder moves to ~/YouCoded/Projects/ and syncs across your devices. Anything pointing at the old location (shortcuts, open terminals) will need the new path.</ChoiceText>
-            </button>
+            </button>}
           </>
         )}
         {/* The design guide's error line. */}
