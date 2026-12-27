@@ -8,7 +8,7 @@ import { COMPACT_CONTROL_TIMEOUT_MS } from './claude-control-types';
 import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from '../main/marketplace-auth-store';
 import type { ApiResult } from '../main/marketplace-api-handlers';
-import type { PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult } from './types';
+import type { PerformanceConfigSnapshot, SessionMetaResult } from './types';
 import type { ClaudeAccountStatus } from './claude-account-types';
 import type { AgyAccountStatus } from './agy-account-types';
 import type { AgyReporterResult, AgyReporterStatus } from './agy-notice';
@@ -120,10 +120,7 @@ export function bridgeMethods(wire: BridgeWire) {
       setTag: (sessionId: string, tagId: string, value: boolean) => call('session:set-tag', { sessionId, tagId, value }),
       setNote: (sessionId: string, note: string) => call('session:set-note', { sessionId, note }),
       getMeta: (sessionId: string): Promise<SessionMetaResult> => call('session:get-meta', { sessionId }),
-      // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
       terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
-      reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
-      forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
       // Longer than the usual 30s for a phone or browser: a long chat takes a while to read and send.
       exportDocument: (request: Req<'session:export-document'>) => call('session:export-document', request, { timeoutMs: 120_000 }),
     },

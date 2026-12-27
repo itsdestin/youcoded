@@ -798,9 +798,6 @@ const sessionEntries: MainChannelDef[] = [
     handler: () => detectTerminalPrograms(),
   }),
 
-  // MESH-STANDIN(P12): these two go with the Welcome back screen in the window; main reopens the chats itself.
-  defineChannel({ name: IPC.SESSION_REOPEN_LIST, kind: 'handle', handler: async () => [] }),
-  defineChannel({ name: IPC.SESSION_FORGET_REOPEN, kind: 'handle', handler: async () => ({ ok: true }) }),
 ];
 
 /** Entries whose handler never reads the bound ops, so they have nothing to wait for. */

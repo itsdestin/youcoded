@@ -1,6 +1,6 @@
 // Request/response rows of the session:*, session-naming:* and transcript:* channels; ChannelTypes extends this.
 import type {
-  SessionInfo, SessionCreateResult, SessionMetaResult, PastSession, ReopenEntry,
+  SessionInfo, SessionCreateResult, SessionMetaResult, PastSession,
   TranscriptPageRequest, TranscriptPageResult,
 } from './types';
 import type { CreateSessionOpts } from '../main/session-manager';
@@ -83,6 +83,4 @@ export interface SessionChannelTypes {
   // Each row also says whether that session ran with Skip permissions on.
   /** The installed programs a new terminal can start with. The computer's own windows only. */
   'session:terminal-programs': { request: void; response: Array<{ id: string; name: string }> };
-  'session:reopen-list': { request: void; response: ReopenEntry[] };
-  'session:forget-reopen': { request: { ids: string[] }; response: { ok: boolean } };
 }
