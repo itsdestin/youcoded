@@ -8,6 +8,7 @@
 import { CborValue, asArray, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 import { type MeshChatKind, MESH_CHAT_KINDS } from '../../../shared/mesh-chat-kind';
+import { splitChatId } from '../transcript-place';
 
 export const KIND_LINES = 'rep.lines';
 export const KIND_SUM = 'rep.sum';
@@ -135,8 +136,11 @@ export function parseIntrosBody(body: unknown): IntroBody[] {
   if (!body || typeof body !== 'object' || !('batch' in body)) return [parseIntroBody(body)];
   return guard(() => {
     const m = asMap(body, 'intro batch');
-    // WHY: a kind of chat a newer build added is left out by itself, not with every other chat in the batch
-    const known = (v: unknown): boolean => { const rt = (v as { rt?: unknown } | null)?.rt; return typeof rt !== 'string' || (MESH_CHAT_KINDS as readonly string[]).includes(rt); };
+    // WHY left out by itself, not with every other chat in the batch: a kind of chat a newer build added, and an id that is not a chat id (a hand-copied file here has one)
+    const known = (v: unknown): boolean => {
+      const { rt, chat } = (v ?? {}) as { rt?: unknown; chat?: unknown };
+      return (typeof rt !== 'string' || (MESH_CHAT_KINDS as readonly string[]).includes(rt)) && (typeof chat !== 'string' || !!splitChatId(chat));
+    };
     return asArray(m.batch, 'batch', MAX_INTROS_PER_FRAME).filter(known).map(parseIntroBody);
   });
 }
@@ -151,7 +155,7 @@ export function parseIntroBody(body: unknown): IntroBody {
     // (review 7: a root carries no token at all. The review-6 exception for a "recovered" root token is gone with wire recovery: an announcement that carries one is REJECTED here, like any other malformed one)
     if ((parent === null) !== (forkLine === null) || (parent === null) !== (forkHash === null) || (parent === null) !== (token === null)) throw new RangeError('fork fields');
     const chatId = asText(m.chat, 'chat', 256);
-    if (chatId.length === 0) throw new RangeError('chat id');
+    if (!splitChatId(chatId)) throw new RangeError('chat id');   // it becomes a file name and a program argument
     return { version: ver(m.v), chatId, runtime: oneOf(m.rt, MESH_CHAT_KINDS, 'runtime'), parent, forkLine, forkHash, token, writer: asBytes(m.writer, 'writer', 16), nonce: m.nonce === null || m.nonce === undefined ? null : asBytes(m.nonce, 'nonce', 16), sig: asBytes(m.sig, 'sig', 64) };
   });
 }

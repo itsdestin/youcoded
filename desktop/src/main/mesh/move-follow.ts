@@ -10,6 +10,7 @@
 //  A device that was OFF when the move happened learns it from the control log when it comes back and does the same.
 //  The session is ended for EVERY move, including one this device's own window made: `initiated` only decides who OPENS the watch view (the window does it itself then). A window that closes, or fails to open the other
 //  device's copy, still leaves no session behind (a chat must never run on two devices). A start that is still in flight when the move is learned is waited for and ended (H2).
+import { splitChatId } from './transcript-place';
 import { needsProgram } from './watch/needs-program';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -243,7 +244,10 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
     const cannot = await app.canStart({ chat, ...f, ...how });
     step('canStartMs');
     if (cannot) return no(`This device cannot start it: ${cannot}.`);
-    const ok = await app.startSession({ chat, ...f, ...how, sessionId: d.sessionIdOf(chat) });
+    const sessionId = d.sessionIdOf(chat);
+    // WHY here too: the last step before a program is given it as an argument
+    if (!splitChatId(`${f.runtime}:${sessionId}`)) return no('This chat cannot be started: its id is not a chat id.');
+    const ok = await app.startSession({ chat, ...f, ...how, sessionId });
     step('programMs');
     d.log?.('start-steps', { chat: shortChat(chat), ...took });
     d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(ok ? {} : { why: (app.startFailure?.(chat) ?? 'not said').slice(0, 160) }), ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
