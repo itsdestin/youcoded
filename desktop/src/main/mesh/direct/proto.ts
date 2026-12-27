@@ -4,8 +4,9 @@
 // WHAT THIS GIVES (in plain words)
 //  * A stranger on the wifi gets NOTHING back, not even an error: the first message has to carry a proof that the sender holds the
 //    set secret (a keyed check), and without it the listener says nothing and hangs up.
-//  * Even a holder of the secret is only answered if the device it names is a CURRENT member on the roster (a removed device is
-//    held at the first message, before the listener reveals anything about itself).
+//  * Even a holder of the secret is only answered if the device it names is a member on the listener's roster. A listener that has
+//    heard of a removal holds that device at the first message, before revealing anything about itself. One that has not heard yet
+//    still takes it for a member until it hears (from the relay or another member): with neither reachable, for as long as that lasts.
 //  * Then both sides prove who they are with their roster signing keys, over a fresh key exchange (so a recorded conversation
 //    cannot be opened later, and nobody can replay an old handshake).
 //  * Device ids are sent encrypted, so a passive watcher of the wifi sees only random-looking bytes.
@@ -24,11 +25,12 @@
 //
 // WHY THE FIRST MESSAGE IS SIGNED AND TIMED (security review F1, F2): the responder answers ONLY a message that (a) passes the keyed check,
 // (b) names a current roster member, (c) carries that member's own signature over it and (d) is fresh (a small time window) and not seen
-// before. So a device that was removed (it still holds old secrets and can name a current member) gets zero bytes: it cannot sign for the
-// member it names, and it cannot sign for itself because it is no longer on the roster. A recorded M1 replayed later gets zero bytes.
+// before. So a device whose removal the listener knows of (it still holds old secrets and can name a current member) gets zero bytes: it
+// cannot sign for the member it names, and it cannot sign for itself because it is no longer on the roster. A recorded M1 replayed later gets zero bytes.
 //
 // WHY ONLY THE NEWEST SECRET (F1, F13): a removed device keeps every secret it ever held, and the oldest is shared by everybody ever paired.
-// The direct door and the announcements are keyed by the NEWEST generation only, which a removed device never receives. COST, said plainly:
+// The direct door and the announcements are keyed by the newest generation the listener holds, which a removed device never
+// receives once the listener has it. COST, said plainly:
 // a member that is merely behind (has not yet received the newest generation) cannot use the direct door; it catches up through the relay
 // (the removal bundle is a relay frame sealed for exactly this), after which the door opens for it. With no relay, a behind member stays out
 // until it gets the secret some other way.

@@ -28,6 +28,7 @@ export function mayPush(visibility: Visibility): PushVerdict {
 }
 
 // WHY re-exported: the branch name and id live in a leaf module (sync-spaces/backup-lane.ts) so the git transport can use them without loading the Mesh.
+import { isAutomationSlug } from '../../slug-encoding';
 export { backupBranch, newBackupId } from '../../sync-spaces/backup-lane';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- status
@@ -49,7 +50,7 @@ export async function chatsOverUploadCap(roots: Array<{ runtime: MeshChatKind; d
     if (byKind(root.runtime, { 'claude-code': false, native: false, antigravity: true })) continue;   // never sent to GitHub at any size, so nothing is "missing" there
     let dirs; try { dirs = await fsp.readdir(root.dir, { withFileTypes: true }); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) continue; throw e; }
     for (const d of dirs) {
-      if (!d.isDirectory()) continue;
+      if (!d.isDirectory() || isAutomationSlug(d.name)) continue;
       for (const f of await fsp.readdir(path.join(root.dir, d.name), { withFileTypes: true })) {
         if (!f.isFile() || !f.name.endsWith('.jsonl') || f.name.startsWith('.')) continue;
         if ((await fsp.lstat(path.join(root.dir, d.name, f.name))).size > cap) out.push(`${root.runtime}:${path.basename(f.name, '.jsonl')}`);
@@ -98,7 +99,7 @@ async function listIdsIn(root: string, runtime: MeshChatKind): Promise<string[]>
   const ids: string[] = [];
   let dirs; try { dirs = await fsp.readdir(root, { withFileTypes: true }); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return ids; throw e; }
   for (const d of dirs) {
-    if (!d.isDirectory()) continue;
+    if (!d.isDirectory() || isAutomationSlug(d.name)) continue;
     for (const f of await fsp.readdir(path.join(root, d.name), { withFileTypes: true })) if (f.isFile() && f.name.endsWith('.jsonl') && !f.name.startsWith('.')) ids.push(`${runtime}:${path.basename(f.name, '.jsonl')}`);
   }
   return ids;

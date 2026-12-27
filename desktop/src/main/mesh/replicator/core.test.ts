@@ -186,7 +186,7 @@ describe('the interim directory', () => {
     const all = [me, ...known];
     return { self: me.deviceId, sign: (m) => signWith(me, m), knows: (d) => all.some((x) => x.deviceId.equals(d)), verify: (d, m, s) => { const x = all.find((y) => y.deviceId.equals(d)); return !!x && verifySig(x.signKey, m, s); } };
   }
-  const desc = (writer: Buffer, over: Partial<IntroBody> = {}): Omit<IntroBody, 'sig'> => ({ version: Buffer.from('cc010001', 'hex'), chatId: 'chat-1', runtime: 'claude-code', parent: null, forkLine: null, forkHash: null, token: null, writer, ...over });
+  const desc = (writer: Buffer, over: Partial<IntroBody> = {}): Omit<IntroBody, 'sig'> => ({ version: Buffer.from('cc010001', 'hex'), chatId: 'claude-code:chat-1', runtime: 'claude-code', parent: null, forkLine: null, forkHash: null, token: null, writer, ...over });
   it('the writer announces, another device accepts it once, and a changed copy of the same version is a conflict', async () => {
     const A = generateIdentity(); const B = generateIdentity();
     const ta = await tmpRoot('rep-dir-'); const tb = await tmpRoot('rep-dir-');
@@ -196,12 +196,12 @@ describe('the interim directory', () => {
       let changes = 0; db.onChange(() => changes++);
       expect(await db.accept(intro)).toBe('new'); expect(await db.accept(intro)).toBe('known'); expect(changes).toBe(1);
       expect(db.describe(intro.version)?.writer.equals(A.deviceId)).toBe(true);
-      const other = await new LegacyDirectory(realFs, (await tmpRoot('rep-dir-')).dir, crypto(A, [B]), { setId: Buffer.alloc(32) }).announce(desc(A.deviceId, { chatId: 'chat-2' }));
+      const other = await new LegacyDirectory(realFs, (await tmpRoot('rep-dir-')).dir, crypto(A, [B]), { setId: Buffer.alloc(32) }).announce(desc(A.deviceId, { chatId: 'claude-code:chat-2' }));
       expect(await db.accept(other)).toBe('conflict');
-      expect(db.describe(intro.version)?.chatId).toBe('chat-1');
+      expect(db.describe(intro.version)?.chatId).toBe('claude-code:chat-1');
       // restart: what was accepted is still known, and what was refused is not
       const db2 = new LegacyDirectory(realFs, tb.dir, crypto(B, [A]), { setId: Buffer.alloc(32) }); await db2.load();
-      expect(db2.describe(intro.version)?.chatId).toBe('chat-1');
+      expect(db2.describe(intro.version)?.chatId).toBe('claude-code:chat-1');
     } finally { await ta.cleanup(); await tb.cleanup(); }
   });
   it('a forged signature, an unknown writer and a child whose id does not match its fork are each refused by name', async () => {

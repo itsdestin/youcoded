@@ -1,15 +1,14 @@
 // Sends nobody has confirmed, the one saved list for every kind of chat: a lost answer or a reload must not give the same draft a new number, so the computer that runs the chat takes it once.
-// THE RULE for reusing a number: only for the same words and files, only within REUSE_MS, and never once the chat has shown that line or the person discarded it. Past that the same words are a
-// NEW message; reusing the number then would report "sent" for something the assistant never gets. A row outlives REUSE_MS only so its words can still be recovered (submit-outgoing.ts settle).
+// THE RULE for reusing a number: only for the same words and files, and only while nothing is known about the earlier try. Once it is confirmed as arrived (the chat
+// shows the line, the running computer says so) or as failed (refused), or the person discards it, its row goes and the same words are a new message. Time alone proves
+// nothing: a number let go after a while could run one message twice.
 // Every way of learning that a message arrived goes through `messageArrived`: the record and the words in the box must go together, or the box offers to run it a second time.
 import type { ConversationQueueAction } from '../../shared/conversation-queue-channel-types';
 
 type Request = Extract<ConversationQueueAction, { kind: 'enqueue' }>;
 /** `request`: the saved enqueue of a Claude Code send, re-sent as it was. `box`: what the message box held. */
-export interface UnconfirmedSend { sessionId: string; sendId: string; sent: string; box: string; paths: string[]; at: number; request?: Request }
+export interface UnconfirmedSend { sessionId: string; sendId: string; sent: string; box: string; paths: string[]; request?: Request }
 
-/** Generous for "it didn't send, press again" (the app itself waits under a minute for an answer), short for typing the same words again as a new message. */
-const REUSE_MS = 5 * 60_000;
 /** Old ones nobody sent again are let go, oldest first. */
 const MAX = 50;
 const PREFIX = 'youcoded:unconfirmed-send:';
@@ -19,14 +18,13 @@ const OLD_NAME = /^youcoded:pending-queue-send:([^:]*):/;
 /** Numbers of the sends on their way right now: until each answers, its words and its record are its own. */
 export const sendsOnTheirWay = new Set<string>();
 
-/** A send saved under the old name is moved to this list, so an update never drops its words. Its age is the time its number was made (send-ids.ts). */
+/** A send saved under the old name is moved to this list, so an update never drops its words. */
 function carryOver(s: Storage, oldKey: string, tab: string): void {
   try {
     const request = JSON.parse(s.getItem(oldKey)!) as Request;
     const { sendId, originalText, attachments } = request.payload;
     if (request.kind !== 'enqueue' || typeof sendId !== 'string' || typeof originalText !== 'string' || !Array.isArray(attachments)) return;
-    const made = /^s([0-9a-z]+)-/.exec(sendId);
-    s.setItem(PREFIX + sendId, JSON.stringify({ sessionId: decodeURIComponent(tab), sendId, sent: originalText, box: originalText, paths: attachments, at: made ? parseInt(made[1], 36) : 0, request }));
+    s.setItem(PREFIX + sendId, JSON.stringify({ sessionId: decodeURIComponent(tab), sendId, sent: originalText, box: originalText, paths: attachments, request }));
     s.removeItem(oldKey);
   } catch { /* benign: an unreadable row is left where it is, never a reason to refuse a send */ }
 }
@@ -61,15 +59,13 @@ export function allUnconfirmedSends(): UnconfirmedSend[] {
 /** The earlier try of this very message, when its number may be used again. `queued`: a Claude Code queue send (with its saved request). One still on its way is a separate message the person meant. */
 export function reusableSend(queued: boolean, sessionId: string, sent: string | undefined, paths: string[] | undefined): UnconfirmedSend | undefined {
   const files = JSON.stringify(paths);
-  return allUnconfirmedSends().find((r) => r.sessionId === sessionId && !!r.request === queued && r.sent === sent && JSON.stringify(r.paths) === files && Date.now() - r.at < REUSE_MS && !sendsOnTheirWay.has(r.sendId));
+  return allUnconfirmedSends().find((r) => r.sessionId === sessionId && !!r.request === queued && r.sent === sent && JSON.stringify(r.paths) === files && !sendsOnTheirWay.has(r.sendId));
 }
 /** Saved BEFORE the send leaves. */
-export function saveUnconfirmedSend(r: Omit<UnconfirmedSend, 'at'>): void {
+export function saveUnconfirmedSend(r: UnconfirmedSend): void {
   const s = storage();
   if (!s) return;
-  // an earlier try of these words too old to reuse is replaced: left behind, settle would later put its words back in the box although they were sent again
-  for (const old of allUnconfirmedSends()) if (old.sessionId === r.sessionId && old.sent === r.sent && JSON.stringify(old.paths) === JSON.stringify(r.paths) && Date.now() - old.at >= REUSE_MS) forgetUnconfirmedSend(old.sendId);
-  s.setItem(PREFIX + r.sendId, JSON.stringify({ ...r, at: Date.now() }));
+  s.setItem(PREFIX + r.sendId, JSON.stringify(r));
   // (a send's number starts with its time, so sorted numbers are oldest first: state/send-ids.ts)
   const ids = allUnconfirmedSends().map((x) => x.sendId).sort();
   for (const id of ids.slice(0, Math.max(0, ids.length - MAX))) forgetUnconfirmedSend(id);

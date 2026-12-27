@@ -72,7 +72,7 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
   return wrap(
     <>
       <ErrorState variant="inline" detailsUnderRow message={narrow ? S.failedShort : S.failed} details={stuck.detail} busy={busy}
-        onRetry={() => void tryAgain()} onReportBug={() => setReport(true)} moreActions={from ? [{ label: S.sendBack(from.name), onClick: () => void sendBack() }] : []} />
+        onReportBug={() => setReport(true)} moreActions={from ? [{ label: S.sendBack(from.name), onClick: () => void sendBack() }] : []} />
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Chat', ...(stuck.detail ? { error: stuck.detail } : {}) }} />
     </>,
   );

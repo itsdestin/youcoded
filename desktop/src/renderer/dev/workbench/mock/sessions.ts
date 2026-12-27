@@ -33,8 +33,6 @@ interface UntypedSessionWrites {
   getMeta: (sessionId: string) => Promise<{ tags: string[]; note: string; supported: boolean; flags: Record<string, boolean> }>;
   terminalPrograms: () => Promise<Array<{ id: string; name: string }>>;
   // Welcome back.
-  reopenList: () => Promise<Array<{ id: string; skipPermissions: boolean }>>;
-  forgetReopen: (ids: string[]) => Promise<{ ok: boolean }>;
 }
 
 /** Seeds from a `past` row of the same id so a first write keeps its metadata. */
@@ -145,12 +143,6 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     browse: async () => store.getState().past,
     // Two installed programs, so the Terminal's "Start with" list has something to offer.
     terminalPrograms: async () => delay([{ id: 'opencode', name: 'OpenCode' }, { id: 'codex', name: 'Codex' }]),
-    // Welcome back's per-install list.
-    reopenList: async () => delay(store.getState().reopen.map((id) => ({ id, skipPermissions: false }))),
-    forgetReopen: async (ids: string[]) => {
-      store.setState((s) => ({ ...s, reopen: s.reopen.filter((id) => !ids.includes(id)) }));
-      return delay({ ok: true });
-    },
 
     create: async (opts) => {
       // `?agyNotice=needed`: refused until accepted, as main does.

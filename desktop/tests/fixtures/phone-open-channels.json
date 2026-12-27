@@ -329,7 +329,7 @@
   "session:create",
   "session:destroy",
   "session:export-document",
-  "session:forget-reopen",
+  
   "session:get-meta",
   "session:input",
   "session:limit-resume",
@@ -338,7 +338,7 @@
   "session:open",
   "session:peer-titles",
   "session:queue-action",
-  "session:reopen-list",
+  
   "session:resize",
   "session:send-outcomes",
   "session:set-flag",

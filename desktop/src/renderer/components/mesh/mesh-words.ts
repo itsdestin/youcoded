@@ -186,6 +186,8 @@ export function deviceLabel(d: { name: string; isThis: boolean; offline: boolean
 export const watchWords = {
   // DRAFT: said only when the system itself reports no network (the first half of the pairing code's refusal, on its own).
   offlineHere: 'This device is offline right now.',
+  // the popup before a chat of a device that is off is continued here: one sentence for the Resume list and the offline bar
+  continueOffline: (name: string) => `Continuing here moves it to this device, and anything ${name} has not sent yet shows up as a second version.`,
   chipOffline: (name: string) => `${name} (offline)`,
   offline: (name: string) => `${name} is offline.`,
   notSent: (name: string) => `Not sent. ${name} went offline.`,

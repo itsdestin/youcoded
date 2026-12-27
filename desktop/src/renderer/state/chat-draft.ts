@@ -8,7 +8,7 @@
 // device's own session is named by the end-of-tab event). `shareDraft(old, new)` then gives the new tab the old tab's key: the two tabs are two views of one draft, so the swap has nothing to carry.
 // WHY not the Mesh chat id as the key: the renderer has none for a local tab (the chat's id is only learned later, and a watch tab is filed under the OTHER device's session id). The main process naming the
 // replacement is the one authoritative link, and nothing here ever guesses one (the old "tab made while the old one lingered" guess is gone).
-import { readComposerDraft, writeComposerDraft } from '../components/composer-draft-recovery';
+import { readComposerDraft, writeComposerDraft, moveStoredDraft } from '../components/composer-draft-recovery';
 import { clearRecoveryDraft } from './draft-recovery';
 import { getChatNotice, showChatNotice, clearChatNotice } from './chat-notice-store';
 
@@ -42,6 +42,11 @@ export function appendDraft(tabOrKey: string, text: string, paths: string[]): vo
   if (ports.size > 0) { for (const p of [...ports]) p.append(key, text, paths); return; }
   const have = readComposerDraft(`composer:${key}`);
   writeComposerDraft(`composer:${key}`, { text: mergeWords(have?.text ?? '', text), attachments: [...new Set([...(have?.attachments ?? []), ...paths])] });
+}
+
+/** Move one tab's saved words to another's, for a screen with no message box. Two tabs of one draft have nothing to move (moving would clear it). */
+export function moveDraft(from: string, to: string): void {
+  if (draftKeyOf(from) !== draftKeyOf(to)) moveStoredDraft(draftKeyOf(from), draftKeyOf(to));
 }
 
 /** The main process named `to` as the replacement of `from`: both are views of `from`'s draft from now on, and `from`'s "not sent, back in the box" sentence moves to `to`. Safe to call twice. */

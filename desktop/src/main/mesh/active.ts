@@ -16,7 +16,11 @@ export const ownConversation = (conversation: string): string => chatsOwnId(conv
 // WHY (mesh move rebuild, step 2): right after app launch the Mesh is still loading its log. A resume waits for it a short while, then starts anyway (a damaged Mesh must never lock anyone out);
 // the start is looked at again when the loading ends, and ended if another device has the chat.
 let starting: Promise<unknown> = Promise.resolve();
-export const noteMeshStarting = (p: Promise<unknown>): void => { starting = p.catch(() => undefined /* benign: the start's own caller reports the failure */); };
+export const noteMeshStarting = (p: Promise<unknown>): void => { starting = p.catch(() => undefined /* benign: the start's own caller reports the failure */); noted(); };
+// WHY: the app starts the Mesh after its windows. Before this, `meshSettled` answers at once and a start would skip the gate.
+let noted: () => void = () => {};
+const boot = new Promise<void>((resolve) => { noted = resolve; });
+export const meshBootNoted = (): Promise<void> => boot;
 /** Resolves when the Mesh has finished starting (or failed to), or after `limitMs`. At once when it never started. */
 export const meshSettled = (limitMs?: number): Promise<void> => new Promise((resolve) => {
   const t = limitMs === undefined ? undefined : setTimeout(resolve, limitMs);

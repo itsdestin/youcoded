@@ -80,7 +80,7 @@ export interface HoldArgs { group: string; session: string; n: number; frame: Ui
 export type HoldResult = { op: 'stored'; seq: number; fill: string } | { op: 'duplicate' } | { op: 'over-limit'; why: string } | { op: 'refused'; reason: string };
 /** `writer`: the device the RELAY says wrote the frame (stamped from the writer's authenticated connection), or null (old relay / old row). Never taken from the frame itself. */
 export interface FetchedFrame { seq: number; bytes: Buffer; writer?: string | null }
-export interface FetchResult { frames: FetchedFrame[]; more: boolean; last?: number; gap?: { through: number }; empty?: boolean; had?: number }
+export interface FetchResult { frames: FetchedFrame[]; more: boolean; last?: number; gap?: { through: number }; empty?: boolean; had?: number; busy?: boolean }
 
 interface Pending { resolve: (m: { header: Record<string, unknown>; payload: Uint8Array }) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; frames?: FetchedFrame[]; bytes?: number }
 
@@ -358,6 +358,7 @@ export class RelayClient extends EventEmitter {
     const h = r.header;
     if (h.op === 'gap') return { frames: [], more: false, gap: { through: h.through as number } };
     if (h.op === 'frames-end') return { frames: r.frames ?? [], more: h.more === true, last: h.last as number | undefined, empty: h.empty === true, had: h.had as number | undefined };
+    if (h.op === 'over-limit' && h.why === 'rate') return { frames: [], more: false, busy: true };
     throw new Error(`fetch refused: ${String(h.reason ?? h.op)}`);
   }
   /** Tell the relay this device has handled everything in `group` up to `through` (lets it drop held frames). */
