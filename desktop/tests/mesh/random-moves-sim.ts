@@ -560,7 +560,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   /** The window's half of a move: the tab that asked ends its own copy (MoveChat.tsx). The device that runs the chat has its copy ended by the service, so that one is left to it. */
   const windowCloses = (by: string, owner: string | null): void => { if (owner !== by && app[by].open) shut(by); };
   /** What the asking window does after "moved": only the computer that ran the chat has a copy of its own to replace. */
-  const moved = async (by: string, owner: string | null): Promise<void> => { if (owner === by) await follow(by); else windowCloses(by, owner); };
+  const moved = async (by: string, owner: string | null): Promise<void> => { if (owner === by || (owner === null && app[by].wants)) await follow(by); else windowCloses(by, owner); };
   // (every press of a button has an id of its own, as the screen gives it)
   let presses = 0; const newPress = (): string => `press-${++presses}`;
   const step = async (s: Step, offered = false): Promise<void> => {
