@@ -1950,6 +1950,7 @@ export function registerIpcHandlers(
     projects: () => listPickerFolders(),
     deviceModes,
     skipAllowed: async () => (await readDefaults()).skipPermissions === true,
+    ownFolders: [os.homedir(), path.join(app.getPath('userData'), NO_FOLDER_DIR_NAME)],
     isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
     createNewSession: async (opts, own) => {
       const info = (await createSession(null, opts, own)) as { id: string };

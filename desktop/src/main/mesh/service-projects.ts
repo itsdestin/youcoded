@@ -1,7 +1,8 @@
 // projects: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
 import path from 'path';
-import { NO_FOLDER_DIR_NAME, NO_FOLDER_PROJECT_ID } from '../../shared/no-folder';
+import { HOME_PROJECT_ID, NO_FOLDER_DIR_NAME, NO_FOLDER_PROJECT_ID } from '../../shared/no-folder';
 import { ownNoFolder } from '../no-folder';
+import { pathKey } from '../saved-folders';
 import { toHex } from './crypto/bytes';
 import { Link, type LinkFrame } from './link';
 import { type ChatRow } from './chat-read';
@@ -202,6 +203,7 @@ export class MeshProjects {
     if (this.isNoFolder(dir) || await realOrResolved(dir).catch(() => dir /* benign: compared as recorded */) === await realOrResolved(own).catch(() => own /* benign: not made yet */)) {
       return { projectId: NO_FOLDER_PROJECT_ID, projectDir: dir, projectRel: '' };
     }
+    if (this.isHomeFolder(dir)) return { projectId: HOME_PROJECT_ID, projectDir: dir, projectRel: '' };
     const ids = this.#projectIds; if (!ids) return {};
     const listed = await ids.all().catch(() => [] as Array<[string, string]>); // benign: an unreadable list is reported at start
     const real = await realOrResolved(dir).catch(() => path.resolve(dir)); // benign: a folder that is gone is compared as recorded
@@ -1241,7 +1243,15 @@ export class MeshProjects {
   // WHY the alias applies on every start of a chat here: after a copy to another path the chat still records the other device's path, and a start there would find no folder
   async localProjectFolder<T extends string | null>(recorded: T): Promise<T | string> {
     if (recorded && this.isNoFolder(recorded)) return ownNoFolder(this.mesh.o.userData);
+    // (a phone's home is the app's private folder: there such a chat runs with no folder)
+    if (recorded && this.isHomeFolder(recorded)) return this.mesh.o.platform === 'android' ? ownNoFolder(this.mesh.o.userData) : this.mesh.o.homeFolder ?? recorded;
     return this.#projectIds && recorded ? this.#projectIds.resolve(recorded) : recorded;
+  }
+  /** Is `recorded` a home folder, this computer's or one another device marked as its own? Never a project to ask about or copy. */
+  isHomeFolder(recorded: string): boolean {
+    const home = this.mesh.o.homeFolder;
+    if (this.mesh.o.platform !== 'android' && home && pathKey(recorded) === pathKey(home)) return true;
+    return this.#projectRefs.of(recorded).some((r) => r.id === HOME_PROJECT_ID && r.rel === '');
   }
   /** Is `recorded` No folder, here or as the device that wrote it named it? Never a project to ask about or copy. */
   isNoFolder(recorded: string): boolean {

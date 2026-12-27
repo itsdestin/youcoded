@@ -25,8 +25,8 @@ export function movesOf(entries: readonly ParsedEntry[], hostEntry: string | nul
 }
 
 const NOTE_START = 'This chat has moved to';
-export const noteWords = (m: Move, to: string, from: string): string =>
-  `${NOTE_START} ${to}. It was running on ${from} until now.${m.handOver ? '' : ` Files that a reply which did not finish there had already changed stay changed there.`}`;
+export const noteWords = (m: Move, to: string, from: string, homeFolder = false): string =>
+  `${NOTE_START} ${to}. It was running on ${from} until now.${m.handOver ? '' : ` Files that a reply which did not finish there had already changed stay changed there.`}${homeFolder ? ` It worked in ${from}'s home folder; those files are not here.` : ''}`;
 export const markWords = (m: Move, to: string, from: string): string =>
   (m.handOver ? `Moved to ${to}` : `Continued on ${to}. If ${from} was mid-reply, files it changed stay changed.`);
 
