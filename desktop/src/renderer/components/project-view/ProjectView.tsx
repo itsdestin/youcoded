@@ -329,6 +329,8 @@ export function ProjectView(props: ProjectViewProps) {
   useEffect(() => { if (noneHere && shownAway && awayPick !== shownAway.chatId) setAwayPick(shownAway.chatId); }, [noneHere, shownAway, awayPick]);
   const [awayWindow, setAwayWindow] = useState<string | null>(null);
   const copies = useCopyVersion();
+  // A project that left the list is here now: its download window must not come back if the folder later goes missing.
+  useEffect(() => { if (awayWindow && away && !away.some((p) => p.chatId === awayWindow)) setAwayWindow(null); }, [away, awayWindow]);
   useEffect(() => { if (awayOn) ensureCopyFeed(); }, [awayOn]);
   // A finished copy is a project here now; a stopped one just goes back to how it was.
   useEffect(() => {

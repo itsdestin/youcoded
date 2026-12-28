@@ -961,6 +961,8 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'specialists:event', 'agy:side-update', 'social:presence-event',
   // A poke with no payload: the Mesh may have a notice for this device; the page then asks for it.
   'mesh:notices-changed', 'mesh:settings-arrived', 'mesh:state-changed',
+  // A download's progress and end, and a project's sync problems: without these the phone's screens keep what they last heard.
+  'mesh:fetch-project-event', 'mesh:sync-problems-changed',
   // The phone's own backend runs this device's setup.
   'first-run:state',
   // A chat another device runs: how its connection is doing, and "fill it again".

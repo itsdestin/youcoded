@@ -112,6 +112,28 @@ describe('projects that are only on other devices', () => {
     expect(screen.getByRole('button', { name: 'Enable sync and download' })).toBeDisabled();
   });
 
+  it('the download window never comes back by itself once its project has arrived, even when the start was never answered', async () => {
+    const { mesh } = setup({ local: [here] });
+    mesh.fetchProject.mockImplementation(() => new Promise(() => {}));
+    render(<Harness />);
+    await vi.waitFor(() => expect(mesh.otherProjects).toHaveBeenCalled());
+    const openList = async () => { fireEvent.click((await screen.findAllByText('Proj'))[0]); return screen.findByRole('dialog', { name: 'Switch project' }); };
+    fireEvent.click(within(await openList()).getByRole('button', { name: 'Tax return, Only on Laptop' }));
+    const go = await screen.findByRole('button', { name: 'Enable sync and download' });
+    await vi.waitFor(() => expect(go).toBeEnabled());
+    await act(async () => { fireEvent.click(go); });
+    mesh.otherProjects.mockResolvedValue([]);
+    await act(async () => { emit({ type: 'done', job: 'j1', chat: 'project:tax', folder: '/tax', held: [] }); });
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Enable sync and download' })).toBeNull());
+    // the folder is lost later: the project is elsewhere again
+    mesh.otherProjects.mockResolvedValue([TAX]);
+    const asked = mesh.otherProjects.mock.calls.length;
+    const list = await openList();
+    await vi.waitFor(() => expect(mesh.otherProjects.mock.calls.length).toBeGreaterThan(asked));
+    await within(list).findByRole('button', { name: 'Tax return, Only on Laptop' });
+    expect(screen.queryByRole('button', { name: 'Enable sync and download' })).toBeNull();
+  });
+
   it('are sorted with the ones here by last use, unknown last, and no row moves while the list is open', async () => {
     const local = [{ ...here, id: 'o', path: '/old', name: 'Old', usedAt: 100 }, { ...here, id: 'n', path: '/new', name: 'New', usedAt: 300 }];
     const { mesh } = setup({ local, away: [{ ...PHOTOS, usedAt: null }, { ...TAX, usedAt: 200 }] });
