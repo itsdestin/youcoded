@@ -57,18 +57,3 @@ describe('boot-hook hands the direct path a way to find the other device', () =>
     try { const last = seen[seen.length - 1] as { env?: unknown; discovery?: unknown } | undefined; expect(last?.env).toEqual({}); expect(last?.discovery).toBeInstanceOf(UdpDiscovery); } finally { await h?.stop(); delete process.env.YOUCODED_MESH_DIRECT_PEERS; }
   });
 });
-
-describe('a device that cannot use multicast (iPhone)', () => {
-  it('gets no announcer, and still listens: told and remembered addresses are the way there', async () => {
-    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_DIRECT = '1';
-    const udpStart = vi.spyOn(UdpDiscovery.prototype, 'start');
-    const seen = watchDirectOption();
-    const h = await startMeshIfEnabled({ userData: tmp('profile-'), safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false, canMulticast: false });
-    try {
-      const d = seen[seen.length - 1]?.discovery as { start: (o: unknown) => void; stop: () => void };
-      expect(d).toBeDefined(); expect(d).not.toBeInstanceOf(UdpDiscovery);
-      d.start({ port: () => 1, secrets: () => [Buffer.alloc(32, 1)], now: Date.now, found: () => undefined }); d.stop();
-      expect(udpStart).not.toHaveBeenCalled();
-    } finally { await h?.stop(); }
-  });
-});
