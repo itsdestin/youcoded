@@ -2,6 +2,7 @@
 // The kill is injected at the file-system layer: every file open for writing, rename and remove under the victim's folder counts as one operation; the Nth throws the store's own
 // InjectedCrash and EVERY later one does too until the victim is stopped (a dead process does nothing more). Then the victim restarts on the files the kill left and must be in ONE set,
 // end merged (or, when the kill came before the note was saved, be able to merge again), and every device must converge.
+import { Existing } from '../../src/main/mesh/crypto/pairing';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,12 +14,29 @@ import { JoinWorld, sameRoster, until } from './join-world';
 let W: JoinWorld;
 afterEach(async () => { vi.restoreAllMocks(); await W?.close(); });
 
+// DIAGNOSTIC (scratch only, not to be joined): why did the host answer 'closed'?
+const why: string[] = [];
+vi.mock('../../src/main/mesh/crypto/errors', async (orig) => {
+  const m = await orig<typeof import('../../src/main/mesh/crypto/errors')>();
+  const Seen = new Proxy(m.MeshCryptoError, { construct(t, a) { const e = Reflect.construct(t, a) as Error; why.push(`${e.message} @ ${(new Error().stack ?? '').split('\n').slice(2, 6).map((l) => l.trim().replace(/.*[\\/]src[\\/]/, '')).join(' < ')}`); return e; } });
+  return { ...m, MeshCryptoError: Seen };
+});
+for (const name of ['onMessage', 'decide'] as const) {
+  const real = Existing.prototype[name] as (this: Existing, ...a: unknown[]) => Buffer[];
+  (Existing.prototype as unknown as Record<string, unknown>)[name] = function (this: Existing, ...a: unknown[]): Buffer[] {
+    const out = real.apply(this, a);
+    for (const o of out) if (o.toString('latin1').includes('closed')) why.push(`host answered closed from ${name}; events=${this.events.join(',')}; now=${Date.now()}`);
+    return out;
+  };
+}
+
 type Role = 'joiner' | 'companion';
 const WRITE_FLAGS = (f: unknown): boolean => (typeof f === 'string' ? /[wax+]/.test(f) : typeof f === 'number' ? (f & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_CREAT)) !== 0 : false);
 
 /** Run one join with a kill at operation `killAt` (null: count only). Returns how many operations the switch made on the victim. */
 async function scenario(role: Role, killAt: number): Promise<{ killed: boolean }> {
   W = await new JoinWorld().init();
+  let atKill = ''; why.length = 0;
   let armed = false; let ended = false; let ops = 0; let dead = false; let killed = false;
   let victimDir = '';
   const under = (p: unknown): boolean => typeof p === 'string' && victimDir !== '' && p.startsWith(victimDir);
@@ -27,7 +45,7 @@ async function scenario(role: Role, killAt: number): Promise<{ killed: boolean }
     if (dead) throw new InjectedCrash(ops, `after-crash:${what}`);
     if (!armed || ended) return;
     ops++;
-    if (killAt !== null && ops === killAt) { dead = true; killed = true; throw new InjectedCrash(ops, what); }
+    if (killAt !== null && ops === killAt) { atKill = `${what} ${String(p).slice(victimDir.length)}`; dead = true; killed = true; throw new InjectedCrash(ops, what); }
   };
   const real = { open: fs.promises.open.bind(fs.promises), rename: fs.promises.rename.bind(fs.promises), rm: fs.promises.rm.bind(fs.promises) };
   vi.spyOn(fs.promises, 'open').mockImplementation(((p: never, flags: never, mode: never) => { if (WRITE_FLAGS(flags)) tick('open', p); return real.open(p, flags, mode); }) as never);
@@ -64,7 +82,9 @@ async function scenario(role: Role, killAt: number): Promise<{ killed: boolean }
   expect(k?.setId?.toString('hex')).toBe(rosterSet); // keys and roster are of ONE set after every kill
   if (!decided && role === 'joiner') {
     expect(await W.setIdOf(victim)).not.toBe(aSet);
-    await W.pair('A', 'B'); // the join can simply be done again
+    why.push('--- joining again ---');
+    try { await W.pair('A', 'B'); } // the join can simply be done again
+    catch (e) { console.log(`DIAG ${role} kill=${killAt} at ${atKill}\n  ${(e as Error).message}\n  ${why.join('\n  ')}\n  host events now: ${W.get('A').pairingState().events.join(',')}\n  ${W.logs.filter((l) => /pair|join|meeting|closed|refus/i.test(l)).slice(-30).join('\n  ')}`); throw e; }
   }
   await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 90_000);
   await W.settle(['A', 'B', 'C'], 90_000);
