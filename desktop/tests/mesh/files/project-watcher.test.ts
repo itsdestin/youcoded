@@ -115,7 +115,8 @@ describe('a local save starts a round', () => {
     let n = 0;
     w = ProjectWatcher.start({ root, pump: async () => { n++; }, ...T });
     await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
-    await new Promise<void>((r) => setTimeout(r, 300)); const base = n;
+    // (a Mac may report the just-made folders a moment late: count from when the rounds have stopped)
+    let base = 0; await vi.waitFor(async () => { base = n; await new Promise<void>((r) => setTimeout(r, 1_000)); expect(n).toBe(base); }, { timeout: 10_000 });   // settle: a second with no round
     fs.writeFileSync(path.join(root, '.youcoded', 'mesh-files', 'state.json'), '{}');
     await new Promise<void>((r) => setTimeout(r, 900));
     expect(n).toBe(base);

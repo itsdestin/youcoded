@@ -24,7 +24,11 @@ export function dropTmp(): void {
     for (const e of fs.readdirSync(path.dirname(d))) if (e.startsWith(`${path.basename(d)}-`)) gone(path.join(path.dirname(d), e));
   }
 }
-afterEach(dropTmp);
+// WHY not dropTmp on Windows: it cannot remove a folder while a git started in it runs, and dropTmp waits without letting this process feed or drain that git, so it never ends. Waiting with await lets it finish first
+afterEach(async () => {
+  if (process.platform === 'win32') for (const d of made) await fs.promises.rm(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 50 });
+  dropTmp();
+});
 
 /** All files below a folder, relative, sorted. */
 export function listFiles(dir: string): string[] {
