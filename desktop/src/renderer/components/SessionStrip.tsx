@@ -640,7 +640,7 @@ export default function SessionStrip({
             closeMenu={closeMenuList} onRename={setRenameId} cardActions={activeCardActions} onPastDetails={pastCardDetails}
           />
 
-          {!phone /* phone menu: its tapered line is drawn above the tiles */ && <div className="border-t border-edge" />}
+          {!phone /* phone menu: its tapered line is drawn above the tiles */ && <div className="tapered-rule" />}
 
           <SessionMenuFooter
             form={form} showNewForm={showNewForm} closeForm={() => setShowNewForm(false)} openNewForm={openNewForm} closeMenu={closeMenuList}

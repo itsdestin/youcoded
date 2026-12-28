@@ -361,7 +361,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
               {/* Sticky filter chip row: category filters + favorites-only toggle. Every pill is the shared
                   <FilterChip>, as in the Marketplace; favorites-only sits after the last category and lights like any
                   applied filter (its ★ marks it). */}
-              <div className="sticky top-0 z-10 bg-panel px-2 py-1.5 border-b border-edge-dim flex flex-wrap gap-1.5">
+              <div className="sticky top-0 z-10 bg-panel px-2 pt-1.5 pb-2 flex flex-wrap gap-1.5">
                 {categoryChips.map((c) => (
                   <FilterChip
                     key={c}

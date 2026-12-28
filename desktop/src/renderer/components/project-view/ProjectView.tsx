@@ -819,7 +819,7 @@ export function ProjectView(props: ProjectViewProps) {
                   {getCapabilities().projectWrites && featureWorks('add-project-files') && (
                     <Button
                       variant="secondary"
-                      className="shrink-0"
+                      className="shrink-0 self-stretch"
                       onClick={importFiles}
                       title="Copy or move a file into this project folder"
                     >

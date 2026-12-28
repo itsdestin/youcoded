@@ -148,7 +148,7 @@ export class AgySubagents {
     if (!child) return undefined;
     // Disputed: never attribute an approval to the wrong sub-agent.
     const asker = child.disputed ? undefined : this.askers.get(child.launch.callId)?.[child.launch.children.indexOf(child)]; // none for a sub-agent's own sub-agent
-    return { childId: child.id, agentType: asker?.type || 'subagent', title: asker?.title || 'A subagent', parentToolCallId: child.launch.callId };
+    return { childId: child.id, agentType: asker?.type || 'subagent', title: asker?.title || 'A specialist', parentToolCallId: child.launch.callId };
   }
 
   /** The person said No to this step. */

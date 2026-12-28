@@ -19,6 +19,9 @@ export interface TypeableSelectProps {
   filter?: (option: SelectOption, query: string) => boolean;
 }
 
+const MENU_MAX = 256;
+const MENU_MIN = 120;
+
 export function TypeableSelect({ options, value, onCommit, disabled, placeholder = 'None', 'aria-label': label, filter }: TypeableSelectProps) {
   const labelOf = (v: string) => (filter ? options.find((o) => o.value === v)?.label ?? v : v);
   const [draft, setDraft] = useState(labelOf(value));
@@ -33,14 +36,20 @@ export function TypeableSelect({ options, value, onCommit, disabled, placeholder
   const inputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
-  const [rect, setRect] = useState({ left: 0, top: 0, width: 0 });
+  const [rect, setRect] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number }>({ left: 0, top: 0, width: 0, maxHeight: MENU_MAX });
+  const scrollToActive = useRef(false);
 
   const measure = () => {
     const r = inputRef.current?.getBoundingClientRect();
     if (!r) return;
     const margin = 8;
     const left = Math.min(Math.max(r.left, margin), Math.max(margin, window.innerWidth - r.width - margin));
-    setRect({ left, top: r.bottom + 4, width: r.width });
+    // Never past the window's edge: shorter below the box, or above it when below has room for only a few rows.
+    const below = window.innerHeight - r.bottom - 4 - margin;
+    const above = r.top - 4 - margin;
+    const up = below < MENU_MIN && above > below;
+    const maxHeight = Math.max(0, Math.min(MENU_MAX, up ? above : below));
+    setRect(up ? { left, bottom: window.innerHeight - r.top + 4, width: r.width, maxHeight } : { left, top: r.bottom + 4, width: r.width, maxHeight });
   };
   const restore = () => { setDraft(labelOf(value)); setOpen(false); };
 
@@ -71,6 +80,13 @@ export function TypeableSelect({ options, value, onCommit, disabled, placeholder
     };
   }, [open, value]);
 
+  // Arrow keys only: scrolling on hover would move the row from under the pointer.
+  useLayoutEffect(() => {
+    if (!open || !scrollToActive.current) return;
+    scrollToActive.current = false;
+    document.getElementById(`${listboxId}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, active, listboxId]);
+
   const commitValue = (next: string) => {
     setOpen(false);
     // The parent validates; a rejected draft visibly reverts.
@@ -96,6 +112,7 @@ export function TypeableSelect({ options, value, onCommit, disabled, placeholder
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setOpen(true);
+      scrollToActive.current = true;
       setActive(step(event.key === 'ArrowDown' ? 1 : -1));
       return;
     }
@@ -131,7 +148,7 @@ export function TypeableSelect({ options, value, onCommit, disabled, placeholder
     {open && !disabled && createPortal(
       // Custom because native menus cannot follow the theme. The inner listbox scrolls:
       // .layer-surface's unlayered `overflow: hidden` beats a utility on the panel. Looks like Select.
-      <PopoverPanel ref={menuRef} layer={4} data-select-portal="" className="fixed max-h-64 flex flex-col"
+      <PopoverPanel ref={menuRef} layer={4} data-select-portal="" className="fixed flex flex-col"
         style={{ ...rect, borderRadius: 'var(--radius-lg)' }}>
         <div id={listboxId} role="listbox" aria-label={label} className="scroll-mask min-h-0 p-1 overflow-y-auto">{shown.map((option, index) => <div id={`${listboxId}-${index}`} key={option.value || 'none'} role="option"
           aria-selected={option.value === value} aria-disabled={option.disabled || undefined}

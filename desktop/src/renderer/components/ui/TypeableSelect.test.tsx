@@ -125,4 +125,26 @@ describe('TypeableSelect', () => {
     fireEvent.focus(input);
     expect(input).not.toHaveAttribute('aria-activedescendant');
   });
+
+  // jsdom's window is 768px tall and has no layout, so the box's place is given.
+  const openAt = (top: number) => {
+    render(<TypeableSelect value="" options={options} onCommit={() => {}} aria-label="Step guard" />);
+    const input = screen.getByRole('combobox', { name: 'Step guard' });
+    input.getBoundingClientRect = () => ({ left: 20, right: 220, width: 200, top, bottom: top + 30, height: 30 }) as DOMRect;
+    fireEvent.focus(input);
+    return document.querySelector<HTMLElement>('[data-select-portal]')!.style;
+  };
+
+  it('keeps the list inside the window', () => {
+    expect(openAt(100).maxHeight).toBe('256px');
+    cleanup();
+    const short = openAt(window.innerHeight - 230);
+    expect(short.maxHeight).toBe('188px');
+    expect(short.top).not.toBe('');
+    cleanup();
+    const above = openAt(window.innerHeight - 60);
+    expect(above.bottom).toBe('64px');
+    expect(above.top).toBe('');
+    expect(above.maxHeight).toBe('256px');
+  });
 });

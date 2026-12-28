@@ -124,7 +124,8 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
 
   // One row, never wraps; the search shrinks first.
   return (
-    <div className="layer-surface sticky top-0 z-20 flex flex-nowrap items-center gap-2 p-3">
+    <div className="layer-surface sticky top-0 z-20 flex flex-nowrap items-stretch gap-2 p-3">
+      {/* Everything here stretches to the tallest control, so the row keeps one height at any text size. */}
       {/* Fixed-width boxes around the dropdowns: they draw full-width and would squeeze the switch. */}
       <div className="shrink-0">
         <SegmentedTabs
@@ -136,15 +137,15 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
         />
       </div>
       <Divider />
-      <div className="w-32 shrink-0"><Select size="sm" aria-label="Vibe" options={VIBE_OPTIONS} value={value.vibe ?? ""} onChange={setVibe} /></div>
-      <div className="w-40 shrink-0"><Select size="sm" aria-label="Show" options={VIEW_OPTIONS} value={value.view} onChange={setView} /></div>
+      <div className="w-32 shrink-0"><Select size="sm" className="h-full" aria-label="Vibe" options={VIBE_OPTIONS} value={value.vibe ?? ""} onChange={setVibe} /></div>
+      <div className="w-40 shrink-0"><Select size="sm" className="h-full" aria-label="Show" options={VIEW_OPTIONS} value={value.view} onChange={setView} /></div>
       <div className="ml-auto min-w-[9rem] w-56 shrink">
         <SearchFilterPill
           value={value.query}
           onChange={(q) => onChange({ ...value, query: q })}
           placeholder="Search…"
           inputAriaLabel="Search the marketplace"
-          className="w-full"
+          className="w-full h-full flex"
         />
       </div>
     </div>
@@ -253,5 +254,5 @@ function TypeRow({ tabs, value, onChange }: { tabs: ReturnType<typeof useTypeTab
 }
 
 function Divider() {
-  return <span className="w-px h-5 bg-edge-dim mx-1 shrink-0" aria-hidden />;
+  return <span className="w-px h-5 bg-edge-dim mx-1 shrink-0 self-center" aria-hidden />;
 }

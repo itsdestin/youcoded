@@ -30,10 +30,9 @@ export default function SpecialistsChip({ sessionId, compact = false, runtime }:
   useEscClose(open, () => setOpen(false));
   if (summary.helpers.length === 0) return null;
 
-  const { needsYou, working, finished, failed, stopped, ended, noun } = summary;
-  // A Claude Code session says "subagents", its own word; native hires stay "specialists".
-  const plural = `${noun}s`;
-  const Noun = noun === 'subagent' ? 'Subagents' : 'Specialists';
+  const { needsYou, working, finished, failed, stopped, ended } = summary;
+  // One word for every runtime, even where that runtime's own word is "subagents".
+  const noun = 'specialist', plural = 'specialists', Noun = 'Specialists';
   const label = needsYou > 0
     ? `${needsYou} need${needsYou === 1 ? 's' : ''} you`
     : working > 0

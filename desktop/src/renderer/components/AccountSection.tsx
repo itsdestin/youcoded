@@ -521,7 +521,8 @@ function EditAccountBody({
       setHandleSaved(true);
     } catch (err) {
       // Taken, reserved and cooldown all arrive as the server's message.
-      setHandleError(err instanceof Error ? err.message : 'Could not set handle');
+      const message = err instanceof Error && err.message ? err.message : 'Could not set handle';
+      setHandleError(message.charAt(0).toUpperCase() + message.slice(1));
       setHandleConfirming(false);
     } finally {
       setHandleSaving(false);

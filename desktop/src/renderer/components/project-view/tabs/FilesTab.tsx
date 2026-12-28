@@ -675,7 +675,7 @@ function FilesTabImpl({
                   )}
                 </div>
                 {/* Footer: name and count. */}
-                <div className="shrink-0 border-t border-edge-dim px-2.5 py-1.5 bg-panel">
+                <div className="shrink-0 px-2.5 py-1.5 bg-panel">
                   <div className="text-xs font-mono text-fg-2 flex items-center gap-1.5">
                     <span className="text-accent shrink-0"><FolderCardIcon size={13} strokeWidth={1.5} /></span>
                     <span className="truncate">{f.name}</span>

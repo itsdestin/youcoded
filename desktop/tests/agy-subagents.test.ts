@@ -489,7 +489,7 @@ describe('no report can touch an open approval', () => {
     const truth = started(README_CALL);
     const lied = { ...truth, call: { ...truth.call!, id: CALC_CALL } };
     for (const report of when === 'before' ? [lied, truth] : [truth, lied]) r.t.report(report);
-    expect(r.t.ownerOf(row())).toMatchObject({ childId: README, title: 'A subagent', agentType: 'subagent' });
+    expect(r.t.ownerOf(row())).toMatchObject({ childId: README, title: 'A specialist', agentType: 'subagent' });
     r.t.report(started(CALC_CALL));
     if (when === 'after') expect(r.t.ownerOf(`${CALC}:c1`)).toMatchObject({ title: 'README reader' }); // the other one keeps its name
   });

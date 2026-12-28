@@ -45,7 +45,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         ? {
             childId: ccAgentId,
             agentType: typeof payload.agent_type === 'string' && payload.agent_type ? payload.agent_type : 'subagent',
-            title: typeof payload.agent_type === 'string' && payload.agent_type ? payload.agent_type : 'A subagent',
+            title: typeof payload.agent_type === 'string' && payload.agent_type ? payload.agent_type : 'A specialist',
             parentToolCallId: undefined,
           }
         : undefined);
@@ -98,7 +98,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         ? {
             childId: ccAgentId,
             agentType: typeof payload.agent_type === 'string' && payload.agent_type ? payload.agent_type : 'subagent',
-            title: typeof payload.agent_type === 'string' && payload.agent_type ? payload.agent_type : 'A subagent',
+            title: typeof payload.agent_type === 'string' && payload.agent_type ? payload.agent_type : 'A specialist',
             parentToolCallId: undefined,
           }
         : undefined);
