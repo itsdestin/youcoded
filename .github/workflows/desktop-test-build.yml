@@ -152,6 +152,8 @@ jobs:
       # Opt-out for Windows: one red test otherwise means no Windows installer at all.
       - name: Run tests
         if: ${{ !(inputs.skip_windows_tests && matrix.name == 'windows') }}
+        # A Mesh test copy is tried by hand either way: red tests are read from the log and do not stop its build.
+        continue-on-error: ${{ inputs.mesh_test == true }}
         # Makes a missing Office bundle fail rather than skip.
         env:
           YC_OFFICE_ADDON_REQUIRED: "1"
