@@ -2844,7 +2844,7 @@ function AppInner() {
                   </div>
                 </div>
                 {/* The phone's screen replaces the two buttons below, so the way to past chats (another computer's too) is here. */}
-                {phoneFirstSession && !firstTimeWelcome && resumeButton}
+                {phoneFirstSession && !firstTimeWelcome && !startingSession && resumeButton}
                 </PhoneFirstSessionFrame>
               ) : (
                 /* Collapsed state: two side-by-side buttons */
