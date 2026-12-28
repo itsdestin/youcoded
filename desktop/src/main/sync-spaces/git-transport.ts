@@ -1021,6 +1021,14 @@ export class GitTransport implements SyncTransport {
     return [...DEFAULT_IGNORES, ...(space.kind === 'personal' ? PERSONAL_KEPT_HERE : []), ...this.extraIgnores];
   }
 
+  /** Shows again the single files the last save hid from `add -A` (folders stay hidden). WHY: a large file hidden while it was being written would not be seen by the next look for large files, and then go in whole. */
+  async unhideFiles(space: SyncSpace): Promise<void> {
+    const file = path.join(this.gitDir(space), 'info', 'exclude');
+    const have = await fs.promises.readFile(file, 'utf8').catch(() => null /* benign: no list yet, so nothing is hidden */);
+    const base = new Set(this.baseIgnores(space));
+    if (have !== null) await fs.promises.writeFile(file, have.split('\n').filter((l) => base.has(l) || l.endsWith('/')).join('\n') + '\n');
+  }
+
   /** Every nested repository in the folder, hidden from `add -A` through this history's private ignore list. */
   private async excludeRepositories(space: SyncSpace): Promise<string[]> {
     const file = path.join(this.gitDir(space), 'info', 'exclude');
