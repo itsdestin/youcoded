@@ -1,9 +1,9 @@
 // Where a device listens on its home network, as it tells another of the person's devices through the relay (sealed; the relay cannot read it). WHY: a computer with a firewall cannot
 // hear announcements, and two such computers cannot be called at all. A device that knows where the other is can call it, and when BOTH call each other at once from the ports they named,
 // each firewall takes the other's call for the answer to its own.
-import os from 'node:os';
 import { asMap, asText, asUint, type CborValue } from '../crypto/cbor';
 import { isLoopback, isPrivateAddress } from './discovery';
+import { deviceInterfaces } from './interfaces';
 
 export const KIND_WHERE = 'direct.where';
 /** `hosts`: its listening addresses. `port`: the listener. `punch`: the port it will call THIS recipient from, and may be called at. `ask`: please tell me yours. */
@@ -24,7 +24,7 @@ export function parseWhere(body: unknown): Where | null {
 
 const num = (ip: string): number => ip.split('.').reduce((n, x) => (n * 256 + Number(x)) >>> 0, 0);
 /** The first pair (mine, theirs) on one network: theirs is private and inside the range of one of my listening interfaces. WHY so strict: an address told to this device is only ever called on the home network it is on. */
-export function sameNetworkPair(mine: string[], theirs: string[], allowLoopback: boolean, ifaces = os.networkInterfaces()): { local: string; remote: string } | null {
+export function sameNetworkPair(mine: string[], theirs: string[], allowLoopback: boolean, ifaces = deviceInterfaces()): { local: string; remote: string } | null {
   const masks = new Map<string, string>();
   for (const list of Object.values(ifaces)) for (const i of list ?? []) if (i.family === 'IPv4') masks.set(i.address, i.netmask);
   for (const remote of theirs) {
@@ -38,7 +38,7 @@ export function sameNetworkPair(mine: string[], theirs: string[], allowLoopback:
 }
 
 /** A mark of the network `local` is on, from what every platform gives without asking: this device's own address and range, and the IPv6 ranges the router hands out there (if any). */
-export function networkMark(local: string, ifaces = os.networkInterfaces()): { v4: string; v6: string[] } | null {
+export function networkMark(local: string, ifaces = deviceInterfaces()): { v4: string; v6: string[] } | null {
   for (const list of Object.values(ifaces)) {
     const mine = list?.find((i) => i.family === 'IPv4' && i.address === local);
     if (!mine) continue;
