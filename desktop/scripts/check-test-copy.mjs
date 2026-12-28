@@ -32,8 +32,14 @@ export function problems(releaseDir) {
   if (!fs.readdirSync(releaseDir).some((f) => f.endsWith('.zip'))) bad.push('no zip was built');
 
   const config = path.join(releaseDir, 'builder-effective-config.yaml');
-  if (!fs.existsSync(config)) bad.push('builder-effective-config.yaml is missing');
-  else if (!new RegExp(`^appId: ${APP_ID}$`, 'm').test(fs.readFileSync(config, 'utf8'))) bad.push('the app identity (appId) is not the test copy\'s');
+  // electron-builder writes this file only in a terminal outside CI, so it is checked when there and the
+  // packaged app and program names below are what every build is held to.
+  if (fs.existsSync(config) && !new RegExp(`^appId: ${APP_ID}$`, 'm').test(fs.readFileSync(config, 'utf8'))) bad.push('the app identity (appId) is not the test copy\'s');
+
+  for (const unpacked of fs.readdirSync(releaseDir).filter((f) => /^win.*-unpacked$/.test(f))) {
+    const programs = fs.readdirSync(path.join(releaseDir, unpacked)).filter((f) => f.endsWith('.exe'));
+    if (!programs.includes('YouCoded Mesh test.exe') || programs.includes('YouCoded.exe')) bad.push(`${unpacked}: the program is ${programs.join(', ') || 'missing'}`);
+  }
 
   for (const plist of find(releaseDir, 'Info.plist', 3)) {
     if (!/\.app[\\/]Contents[\\/]Info\.plist$/.test(plist)) continue;
@@ -60,6 +66,7 @@ export function problems(releaseDir) {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+    if (!read('dist/main/test-copy.js').includes(`'${APP_ID}'`) || !read('dist/main/main.js').includes('TEST_COPY_APP_ID')) bad.push(`${archive}: the app does not run under the test copy's identity`);
     const boot = read('dist/main/bootstrap.js');
     const applied = boot.indexOf('applyTestCopy()');
     if (applied < 0 || applied > boot.indexOf('./single-instance')) bad.push(`${archive}: the test copy is not set up before the app starts`);
