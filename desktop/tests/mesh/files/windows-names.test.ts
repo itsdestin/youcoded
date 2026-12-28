@@ -7,7 +7,8 @@ vi.setConfig({ testTimeout: 180_000 });
 const ODD = ['what?.txt', 'CON', 'aux.c', 'notes.', 'trailing /in.txt', 'q: next.md', 'tab\there'];
 
 describe('file names Windows cannot write', () => {
-  it('are left out on that device only, listed there, and never come back as deletions', async () => {
+  // skipped on Windows: the device that has the files must make names Windows itself refuses
+  it.skipIf(process.platform === 'win32')('are left out on that device only, listed there, and never come back as deletions', async () => {
     const w = new FilesWorld(['A', 'B']);
     await w.device('A');
     await w.device('B', { windowsNames: true, foldsNames: true });
@@ -35,7 +36,7 @@ describe('file names Windows cannot write', () => {
     expect(w.events('B').filter((e) => e.type === 'refused' || e.type === 'blocked' || e.type === 'folder-mismatch')).toEqual([]);
   });
 
-  it('one such file is named to the person on the device that has it, with a name Windows can save', async () => {
+  it.skipIf(process.platform === 'win32')('one such file is named to the person on the device that has it, with a name Windows can save', async () => {
     const w = new FilesWorld(['A']);
     let windowsHasIt = false;
     await w.device('A', { windowsNames: false, windowsPeer: async () => windowsHasIt });

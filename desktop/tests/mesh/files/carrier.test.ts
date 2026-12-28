@@ -36,10 +36,12 @@ describe('propagation (design 2.8)', () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
     w.write('A', 'run.sh', '#!/bin/sh\necho hi\n'); fs.chmodSync(path.join(w.devs.get('A')!.root, 'run.sh'), 0o755);
     await w.quiesce();
-    expect(fs.statSync(path.join(w.devs.get('B')!.root, 'run.sh')).mode & 0o111).not.toBe(0);
+    // (Windows files have no executable bit to look at; that the content travels and merges is still checked there)
+    const executable = (): void => { if (process.platform !== 'win32') expect(fs.statSync(path.join(w.devs.get('B')!.root, 'run.sh')).mode & 0o111).not.toBe(0); };
+    executable();
     w.write('B', 'other.txt', 'x\n'); w.write('A', 'run.sh', '#!/bin/sh\necho hello\n');
     await w.quiesce();
-    expect(fs.statSync(path.join(w.devs.get('B')!.root, 'run.sh')).mode & 0o111).not.toBe(0);
+    executable();
     expect(w.read('B', 'run.sh')).toContain('hello');
   }, 120_000);
   it('a device with no history says so, and gets the whole project (even when everything sent to it earlier was lost)', async () => {

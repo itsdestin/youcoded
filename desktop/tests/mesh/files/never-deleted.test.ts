@@ -132,7 +132,7 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
   expect(returned, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
 
   // and with nothing in the way, a deletion now reaches every device
-  const gone = listFiles(root(w, names[0])).filter((f) => made.has(f) && !made.has(f.toLowerCase() === f ? f.toUpperCase() : f.toLowerCase())).slice(0, 3);
+  const gone = listFiles(root(w, names[0])).filter((f) => made.has(f) && ![...made].some((o) => o !== f && o.toLowerCase() === f.toLowerCase())).slice(0, 3);
   for (const rel of gone) w.rm(names[0], rel);
   await w.quiesce({ cap: 80 }); await w.quiesce({ cap: 80 });
   expect(gone.flatMap((rel) => names.filter((n) => listFiles(root(w, n)).includes(rel)).map((n) => `${n} still has ${rel}`)), `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
