@@ -183,7 +183,7 @@ describe('the message box runs an Antigravity command chosen in the drawer', () 
   it('Build new theme in an Antigravity chat is sent by its box with no toast, and toasts once the box is gone', async () => {
     const send = vi.fn().mockResolvedValue({ status: 'sent' });
     mountBox('antigravity', send);
-    const deps = (notSent: (command: string) => void): SettingsCommandDeps => ({ sessionId: S, provider: 'antigravity', runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), notSent });
+    const deps = (notSent: (command: string) => void): SettingsCommandDeps => ({ sessionId: S, provider: 'antigravity', runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), notSent, noChatHere: vi.fn() });
     const first = vi.fn();
     act(() => runSettingsCommand('/theme-builder', deps(first)));
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(S, '/theme-builder', [], expect.any(String)));

@@ -1,4 +1,5 @@
 // The super-host's own AppImage: the download, signature and hash chain against a fake release, the copy, the re-extract script, the unit, and the replacement by an update.
+import { itNotOnWindows, onWindows } from '../platform-marks';   // an AppImage and its start script are Linux only
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -114,7 +115,7 @@ describe('the download avoids the hourly-limited listing and has a version floor
 
 describe('the super-host copy: stable path, extract before every start, replaced by an update', () => {
   const sh = (file: string, ...args: string[]) => execFileSync('/bin/sh', [file, ...args], { encoding: 'utf8' });
-  it('copies an AppImage to the stable path once and never onto itself', async () => {
+  itNotOnWindows('copies an AppImage to the stable path once and never onto itself', async () => {
     const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
     expect(l.target).toBe(path.join(home, '.local', 'bin', 'YouCoded.AppImage'));
     const src = path.join(tmp('src-'), 'Downloaded.AppImage'); fs.writeFileSync(src, fakeAppImage('1.0.0'), { mode: 0o644 });
@@ -123,7 +124,7 @@ describe('the super-host copy: stable path, extract before every start, replaced
     await installAppImageFile(l.target, l.target);
     expect(fs.readdirSync(path.dirname(l.target))).toEqual(['YouCoded.AppImage']);
   });
-  it('the start script unpacks when there is no copy or the AppImage is newer, and does nothing otherwise', async () => {
+  itNotOnWindows('the start script unpacks when there is no copy or the AppImage is newer, and does nothing otherwise', async () => {
     const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
     fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
     await writePreStart(l.preStart);
@@ -135,7 +136,7 @@ describe('the super-host copy: stable path, extract before every start, replaced
     expect(fs.statSync(marker).mtimeMs).toBe(first);
     expect(fs.existsSync(`${l.appDir}.new`)).toBe(false);
   });
-  it('an update that renames a new file over the AppImage is picked up by the next start, in the same place', async () => {
+  itNotOnWindows('an update that renames a new file over the AppImage is picked up by the next start, in the same place', async () => {
     const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
     fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
     await writePreStart(l.preStart); sh(l.preStart, l.target, l.appDir);
@@ -150,7 +151,7 @@ describe('the super-host copy: stable path, extract before every start, replaced
     sh(l.preStart, l.target, l.appDir);
     expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
   });
-  it('a new file that cannot be unpacked leaves the old copy running, and with no old copy the previous file is put back', async () => {
+  itNotOnWindows('a new file that cannot be unpacked leaves the old copy running, and with no old copy the previous file is put back', async () => {
     const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
     fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
     await writePreStart(l.preStart); sh(l.preStart, l.target, l.appDir);
@@ -166,7 +167,7 @@ describe('the super-host copy: stable path, extract before every start, replaced
     expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('0.9.0');
     expect(fs.existsSync(l.rolledBack)).toBe(true);
   });
-  it('the unit runs the extracted copy, unpacks first, names the AppImage for the update code and restarts after any exit', () => {
+  itNotOnWindows('the unit runs the extracted copy, unpacks first, names the AppImage for the update code and restarts after any exit', () => {
     const l = appImageLayout('/home/u', '/home/u/.local/share/youcoded-superhost');
     const t = unitText({ nodePath: '/x', launcherPath: '/x.js', userDataDir: '/home/u/.local/share/youcoded-superhost', appImage: { file: l.target, exec: l.exec, launcher: l.launcher, preStart: l.preStart, appDir: l.appDir } });
     expect(t).toContain(`ExecStart="${l.exec}" "${l.launcher}" start`);
@@ -187,7 +188,7 @@ describe('setup puts the super-host copy in place', () => {
     const run = async (cmd: string, args: string[]) => { try { return { code: 0, out: execFileSync(cmd, args, { encoding: 'utf8' }) }; } catch { return { code: 1, out: '' }; } };
     return { env: { HOME: path.join(root, 'home'), XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'cfg'), ...extra }, home: path.join(root, 'home'), nodePath: '/x', launcherPath: '/x.js', platform: 'linux', arch: 'x64', run };
   };
-  it('from a package: says the installed app stays, downloads and verifies the official copy, installs and unpacks it', async () => {
+  itNotOnWindows('from a package: says the installed app stays, downloads and verifies the official copy, installs and unpacks it', async () => {
     const root = tmp('setup-pkg-'); const rel = fakeRelease({ version: '1.4.0' }); const out: string[] = [];
     const c: CliEnv = { ...env(root), appImageSource: depsFor(rel) };
     const l = appImageLayout(c.home, superHostPathsOf(c));
@@ -197,7 +198,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.4.0');
     expect(fs.existsSync(path.join(superHostPathsOf(c), 'download'))).toBe(false);          // the download folder is cleaned up
   });
-  it('from an AppImage: copies that file, downloads nothing and does not say the package line', async () => {
+  itNotOnWindows('from an AppImage: copies that file, downloads nothing and does not say the package line', async () => {
     const root = tmp('setup-ai-'); const src = path.join(tmp('src-'), 'YouCoded-3.0.0.AppImage'); fs.writeFileSync(src, fakeAppImage('3.0.0'), { mode: 0o755 });
     const c: CliEnv = { ...env(root, { APPIMAGE: src }), appImageSource: { getJson: async () => { throw new Error('must not download'); } } };
     const l = appImageLayout(c.home, superHostPathsOf(c)); const out: string[] = [];
@@ -245,7 +246,7 @@ describe('setup puts the super-host copy in place', () => {
     return { c, l, start, stop, up, healthy, startedLongAgo, update, runs };
   };
 
-  it('deliberate stops, reboots, setup unpacking and an outside kill of a running super-host never count as a failed start', async () => {
+  itNotOnWindows('deliberate stops, reboots, setup unpacking and an outside kill of a running super-host never count as a failed start', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
@@ -265,7 +266,7 @@ describe('setup puts the super-host copy in place', () => {
   });
 
   // Review F1: "good" used to be measured from BEFORE unpacking, so a broken build that was slow to unpack, or hung and then crashed, was saved over the working one.
-  it.each([
+  it.skipIf(onWindows).each([
     ['is slow to unpack and then crashes', false, 'exit-code', 'exited', '1'],
     ['hangs for a long time and then crashes', false, 'core-dump', 'dumped', 'SEGV'],
     ['comes up and crashes within two minutes, started long ago', true, 'exit-code', 'exited', '1'],
@@ -281,7 +282,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 1.0.0');
   });
 
-  it('the good copy is replaced only by one that reported itself up and then ran two minutes', async () => {
+  itNotOnWindows('the good copy is replaced only by one that reported itself up and then ran two minutes', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0'); b.start();
@@ -292,7 +293,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 2.0.0');
   });
 
-  it('a new build that really fails at start-up is replaced by the previous AppImage after the third failure, and status says so', async () => {
+  itNotOnWindows('a new build that really fails at start-up is replaced by the previous AppImage after the third failure, and status says so', async () => {
     for (const [result, code, status] of [['exit-code', 'exited', '1'], ['core-dump', 'dumped', 'SEGV'], ['signal', 'killed', 'KILL'], ['success', 'exited', '0']] as const) {
       const b = await box();
       b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
@@ -311,7 +312,7 @@ describe('setup puts the super-host copy in place', () => {
   });
 
   // A build too broken to say its own version used to be marked not at all, so the night update fetched it again, for ever.
-  it('a build that cannot say its version is marked by its checksum: the night update leaves it, a fixed release installs', async () => {
+  itNotOnWindows('a build that cannot say its version is marked by its checksum: the night update leaves it, a fixed release installs', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     const good = fs.readFileSync(b.l.target);
@@ -330,7 +331,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(await skippedRelease(data, '2.0.1', async () => fixed)).toBe(false);
   });
 
-  it('a second copy of the good file that keeps failing is never marked, and nor is the good copy\'s version', async () => {
+  itNotOnWindows('a second copy of the good file that keeps failing is never marked, and nor is the good copy\'s version', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('1.0.0');                                             // the same bytes, put in place again
@@ -340,7 +341,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(await readSkippedVersion(superHostPathsOf(b.c))).toBeNull();
   });
 
-  it('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {
+  itNotOnWindows('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
@@ -351,7 +352,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.existsSync(b.l.rolledBack)).toBe(false);
   });
 
-  it('a newer AppImage put in place after earlier failures gets its own fresh tries and is not reverted', async () => {
+  itNotOnWindows('a newer AppImage put in place after earlier failures gets its own fresh tries and is not reverted', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');

@@ -2955,18 +2955,19 @@ function AppInner() {
         onRunCommand={(command) => {
           // The command runs in the chat, which Settings would cover.
           closeSettings();
-          if (!sessionId) {
-            // With no chat open, the theme builder opens the new-chat dialog with the command waiting.
-            if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
-            setToast('Open a conversation first, then try again.'); return;
-          }
           // WHY a module: an Antigravity chat runs it as if typed in its message box; the others as before (run-settings-command.ts).
+          // The three chat callbacks run only when a chat here takes commands, so sessionId is set in them.
           runSettingsCommand(command, {
             sessionId,
-            provider: registry.find(sessionId)?.provider,
-            runThroughDispatcher: (raw) => runSlash(sessionId, raw),
-            sendToTerminal: (text) => guardedPtySend(sessionId, text),
-            notHere: (cmd) => commandNotHere(sessionId, cmd),
+            provider: sessionId ? registry.find(sessionId)?.provider : undefined,
+            noChatHere: (cmd) => {
+              // The theme builder opens the new-chat dialog with the command waiting.
+              if (cmd.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
+              setToast('Open a conversation first, then try again.');
+            },
+            runThroughDispatcher: (raw) => runSlash(sessionId!, raw),
+            sendToTerminal: (text) => guardedPtySend(sessionId!, text),
+            notHere: (cmd) => commandNotHere(sessionId!, cmd),
             // WHY: in an Antigravity chat the command goes through its message box; when that is not on screen nothing was sent, so say so.
             notSent: (cmd) => setToast(`${cmd} wasn't sent: this chat's message box isn't on screen. Open the chat and try again.`),
           });
