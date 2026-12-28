@@ -18,8 +18,9 @@ function input(extra: Partial<BootServiceInput> = {}) {
   return { i, calls, unit: path.join(dir, 'config', 'systemd', 'user', APP_UNIT) };
 }
 
+// Starting again after a restart is a systemd feature (Linux only): those tests run there.
 describe('start after a restart', () => {
-  it('writes a unit on the app\'s own data, enables it without starting it, and removes it again', async () => {
+  it.runIf(process.platform === 'linux')('writes a unit on the app\'s own data, enables it without starting it, and removes it again', async () => {
     const { i, calls, unit } = input();
     expect(await setBootService(i, true)).toBe(true);
     const text = fs.readFileSync(unit, 'utf8');
@@ -36,7 +37,7 @@ describe('start after a restart', () => {
     expect(calls).toContain('loginctl disable-linger sam');
   });
 
-  it('for an AppImage runs an unpacked copy and never updates or rolls back the app\'s own file', async () => {
+  it.runIf(process.platform === 'linux')('for an AppImage runs an unpacked copy and never updates or rolls back the app\'s own file', async () => {
     const { i, unit } = input({ appImage: '/home/sam/YouCoded.AppImage' });
     fs.mkdirSync(i.userData, { recursive: true });
     await setBootService(i, true);
@@ -58,7 +59,7 @@ describe('start after a restart', () => {
     expect(restartSettingRefused()).toBe(false);
   });
 
-  it('the app stops the windowless copy and holds the data folder, so it cannot start again while the app runs', async () => {
+  it.runIf(process.platform === 'linux')('the app stops the windowless copy and holds the data folder, so it cannot start again while the app runs', async () => {
     const { i, calls } = input();
     expect(await takeOverFromBootService(i)).toBe(true);
     expect(calls).toEqual([]); // nothing set up: nothing to stop

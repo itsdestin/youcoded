@@ -63,7 +63,9 @@ export function AwayProjectWindow({ project, onClose }: { project: MeshOtherProj
   }
   const on = project.devices.filter((d) => d.online);
   // what the list already knows fills the words at once; the sizes wait for the answer
-  const shown = facts ?? { chat: project.chatId, holderName: holder, holderNames: (on.length ? on : project.devices).map((d) => d.name), name: project.name, needBytes: 0, freeBytes: 0, enough: true, approx: false } as MeshFetchFacts;
+  // WHY the list's devices are added: a quick answer ends before every holder is heard, and the sentence must not say "only on" one of two
+  const known = on.map((d) => d.name);
+  const shown = facts ? { ...facts, holderNames: [...new Set([...(facts.holderNames ?? []), ...known])] } : { chat: project.chatId, holderName: holder, holderNames: (on.length ? on : project.devices).map((d) => d.name), name: project.name, needBytes: 0, freeBytes: 0, enough: true, approx: false } as MeshFetchFacts;
   return (
     <Dialog open onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
       <CopyConfirmCard facts={shown} sizing={!facts} offHint={!offline ? undefined : reach === 'offline' ? watchWords.offlineHere : reach !== 'known' ? CW.unavailableHint : holder ? CW.offHint(holder) : CW.offHintUnnamed}
