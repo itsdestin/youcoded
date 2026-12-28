@@ -2653,7 +2653,8 @@ export class MeshProject {
       try {
         if (!(await this.damaged(cause))) return false;
         this.repairSpent = true;
-        this.log('the hidden history is damaged: repairing it');
+        // (the reason stays in the log: a damage nobody can explain is only found from this)
+        this.log(`the hidden history is damaged: repairing it (${String((cause as Error | null)?.message ?? cause).slice(0, 300)})`);
         // (a small repair that git itself fails part way through has not been enough; a check that ran out of time proves nothing)
         const mended = await this.mend().catch((e: unknown) => { if (e instanceof CarrierGitError && e.code !== 124) return false; throw e; });
         if (mended) return true;
