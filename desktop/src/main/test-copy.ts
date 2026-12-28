@@ -107,7 +107,7 @@ export function testCopyFolderRefusal(folder: string, env: NodeJS.ProcessEnv = p
 
 interface AppLike {
   getPath(name: 'appData'): string;
-  setPath(name: 'home' | 'userData', value: string): void;
+  setPath(name: 'home' | 'userData' | 'documents' | 'downloads' | 'desktop' | 'pictures' | 'music' | 'videos', value: string): void;
 }
 
 /** Where the relay address may be: the copy's home, then beside the app. */
@@ -153,6 +153,13 @@ export function applyTestCopy(app?: AppLike): void {
   Object.assign(env, plan.set);
   electronApp.setPath('home', plan.home);
   electronApp.setPath('userData', plan.userData);
+  // Windows fails to start without a Documents folder under the private home, and Windows and a Mac can
+  // answer with the person's real folders, so each is made here and named outright.
+  for (const [name, folder] of [['documents', 'Documents'], ['downloads', 'Downloads'], ['desktop', 'Desktop'], ['pictures', 'Pictures'], ['music', 'Music'], ['videos', 'Videos']] as const) {
+    const dir = path.join(plan.home, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    electronApp.setPath(name, dir);
+  }
   try { fs.writeFileSync(path.join(plan.userData, 'mesh-switch.json'), '{"enabled":true}\n', { flag: 'wx' }); } catch { /* benign: already there */ }
   for (const file of relayCandidates(plan.home)) {
     const url = readRelay(file);
