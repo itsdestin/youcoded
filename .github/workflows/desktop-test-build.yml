@@ -194,7 +194,7 @@ jobs:
       - name: What the app logged, when the launch check fails
         if: failure()
         shell: bash
-        run: find "$HOME" -maxdepth 6 -name desktop.log -path '*mesh*' -exec sh -c 'echo "== $1"; tail -80 "$1"' _ {} \;
+        run: find "$HOME" -maxdepth 6 -name desktop.log -ipath '*mesh*' -exec sh -c 'echo "== $1"; tail -80 "$1"' _ {} \;
       - name: Upload the Mesh test copy
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
