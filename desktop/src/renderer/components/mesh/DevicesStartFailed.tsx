@@ -17,8 +17,9 @@ export default function DevicesStartFailed({ startOpen = false }: { startOpen?: 
   const [open, setOpen] = useState(startOpen);
   const [report, setReport] = useState(false);
   const [noSafe, setNoSafe] = useState(false);
+  const [detail, setDetail] = useState<string>();
   useEffect(() => {
-    void window.claude.mesh?.state().then((s) => setNoSafe(s?.startFailedReason === 'no-secret-store'), () => { /* benign: the general words stay */ });
+    void window.claude.mesh?.state().then((s) => { setNoSafe(s?.startFailedReason === 'no-secret-store'); setDetail(s?.startFailedDetail); }, () => { /* benign: the general words stay */ });
   }, []);
   useScreenOpen('settings/devices', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   return (
@@ -27,7 +28,7 @@ export default function DevicesStartFailed({ startOpen = false }: { startOpen?: 
       <Dialog screen="settings/devices" open={open} onClose={() => setOpen(false)} title={W.rowTitle} size="panel">
         <ErrorState title={W.startFailedTitle} explainer={noSafe ? W.noSafeExplainer : W.startFailedExplainer} onReportBug={() => setReport(true)} onDiagnose={() => setReport(true)} />
       </Dialog>
-      <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />
+      <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices', ...(detail ? { error: detail } : {}) }} />
     </>
   );
 }

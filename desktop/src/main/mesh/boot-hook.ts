@@ -20,6 +20,7 @@ import { NativeHome } from '../native-home';
 import { chatsearchDir } from '../chatsearch-index/index-store';
 import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
 import { troubleFrom } from '../headless/superhost-health';
+import { startReason } from './start-reason';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
@@ -215,12 +216,13 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   };
   /** The one way a Mesh that cannot run goes down, at app start or later. */
   const giveUp = async (failure: unknown): Promise<void> => {
-    // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
-    event('start-failed');
+    // A failing mesh must never take the app down with it. Only its shortened, scrubbed reason is kept (start-reason.ts).
+    const reason = startReason(failure, os.homedir());
+    event('start-failed', { reason });
     // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
     await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
     // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
-    setMeshStartFailed(true);
+    setMeshStartFailed(true, undefined, reason);
     setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
     await tellState();
   };

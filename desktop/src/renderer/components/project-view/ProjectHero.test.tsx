@@ -10,7 +10,8 @@ import { resetSyncProblems } from '../../state/sync-problems';
 import { getByHint, queryByHint } from '../../../../tests/helpers/hint-queries';
 
 // The card asks the screen's capabilities whether it can open a folder in the file manager.
-vi.mock('../../platform', () => ({ getPlatform: () => 'electron', getCapabilities: () => ({ openInOs: true }) }));
+const device = vi.hoisted(() => ({ programs: true }));
+vi.mock('../../platform', () => ({ getPlatform: () => 'electron', getCapabilities: () => ({ openInOs: true, programs: device.programs }) }));
 
 // The collapse is narrow-ONLY, so every test has to state which width it's
 // describing. jsdom has no matchMedia at all, so useNarrowViewport would throw
@@ -311,6 +312,23 @@ describe('ProjectHero action collapse (narrow)', () => {
     // doesn't block this click — no need to close it first.
     fireEvent.click(screen.getByLabelText(/^Sync status:/));
     expect(screen.getByText(popoverLabel)).toBeTruthy();
+  });
+
+  // An iPhone cannot keep project files (no git), so the chip says what it says and offers nothing.
+  it.each([
+    ['gray', null, false],
+    ['gray', 'sp', false],
+    ['gray', 'sp', true],
+    ['green', 'sp', false],
+  ])('has nothing behind the %s chip where project files cannot be kept (%s, stopped %s)', (color, spaceId, stopped) => {
+    device.programs = false;
+    try {
+      renderHero({ canRemove: false, sync: { dot: { color }, spaceId, lastSynced: null, errorMessage: null, stopped } });
+      const chip = screen.getByLabelText(/^Sync status:/) as HTMLButtonElement;
+      expect(chip.disabled).toBe(true);
+      fireEvent.click(chip);
+      expect(screen.queryByText(/Enable sync|Stop syncing|Sync now|Open Settings/)).toBeNull();
+    } finally { device.programs = true; }
   });
 
   // The pill popover is the only entry point; checked at narrow width.

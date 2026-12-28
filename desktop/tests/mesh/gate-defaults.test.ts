@@ -83,7 +83,7 @@ describe('one gate turns the product on', () => {
       const stop = vi.spyOn(svc, 'stop');
       vi.spyOn((svc as unknown as { chatOwner: { start(): Promise<void> } }).chatOwner, 'start').mockRejectedValue(new Error('the chat store cannot be opened'));
       await expect(svc.restartLive()).rejects.toThrow('cannot be opened');
-      await vi.waitFor(() => expect(meshOffState()).toEqual({ on: true, startFailed: true }), { timeout: 10_000 });
+      await vi.waitFor(() => expect(meshOffState()).toMatchObject({ on: true, startFailed: true }), { timeout: 10_000 });
       expect(activeMeshUi()).toBeNull(); expect(stop).toHaveBeenCalled();
     } finally { await h?.stop(); }
   });
@@ -100,7 +100,7 @@ describe('one gate turns the product on', () => {
     });
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
     try {
-      await vi.waitFor(() => { expect(meshOffState()).toEqual({ on: true, startFailed: true }); expect(activeMeshUi()).toBeNull(); }, { timeout: 10_000 });
+      await vi.waitFor(() => { expect(meshOffState()).toMatchObject({ on: true, startFailed: true }); expect(activeMeshUi()).toBeNull(); }, { timeout: 10_000 });
       await new Promise((r) => setTimeout(r, 500));
       expect(activeMeshUi()).toBeNull();
     } finally { await h?.stop(); }
@@ -136,7 +136,7 @@ describe('one gate turns the product on', () => {
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
     // a dry trial start (stopped at once), then the real start, which fails at the screen layer and is stopped too
     expect(seen).toHaveLength(2); expect(MeshService.prototype.stop).toHaveBeenCalledTimes(2);
-    expect(activeMeshUi()).toBeNull(); expect(meshOffState()).toEqual({ on: true, startFailed: true });
+    expect(activeMeshUi()).toBeNull(); expect(meshOffState()).toMatchObject({ on: true, startFailed: true });
   });
   it('a control socket that throws on close does not keep the service from being stopped', async () => {
     watchStarts();

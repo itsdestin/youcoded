@@ -20,6 +20,7 @@ import { hasHost, hostNotify } from '../../headless/host-bridge';
 import os from 'os';
 import { LABEL, concat, ctEqual, hmacSha256, random, utf8 } from '../crypto/bytes';
 import { candidateSlotKeys, slotKey, slotOf } from './proto';
+import { deviceInterfaces } from './interfaces';
 
 const ANNOUNCE_MAGIC = Buffer.from('YCD1');
 export const ANNOUNCE_BYTES = 30;
@@ -83,7 +84,7 @@ function looksVirtual(i: os.NetworkInterfaceInfo, name: string): boolean {
   return inVirtualRange(i.address);
 }
 /** The IPv4 addresses this device may listen on and announce from: private range, not a VPN or virtual bridge, not loopback. */
-export function privateInterfaceAddresses(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
+export function privateInterfaceAddresses(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = deviceInterfaces()): string[] {
   const out: string[] = [];
   for (const [name, list] of Object.entries(ifaces)) {
     if (VPN_NAME.test(name)) continue;
