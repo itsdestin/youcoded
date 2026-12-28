@@ -62,6 +62,14 @@ class BackendService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // The phone moved to another time zone: the running backend keeps its own copy (headless/time-zone.ts).
+    private val zoneWatcher = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            hostServer?.emit("timezone", org.json.JSONObject().put("zone", java.util.TimeZone.getDefault().id))
+        }
+    }
+    private var watchingZone = false
+
     override fun onCreate() {
         super.onCreate()
         installer = RuntimeInstaller(applicationContext)
@@ -87,6 +95,8 @@ class BackendService : Service() {
             throw e
         }
         watchNetwork()
+        registerReceiver(zoneWatcher, android.content.IntentFilter(Intent.ACTION_TIMEZONE_CHANGED))
+        watchingZone = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -109,6 +119,7 @@ class BackendService : Service() {
         generation++
         synchronized(this) { process?.also { process = null } }?.destroy()
         hostServer?.close()
+        if (watchingZone) { unregisterReceiver(zoneWatcher); watchingZone = false }
         foregroundWatcher?.let { (application as android.app.Application).unregisterActivityLifecycleCallbacks(it); foregroundWatcher = null }
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         setKeepAwake(false)

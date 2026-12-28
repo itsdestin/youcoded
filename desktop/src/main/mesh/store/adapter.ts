@@ -111,10 +111,12 @@ export function initAdapterState(seeds: ChainSeeds): AdapterState {
 /**
  * Open a runtime chat file for reading only. WHY (review L3): never follow a symlink in the last path part
  * (a planted link would make the mesh ingest some other file) and never block on a named pipe: both come
- * back as `unreadable:<code>`. UNVERIFIED on Windows, where O_NOFOLLOW does not exist.
+ * back as `unreadable:<code>`.
  */
 async function openRegular(path: string): Promise<FileHandle> {
   const C = fsp.constants;
+  // WHY looked at first as well: Windows has no O_NOFOLLOW, so the open below would follow the link there
+  if ((await fsp.lstat(path)).isSymbolicLink()) throw Object.assign(new Error('a link, not a chat file'), { code: 'ELOOP' });
   const fh = await fsp.open(path, C.O_RDONLY | (C.O_NOFOLLOW ?? 0) | (C.O_NONBLOCK ?? 0));
   let st: Stats;
   try { st = await fh.stat(); } catch (e) { await fh.close(); throw e; }
