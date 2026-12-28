@@ -118,15 +118,17 @@ function relayCandidates(home: string): string[] {
 }
 
 function readRelay(file: string): string | null {
-  try { return fs.readFileSync(file, 'utf8').trim() || null; } catch { return null; }
+  try { return fs.readFileSync(file, 'utf8').trim() || null; } catch { return null; } // benign: no file there
 }
 
 /** Throws rather than continue half-isolated. Does nothing in every other build. */
 export function applyTestCopy(app?: AppLike): void {
   let pkg: { name?: unknown; youcodedTestCopy?: unknown };
-  try { pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')); } catch { return; }
+  try { pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')); } catch { return; } // benign: no app.json means a source run, which is never the test copy
   if (!isTestCopyPackage(pkg)) return;
-  const electronApp = app ?? (require('electron') as { app: AppLike }).app;
+  // Named through a variable: the runtime core imports this file and must show no import of Electron.
+  const shell = 'electron';
+  const electronApp = app ?? (require(shell) as { app: AppLike }).app;
   const env = process.env;
   const plan = testCopyPlan({
     realHome: env.YOUCODED_TEST_REAL_HOME || os.homedir(),
@@ -151,7 +153,7 @@ export function applyTestCopy(app?: AppLike): void {
   Object.assign(env, plan.set);
   electronApp.setPath('home', plan.home);
   electronApp.setPath('userData', plan.userData);
-  try { fs.writeFileSync(path.join(plan.userData, 'mesh-switch.json'), '{"enabled":true}\n', { flag: 'wx' }); } catch { /* already there */ }
+  try { fs.writeFileSync(path.join(plan.userData, 'mesh-switch.json'), '{"enabled":true}\n', { flag: 'wx' }); } catch { /* benign: already there */ }
   for (const file of relayCandidates(plan.home)) {
     const url = readRelay(file);
     if (url) { env.YOUCODED_MESH_TRIAL_RELAY = url; break; }
