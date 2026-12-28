@@ -33,7 +33,7 @@ export function listFiles(dir: string): string[] {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const f = path.join(d, e.name);
       if (e.isDirectory()) walk(f);
-      else out.push(path.relative(dir, f));
+      else out.push(path.relative(dir, f).split(path.sep).join('/'));
     }
   };
   if (fs.existsSync(dir)) walk(dir);

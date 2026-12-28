@@ -56,6 +56,9 @@ const MAX_INBOUND_QUEUE = 256;
 /** How long one try at calling each other lasts, and how long a named port stays the one named. */
 const PUNCH_MS = 10_000; const PUNCH_PORT_MS = 30_000; const ALONE_RETRY_MS = 60_000; const FORGET_MS = 28 * 24 * 60 * 60_000;
 const SKEW_TTL_MS = 10 * 60_000;
+// Two readings count as one clock difference within AGREE, once the calls were sent APART.
+const SKEW_AGREE_MS = 10_000;
+const SKEW_APART_MS = 20_000;
 
 /** `net`: the network it was told on. `at`: the last time it was told or connected. */
 export interface Remembered { where: Where; mine: number | undefined; net: NonNullable<ReturnType<typeof networkMark>>; at: number }
@@ -225,15 +228,27 @@ export class DirectCarrier implements Carrier {
     });
     // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
     // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
-    this.#recheck = setInterval(() => { this.revalidate(); void this.refreshIfAddressesChanged(); this.callRemembered(); }, this.#lim.recheckMs);
+    let ticked = this.now();
+    this.#recheck = setInterval(() => {
+      // A tick this late means the process was frozen (a phone in the background, a shut lid): coming back counts as a start.
+      const gap = this.now() - ticked; ticked = this.now(); if (gap > this.#lim.recheckMs * 2) this.revive();
+      this.revalidate(); void this.refreshIfAddressesChanged(); this.callRemembered();
+    }, this.#lim.recheckMs);
     this.#recheck.unref?.();
   }
   #hostsSeen = '';
   readonly #heard = new Set<string>();
   // A member whose first message was refused ONLY because its clock differs from ours by more than the window. Cleared when that member connects, and forgotten after SKEW_TTL_MS without another refusal (it retries every minute or less while the clocks still differ).
   readonly #skew = new Map<string, { seconds: number; at: number }>();
+  readonly #skewSeen = new Map<string, { skewMs: number; sent: number; at: number }>();
+  // WHY two calls: a call that waited unread while this device slept looks like a slow clock. A wrong clock gives calls sent apart the same
+  // difference; calls read together differ by exactly as much as they were sent apart.
   private noteSkew(peer: string, skewMs: number): void {
-    this.#skew.set(peer, { seconds: Math.round(skewMs / 1000), at: this.now() });
+    const at = this.now(); const sent = at + skewMs; const was = this.#skewSeen.get(peer);
+    if (!was || at - was.at > SKEW_TTL_MS || Math.abs(skewMs - was.skewMs) > SKEW_AGREE_MS) { this.#skewSeen.set(peer, { skewMs, sent, at }); return; }
+    was.at = at;
+    if (Math.abs(sent - was.sent) < SKEW_APART_MS) return;
+    this.#skew.set(peer, { seconds: Math.round(skewMs / 1000), at });
     this.#change.forEach((cb) => cb());
   }
   /** The most recent clock-skew refusal still standing: who (hex id) and how many seconds their clock is ahead of ours (negative = behind). null when none. */
@@ -320,8 +335,8 @@ export class DirectCarrier implements Carrier {
     this.#servers.clear();
   }
   /** TEST CONTROL (through the service): cut every connection as a network failure would; nothing redials unless discovery or a caller does. */
-  /** Drop the connections that have been silent longer than the pings allow (after a sleep), without waiting for the next ping's look. */
-  revive(): void { this.#aloneSlot = -1; for (const p of [...this.#peers.values()]) if (this.now() - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'woke'); }
+  /** After a sleep: drop the connections silent longer than the pings allow, and start over (no pause after a failure, the remembered devices called again). */
+  revive(): void { this.#aloneSlot = -1; this.#retry.clear(); for (const p of [...this.#peers.values()]) if (this.now() - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'woke'); }
   dropAll(): void { for (const p of [...this.#peers.values()]) this.drop(p, 'cut'); }
   /** Close every connection to a device that is no longer a current member. */
   revalidate(): void {
@@ -451,6 +466,8 @@ export class DirectCarrier implements Carrier {
     const pair = sameNetworkPair(this.hostsQuiet(), w.hosts, this.#o.allowLoopback === true);
     if (!pair) return;
     const direct = `${pair.remote}:${w.port}`; this.#told.add(direct);
+    // WHY the pause after a failure does not apply: these calls are already once a minute or on news from that device, and a pause of a full minute outlasted every second one.
+    this.#retry.delete(direct);
     this.dial(pair.remote, w.port);
     // WHY one at a time per PORT, not per device: a call made just after start is still waiting when the minute turns, and must not swallow the call for the new minute.
     const punch = `${peerHex} ${mine}`;
@@ -537,6 +554,7 @@ export class DirectCarrier implements Carrier {
   // ---------------------------------------------------------------- after the handshake
   private adopt(sock: net.Socket, chan: Channel, weDialed: boolean, endpoint: string | null, leftover: Buffer = Buffer.alloc(0), newsOnly = false): void {
     if (chan.peer.equals(this.#o.identity.deviceId)) { sock.destroy(); return; }
+    this.#skewSeen.delete(chan.peer.toString('hex'));
     if (this.#skew.delete(chan.peer.toString('hex'))) this.#change.forEach((cb) => cb());   // a handshake with that device worked: its clock is fine now
     const p = new Peer(sock, chan, weDialed, endpoint, this.now());
     p.newsOnly = newsOnly;

@@ -123,6 +123,8 @@ class RuntimeInstaller(private val context: Context) {
         put("TMPDIR", tmp.path)
         put("SHELL", File(bin, "bash").path)
         put("LANG", "C.UTF-8")
+        // Without it the bundled Linux takes UTC. A change while running is sent by BackendService (headless/time-zone.ts).
+        put("TZ", java.util.TimeZone.getDefault().id)
         put("TERM", "xterm-256color")
         put("TERMINFO", File(usr, "share/terminfo").path)
         // musl's resolver (patch-musl.py) and the shim's /etc redirection read these.

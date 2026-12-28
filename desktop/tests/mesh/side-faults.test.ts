@@ -1,4 +1,5 @@
 // Four faults an independent review found, each as it was shown, and the smaller ones beside them. Made-up homes, in-memory lane.
+import { itNotOnWindows } from '../platform-marks';   // Windows: taking permissions away does not stop a read
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -116,7 +117,7 @@ describe('faults found in review', () => {
     expect((fs.readdirSync(A.dir, { recursive: true }) as string[]).filter((n) => n.startsWith('files') && fs.statSync(path.join(A.dir, n)).isFile())).toEqual([]);
   }, 30_000);
 
-  it('one unreadable file stops nothing: the rest travels, the chat is not said to be all here, and the file follows once it can be read', async () => {
+  itNotOnWindows('one unreadable file stops nothing: the rest travels, the chat is not said to be all here, and the file follows once it can be read', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home();
     const bad = path.join(a.claude, 'tasks', CC_ID, '1.json'); fs.chmodSync(bad, 0);
     const ID2 = '22222222-2222-4222-8222-222222222222';
@@ -159,7 +160,7 @@ describe('faults found in review', () => {
     expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
   }, 60_000);
 
-  it('a device removed from the set leaves nothing counted as missing', async () => {
+  itNotOnWindows('a device removed from the set leaves nothing counted as missing', async () => {
     const w = world(); const a = home(); claudeChat(a); const b = home(); const gone = new Set<string>();
     w.device(A_HEX, a); const B = w.device(B_HEX, b, { isMember: (d: string) => !gone.has(d) });
     fs.chmodSync(res(a), 0);
