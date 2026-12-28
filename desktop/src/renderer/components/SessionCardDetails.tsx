@@ -113,7 +113,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // No dangling dot.
             .flatMap((node, i) => (i === 0
               ? [node]
-              : [<span key={`sep-${i}`} className={`shrink-0${twoLines && i === 1 ? ' max-sm:hidden' : ''}`}>·</span>, node]))}
+              : [<span key={`sep-${i}`} className={`shrink-0${twoLines && (i === 1 || (s.open && i === 2)) ? ' max-sm:hidden' : ''}`}>·</span>, node]))}
         </span>
       )}
       <CardTime when={s.lastModified} pad={kept} />

@@ -14,4 +14,9 @@ describe('a Resume row on a phone', () => {
     cleanup();
     expect(project(false)).not.toContain('max-sm:basis-full');
   });
+  it('leaves no dot at the start of a line for a chat that is already open', () => {
+    const { container } = render(<SessionCardMeta showProject device={<span>Test laptop</span>} session={{ sessionId: 'a', name: 'n', projectSlug: 'p', projectPath: '/x/Trip', lastModified: 1, size: 1, open: true, missingProject: true } as any} />);
+    const dots = [...container.querySelectorAll('span')].filter((e) => e.textContent === '·');
+    expect(dots.map((d) => d.className.includes('max-sm:hidden'))).toEqual([true, true, false]); // before the folder, before the device, before the size
+  });
 });
