@@ -28,6 +28,8 @@ export interface WatchHandlers {
   /** The first look is done; `over`: the folder has more entries than the budget. */
   ready(over: boolean, count: number): void;
   event(event: string, file: string): void;
+  /** The watched folder is gone: the watch has shut itself. */
+  gone(): void;
   error(e: unknown): void;
 }
 export interface WatchSource { close(): Promise<void> }
@@ -90,6 +92,8 @@ export class ProjectWatcher {
   #braked = false;
   #stopped = false;
   #count = 0;
+  #watch: () => void = () => {};
+  #rearm = false;
   /** Files that changed lately: where they were last seen, so a file still growing is told apart from one that has settled. */
   /** Files seen growing, and when: remembered for a minute so the NEXT step of a slow write is treated as growing from its first look (the entry above is forgotten once a file has been quiet for a moment). */
   readonly #grew = new Map<string, number>();
@@ -131,6 +135,7 @@ export class ProjectWatcher {
         if (this.#count > (this.#o.budget ?? 50_000) && this.#source) { const s = this.#source; this.#source = null; void s.close().catch((cause) => reportFailure({ what: 'close a folder watch that grew too large', cause, where: 'mesh.files' })); this.usePoll(); }
         this.schedule();
       },
+      gone: () => { this.letGo(); this.schedule(); },
       // WHY not thrown: an unhandled error on an event emitter would end the app; the poll still carries the changes. And never silent: the person is told once that changes are found by a slower check.
       error: (e) => {
         const code = (e as NodeJS.ErrnoException)?.code;
@@ -139,7 +144,16 @@ export class ProjectWatcher {
         this.usePoll();
       },
     };
-    this.#source = (this.#o.source ?? defaultSource(this.#o))(this.#o.root, handlers);
+    this.#watch = () => { this.#source = (this.#o.source ?? defaultSource(this.#o))(this.#o.root, handlers); };
+    this.#watch();
+  }
+
+  /** The folder under the watch is gone, moved or unplugged: the watch is shut, and the first round that works again puts a new one on. */
+  private letGo(): void {
+    this.#rearm = true;
+    if (this.#poll) { clearInterval(this.#poll); this.#poll = null; }
+    const s = this.#source; this.#source = null;
+    void s?.close().catch((cause) => reportFailure({ what: 'close the watch of a folder that is gone', cause, where: 'mesh.files' }));
   }
 
   private noteRecent(file: string): void {
@@ -205,7 +219,7 @@ export class ProjectWatcher {
   private async round(): Promise<void> {
     if (this.#stopped || this.#running) return;
     this.#again = false;
-    this.#running = this.#o.pump().then((r) => this.judge(r), (cause) => this.failed(cause));
+    this.#running = this.#o.pump().then((r) => { if (this.#rearm && !this.#stopped) { this.#rearm = false; this.#watch(); } this.judge(r); }, (cause) => this.failed(cause));
     await this.#running; this.#running = null;
     // exactly one more round when something changed during this one; and a look again soon when something was held back
     if (this.#again && !this.#stopped) this.schedule();
@@ -251,6 +265,8 @@ export class ProjectWatcher {
     if (!(cause instanceof ProjectRootGone) && !this.#stopped) { this.#failStreak = Math.min(this.#failStreak + 1, 10); this.recheckSoon(Math.min((this.#o.retryBaseMs ?? 2_000) * 2 ** (this.#failStreak - 1), 60_000)); }
     // WHY a round again in a minute (fourth live run, E2): the folder may be back (renamed back, a drive plugged in) without one change event the watch can see; the 5-minute safety poll was too slow and, after a restart, never came
     if (cause instanceof ProjectRootGone && !this.#stopped) this.recheckSoon(this.#o.rootRecheckMs ?? 60_000);
+    // (an empty folder is still there, and a file put back into it should be seen at once)
+    if (cause instanceof ProjectRootGone && cause.why !== 'empty' && !this.#stopped) this.letGo();
     if (cause instanceof ProjectRootGone && this.#o.rootGone) this.#o.rootGone(cause.why);
     else if (cause instanceof ProjectRootGone) this.bad('root', 'sync this project (its folder was not found here, or is empty; nothing was deleted on the other devices, and it is checked again every few minutes)', new Error(`project-root-gone:${cause.why}`));   // WHY the machine reason: a screen can later say which of the three it is
     else {
@@ -300,6 +316,8 @@ function recursiveSource(o: ProjectWatcherOptions): (root: string, h: WatchHandl
       if (closed) return;
       // no name: the system lost track of which file; a round finds out
       if (!name) { h.event('unknown', root); return; }
+      // WHY: Windows, once the watched folder is deleted, sends this (the folder's own full path, no error) over 200,000 times a second until closed
+      if (path.isAbsolute(String(name))) { shut(); h.gone(); return; }
       const file = path.join(root, String(name));
       if (unwatchedPath(root, o.ignoredDirs, file)) return;   // before the look: a package install is thousands of these
       void fs.promises.lstat(file).then((st) => st, () => undefined /* benign: gone, which is a change too */).then((st) => {
@@ -311,14 +329,15 @@ function recursiveSource(o: ProjectWatcherOptions): (root: string, h: WatchHandl
         h.event(!st ? 'gone' : st.isDirectory() ? 'dir' : 'change', file);
       });
     };
-    let watcher: fs.FSWatcher;
+    let watcher: fs.FSWatcher; let armed: ReturnType<typeof setTimeout> | null = null;
+    const shut = (): void => { if (closed) return; closed = true; if (armed) clearTimeout(armed); watcher.close(); };
     // watch() throws at once for a folder gone that instant, or a disk that cannot be watched: said the same way as a later error
     try { watcher = fs.watch(root, { recursive: true }, seen); }
     catch (e) { queueMicrotask(() => h.error(e)); return { close: async () => {} }; }
     watcher.on('error', (e) => h.error(e));
     // Windows and Mac start reporting a moment after watch() returns; the first round comes after that
-    const armed = setTimeout(() => h.ready(false, 0), 500); armed.unref?.();
-    return { close: async () => { closed = true; clearTimeout(armed); watcher.close(); } };
+    armed = setTimeout(() => h.ready(false, 0), 500); armed.unref?.();
+    return { close: async () => shut() };
   };
 }
 

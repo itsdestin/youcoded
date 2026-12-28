@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectWatcher } from '../../../src/main/mesh/files/watcher';
+import { ProjectRootGone } from '../../../src/main/mesh/files/project';
 import * as reportModule from '../../../src/main/report-failure';
 import { tmp } from '../helpers';
 
@@ -72,6 +73,26 @@ describe('a local save starts a round', () => {
     await w!.stop(); w = ProjectWatcher.start({ root: path.join(root, 'not-there'), pump: async () => {}, ...T, recursive: true, log: (m) => notes.push(m) });
     await vi.waitFor(() => { expect(notes.some((m) => m.startsWith('watch failed'))).toBe(true); });
   });
+
+  // Windows reports a deleted watched folder hundreds of thousands of times a second; on every system the watch must be put back when the folder returns
+  it.each([true, false])('a deleted folder stops the watch, and one that comes back is watched again (one watch for everything: %s)', async (recursive) => {
+    const root = path.join(fs.realpathSync(tmp('pw-')), 'p'); fs.mkdirSync(path.join(root, 'sub'), { recursive: true }); fs.writeFileSync(path.join(root, 'sub', 'f.txt'), 'x');
+    let n = 0; const gone: unknown[] = [];
+    w = ProjectWatcher.start({ root, ...T, recursive, rootRecheckMs: 200, rootGone: (why) => gone.push(why), pump: async () => { if (!fs.existsSync(root)) throw new ProjectRootGone('missing'); n++; } });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    const scheduled = vi.spyOn(w as unknown as { schedule(): void }, 'schedule');
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8 });
+    await vi.waitFor(() => { expect(gone.length).toBeGreaterThan(0); }, { timeout: 10_000 });
+    // settle: nothing more must happen
+    await new Promise((r) => setTimeout(r, 2_000));
+    expect(scheduled.mock.calls.length).toBeLessThan(50);
+    fs.mkdirSync(root); const back = n;
+    await vi.waitFor(() => { expect(n).toBeGreaterThan(back); }, { timeout: 10_000 });
+    // settle: the new watch is armed and its first round done; after that only the watch can start one (the slow poll is five minutes)
+    await new Promise((r) => setTimeout(r, 2_000));
+    const before = n; fs.writeFileSync(path.join(root, 'new.txt'), 'y');
+    await vi.waitFor(() => { expect(n).toBeGreaterThan(before); }, { timeout: 10_000 });
+  }, 60_000);
 
   // Windows refuses this when the watch holds the folders inside (which is why it watches once, over the whole folder)
   it('a watched project folder with folders inside can still be renamed', async () => {
