@@ -406,6 +406,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'first-run#claude-downloading-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'download' } },
   { name: 'first-run#claude-tools-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'tools' } },
   { name: 'first-run#authenticate-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' } },
+  // drawings of a way to pair from first run (SignInChoices.tsx)
+  ...['a', 'b', 'c'].map((v) => ({ name: `first-run#pair-${v}`, tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', pair: v }, mark: 'first-run' })),
   // The Android app's setup before its assistant is up (`setup=1`, phone-backend.ts), and an opened choice, at a common
   // size and on a short phone: opening one must not move the heading.
   ...([['plan', { signInPick: 'plan' }], ['getting-ready', { signInPick: 'plan', setup: '1', phoneBackend: 'starting' }], ['no-room', { setup: '1', phoneBackend: 'full' }],

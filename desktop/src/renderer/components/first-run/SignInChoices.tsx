@@ -3,6 +3,7 @@ import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
 import { deviceNoun, getCapabilities } from '../../platform';
 import { earlySetup, setEarlySetup } from './early-setup';
+import { MonitorIcon, PhoneIcon } from '../mesh/MonitorIcon';
 import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
 /**
@@ -155,6 +156,43 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   );
 }
 
+// DRAWINGS, not the feature: `?pair=a|b|c` adds one way to the other devices to this screen; the press does nothing.
+const pairDrawing = () => new URLSearchParams(location.search).get('pair');
+
+function PairRow() {
+  return (
+    <button type="button" className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
+      <span className="flex w-14 -space-x-1 shrink-0 justify-center text-fg">
+        <span className="brand-way-chip"><MonitorIcon className="w-4 h-4" /></span>
+        <span className="brand-way-chip"><PhoneIcon className="w-4 h-4" /></span>
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="block brand-heading text-lg max-sm:text-base text-fg">Join your devices</span>
+        <span className="block text-sm max-sm:text-sm-tight text-fg-dim">If you already use YouCoded.</span>
+      </span>
+      <span aria-hidden className="text-fg-muted text-lg">›</span>
+    </button>
+  );
+}
+
+function PairButton() {
+  return (
+    <Button variant="secondary" size="lg" className="brand-way w-full">
+      <MonitorIcon className="w-[18px] h-[18px]" />
+      <span className="flex-1 text-left">Join your devices</span>
+    </Button>
+  );
+}
+
+function PairTop() {
+  return (
+    <section className="brand-card w-full p-5 max-sm:p-3.5 flex flex-col gap-3 mb-2">
+      <h3 className="brand-heading text-lg max-sm:text-base text-fg">Already use YouCoded?</h3>
+      <PairButton />
+    </section>
+  );
+}
+
 function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
   const [open, setOpenHere] = useState<Group['id'] | null>(initial);
   const setOpen = (id: Group['id'] | null) => { setOpenHere(id); if (earlySetup().waiting) setEarlySetup({ open: id }); };
@@ -177,6 +215,7 @@ function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Gro
   }
   return (
     <div className="w-full flex flex-col gap-3 max-sm:gap-2">
+      {pairDrawing() === 'c' && <PairTop />}
       {list.map((x) => x.unavailable ? (
         // A greyed "Coming soon" row shows a free way is on its way.
         <div key={x.id} aria-disabled="true" className="brand-card w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3 select-none">
@@ -204,6 +243,8 @@ function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Gro
           <span aria-hidden className="text-fg-muted text-lg">›</span>
         </button>
       ))}
+      {pairDrawing() === 'a' && <PairRow />}
+      {pairDrawing() === 'b' && <div className="pt-2"><PairButton /></div>}
     </div>
   );
 }
