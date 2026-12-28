@@ -40,7 +40,9 @@ describe('two joins at once', () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'A2', 'B', 'C']) await W.boot(n);
     await W.makeSet('A', 'A2'); await W.makeSet('B'); await W.makeSet('C');
-    await Promise.all([W.pair('A', 'B'), W.pair('C', 'A2')]);
+    // WHY the first may end unfinished: A2's join can move A while A is still taking B in, and A's invitation belongs to the group it leaves.
+    const taking = W.pair('A', 'B').catch((e: Error) => { if (!e.message.includes('meeting-ended')) throw e; });
+    await Promise.all([taking, W.pair('C', 'A2')]);
     const all = ['A', 'A2', 'B', 'C'];
     await sleep(8000);
     const sets = await Promise.all(all.map((n) => W.setIdOf(n)));
@@ -50,6 +52,27 @@ describe('two joins at once', () => {
       await W.pair('C', stray);
       await sleep(4000);
     }
+    await merged(all, await W.setIdOf('C'));
+    await sameRoster(W, all);
+  }, 300_000);
+});
+
+describe('the device taking another in is moved by its own group before it finishes', () => {
+  it('the other device is told the pairing ended, stays as it was, and pairs on the next try', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'A2', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'A2'); await W.makeSet('B'); await W.makeSet('C');
+    const A = W.get('A'); const B = W.get('B'); const own = await W.setIdOf('B');
+    await A.openRelay(); await W.ready('A');
+    await B.joinWithCode((await A.openPairingViaRelay()).code);
+    await until(() => !!A.pairingPrompt(), 'the host prompt');
+    await W.pair('C', 'A2');   // moves A2's whole group, A included
+    await until(() => !!B.joinStatus().failed, 'B is told', 60_000);
+    expect(B.joinStatus().failed).toBe('meeting-ended');
+    expect(await W.setIdOf('B')).toBe(own);
+    await until(async () => (await W.setIdOf('A')) === (await W.setIdOf('C')) && A.status().relay === 'ready', 'A followed', 60_000);
+    await W.pair('C', 'B');
+    const all = ['A', 'A2', 'B', 'C'];
     await merged(all, await W.setIdOf('C'));
     await sameRoster(W, all);
   }, 300_000);

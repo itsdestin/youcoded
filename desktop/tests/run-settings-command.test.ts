@@ -3,9 +3,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runSettingsCommand, type SettingsCommandDeps } from '../src/renderer/state/run-settings-command';
 import { AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
+import { onLateDelivered } from '../src/renderer/state/watch-state';
 
 const deps = (provider: string, over: Partial<SettingsCommandDeps> = {}): SettingsCommandDeps => ({
-  sessionId: 's1', provider, runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), notSent: vi.fn(), ...over,
+  sessionId: 's1', provider, runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), notSent: vi.fn(), noChatHere: vi.fn(), ...over,
 });
 const heard: unknown[] = [];
 // Stands in for the chat's message box, which marks a command it took (InputBar).
@@ -41,5 +42,19 @@ describe('a command button outside the chat', () => {
     const d = deps('native', { sendToTerminal: vi.fn(() => false) });
     runSettingsCommand('/theme-builder', d);
     expect(d.notHere).toHaveBeenCalledWith('/theme-builder');
+  });
+
+  it('with no chat open, or only a chat another device runs: types nothing and asks for the no-chat way', () => {
+    let push: (e: unknown) => void = () => {};
+    (window as any).claude = { session: { onWatchState: (cb: (e: unknown) => void) => { push = cb; } } };
+    onLateDelivered(() => {});
+    push({ sessionId: 'theirs', hostDevice: 'aa', version: 'v', state: 'live' });
+    for (const sessionId of [null, 'theirs']) {
+      const d = deps('claude', { sessionId });
+      runSettingsCommand('/theme-builder', d);
+      expect(d.noChatHere).toHaveBeenCalledWith('/theme-builder');
+      expect(d.runThroughDispatcher).not.toHaveBeenCalled();
+      expect(d.sendToTerminal).not.toHaveBeenCalled();
+    }
   });
 });

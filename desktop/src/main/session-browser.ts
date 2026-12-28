@@ -615,6 +615,8 @@ async function scanPastSessions(
             legacy.projectSlug = laneSlug(localPath);
           }
         } else {
+          // WHY: a flag or name written for a chat this device never held (one it only watched) leaves a record naming no folder and no transcript. Listing it hides the chat's real row on another device.
+          if (!transcriptHere && !rec.originalPath && !rec.transcriptRef) continue;
           // Store-only: resume needs both the folder and the transcript here.
           result.push({
             sessionId: rec.id,

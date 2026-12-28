@@ -25,15 +25,16 @@ const UUID_A = '11111111-2222-4333-8444-555555555555';
 const UUID_B = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 const enqueue = (sendId: string, text = 'hello', attachments: string[] = []) => ({ kind: 'enqueue', queueId: UUID_A, payload: { sendEpoch: UUID_B, sendId, originalText: text, displayContent: text, attachments } });
 
-let savedTmp: string | undefined; let savedHome: string | undefined;
+let savedTmp: string | undefined; let savedHome: string | undefined; let savedProfile: string | undefined;
 let tmpRoot: string; let project: string;
 beforeEach(() => {
   // WHY: the upload folder is under the home folder; each test has its own, so what an earlier one wrote is not counted
   savedTmp = process.env.TMPDIR; tmpRoot = tmp('parity-tmp-'); process.env.TMPDIR = tmpRoot;
   savedHome = process.env.HOME; process.env.HOME = tmpRoot;
+  savedProfile = process.env.USERPROFILE; process.env.USERPROFILE = tmpRoot;   // Windows finds the home folder here, not in HOME
   project = fs.mkdtempSync(path.join(tmpRoot, 'project-'));
 });
-afterEach(() => { bindRemoteChats(null); if (savedTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmp; process.env.HOME = savedHome; });
+afterEach(() => { bindRemoteChats(null); if (savedTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmp; process.env.HOME = savedHome; if (savedProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedProfile; });
 
 /** The host device: the REAL host port over a recording app whose upload code is the REAL one. `reply` scripts what the app answers per channel. */
 async function world(opts: { reply?: (channel: string, payload: any) => unknown | Promise<unknown> } = {}) {

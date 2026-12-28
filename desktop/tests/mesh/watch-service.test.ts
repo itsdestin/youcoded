@@ -64,6 +64,19 @@ describe('watching a chat that runs on another device', () => {
     await W.until(() => asked.mock.calls.length >= 3, 'B asks again and again', 120_000);
   }, 120_000);
 
+  // A computer waking from sleep, or a phone coming back: its connection is new, and what was sent meanwhile is gone.
+  it('B\'s connection goes and comes back: B\'s live view asks A again by itself, with no new line to show a gap', async () => {
+    const { A, B, app, version } = await setup();
+    const proxy = B.svc.watchChat(A.svc.status().deviceId, version);
+    await W.until(() => proxy.state === 'live', 'the proxy is live', 10_000);
+    let fills = 0; proxy.subscribe({ onOpen: () => fills++ });
+    B.carrier.setOnline(false);
+    app.publish(APP_SESSION, 'transcript:event', { type: 'assistant-text', seq: 1, text: 'said while B was away' });
+    B.carrier.setOnline(true);
+    await W.until(() => fills > 0, 'B is filled again', 20_000);
+    expect(proxy.state).toBe('live');
+  }, 120_000);
+
   it('B is filled from A and then receives the reply stream, in order', async () => {
     const { A, B, app, version } = await setup();
     const proxy = B.svc.watchChat(A.svc.status().deviceId, version);
