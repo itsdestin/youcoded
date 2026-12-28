@@ -58,7 +58,8 @@ describe('which folders a holder will share', () => {
   });
   it('outside the home folder: system places, other users\' homes, and anything near a drive or mount root are refused; a deeper plain folder is fine only with evidence', async () => {
     const home = fs.realpathSync(tmp('sg-'));
-    for (const f of ['/etc', '/usr', '/var', '/tmp', '/root', '/']) expect((await checkShareable(input(f, home))).ok, f).toBe(false);
+    const places = process.platform === 'win32' ? ['C:\\Windows', 'C:\\Program Files', 'C:\\ProgramData', 'C:\\Users', 'C:\\'] : ['/etc', '/usr', '/var', '/tmp', '/root', '/'];
+    for (const f of places) expect((await checkShareable(input(f, home))).ok, f).toBe(false);
     const base = fs.realpathSync(tmp('sg-out-')); const deep = path.join(base, 'a', 'proj'); fs.mkdirSync(deep, { recursive: true });
     expect((await checkShareable(input(deep, home))).ok).toBe(false);                    // under /tmp: a system place
   });

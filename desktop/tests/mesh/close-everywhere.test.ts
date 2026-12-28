@@ -89,7 +89,7 @@ describe('only the person\'s own close travels (the default is: it does not)', (
   it('every caller of session.destroy in the app is known: only the person\'s own close actions pass userClose (a new caller fails here and must choose)', () => {
     const root = path.join(__dirname, '../../src/renderer');
     const hits: string[] = [];
-    const walk = (dir: string): void => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (/\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) && !f.includes('/dev/')) { fs.readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (/claude\.session\.destroy\(/.test(l) && !/^\s*\/\//.test(l)) hits.push(`${path.relative(root, f)}:${l.includes('userClose: true') ? 'travels' : 'local'}`); }); } } };
+    const walk = (dir: string): void => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (/\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) && !f.split(path.sep).includes('dev')) { fs.readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (/claude\.session\.destroy\(/.test(l) && !/^\s*\/\//.test(l)) hits.push(`${path.relative(root, f).split(path.sep).join('/')}:${l.includes('userClose: true') ? 'travels' : 'local'}`); }); } } };
     walk(root);
     // Every `local` one tears down this device's tab only and tells no other device anything.
     expect(hits.sort()).toEqual([
