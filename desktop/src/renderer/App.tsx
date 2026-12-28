@@ -2407,6 +2407,20 @@ function AppInner() {
   ) : null;
   const gamePaneKept = useKeptPane(gamesFull ? null : gameElement);
   const activeGamePane = gamePaneKept.slot;
+  // welcome-resume keeps the label readable on wallpaper themes (globals.css).
+  const resumeButton = (
+    <Button
+      variant="secondary"
+      size="lg"
+      className="panel-glass welcome-resume w-full px-6"
+      onClick={() => setResumeRequested(true)}
+    >
+      <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+      <span className="text-sm font-medium">Resume session</span>
+    </Button>
+  );
   // Still loading first-run check
   if (isFirstRun === null && !startsOnSetup()) {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
@@ -2829,6 +2843,8 @@ function AppInner() {
                     </Button>
                   </div>
                 </div>
+                {/* The phone's screen replaces the two buttons below, so the way to past chats (another computer's too) is here. */}
+                {phoneFirstSession && !firstTimeWelcome && !startingSession && resumeButton}
                 </PhoneFirstSessionFrame>
               ) : (
                 /* Collapsed state: two side-by-side buttons */
@@ -2847,21 +2863,8 @@ function AppInner() {
                   >
                     New session
                   </Button>
-                  {/* Hidden on the first-time screen: it would list nothing. welcome-resume keeps the label readable on wallpaper themes
-                      (globals.css). */}
-                  {!firstTimeWelcome && (
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      className="panel-glass welcome-resume w-full px-6"
-                      onClick={() => setResumeRequested(true)}
-                    >
-                      <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      <span className="text-sm font-medium">Resume session</span>
-                    </Button>
-                  )}
+                  {/* Hidden on the first-time screen: it would list nothing. */}
+                  {!firstTimeWelcome && resumeButton}
                 </>
               )}
             </div>

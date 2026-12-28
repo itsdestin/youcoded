@@ -304,6 +304,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'welcome#skip-unlocked', tags: ['view'], scenario: 'empty', params: { skipUnlocked: '1' } },
   // The one start screen phones keep: with past chats, a phone opens the newest.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // A device with no chat of its own, paired with one that has some (phone and computer).
+  { name: 'welcome#paired-phone', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android', mesh: 'chats-elsewhere' } },
+  { name: 'welcome#paired', tags: ['view'], scenario: 'empty', params: { mesh: 'chats-elsewhere' } },
   // Something shared in from another Android app: waiting on the new-chat screen, and landed in a chat's message box.
   { name: 'welcome#shared-phone', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'photo' } },
   { ...chat('chat#shared-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'photo' } },
