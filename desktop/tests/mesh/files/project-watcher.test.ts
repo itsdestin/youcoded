@@ -128,8 +128,9 @@ describe('a local save starts a round', () => {
     const pump = async (): Promise<{ unstored: boolean }> => ({ unstored: ++calls < 3 });
     w = ProjectWatcher.start({ root, pump, ...T, recheckMs: 80 });
     await vi.waitFor(() => { expect(calls).toBeGreaterThanOrEqual(3); }, { timeout: 5_000 });
-    await new Promise<void>((r) => setTimeout(r, 500));
-    expect(calls).toBe(3);
+    // (a Mac may also report the just-made folder, which adds one round: what matters is that they stop)
+    await new Promise<void>((r) => setTimeout(r, 500)); const stopped = calls;   // settle: any round on its way runs
+    await new Promise<void>((r) => setTimeout(r, 500)); expect(calls).toBe(stopped);   // settle: and nothing more follows
   });
 
   it('a round that failed once is tried again by itself soon, without waiting for the next change', async () => {
