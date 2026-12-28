@@ -30,7 +30,7 @@ on:
         required: false
         default: false
       mesh_os:
-        description: Mesh test copy only. windows, macos or both.
+        description: Mesh test copy only. windows, macos, both, or linux (tests only).
         type: string
         required: false
         default: both
@@ -89,7 +89,7 @@ jobs:
           WHICH: ${{ inputs.mesh_os }}
           SHARDS: ${{ inputs.mesh_shards }}
         run: |
-          node -e 'const w=process.env.WHICH,n=Number(process.env.SHARDS)||1;const os=[w!=="macos"&&"windows-latest",w!=="windows"&&"macos-latest"].filter(Boolean);console.log("os="+JSON.stringify(os));console.log("shard="+JSON.stringify(Array.from({length:n},(_,i)=>i+1)))' >> "$GITHUB_OUTPUT"
+          node -e 'const w=process.env.WHICH,n=Number(process.env.SHARDS)||1;const os=w==="linux"?["ubuntu-latest"]:[w!=="macos"&&"windows-latest",w!=="windows"&&"macos-latest"].filter(Boolean);console.log("os="+JSON.stringify(os));console.log("shard="+JSON.stringify(Array.from({length:n},(_,i)=>i+1)))' >> "$GITHUB_OUTPUT"
 
   mesh-tests:
     needs: [mesh-plan, version]
