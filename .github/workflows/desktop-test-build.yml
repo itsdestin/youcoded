@@ -112,6 +112,17 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - name: Install dependencies
         run: npm ci
+      # WHY: without the server beside it, the app-against-real-server test skips itself without failing.
+      - name: Fetch the Mesh server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: itsdestin/wecoded-marketplace
+          ref: session/64-mesh-sync-build
+          path: mesh-server
+          persist-credentials: false
+      - name: Install the Mesh server
+        working-directory: mesh-server/worker
+        run: npm ci
       - name: Fetch the Office add-on
         run: node scripts/fetch-office.mjs --required
       # WHY: the super-host tests date "it came up" up to 600 s back on the machine's own uptime, and a fresh
@@ -127,6 +138,7 @@ jobs:
         shell: bash
         env:
           TEST_ARGS: ${{ inputs.mesh_tests }}
+          MESH_WORKER_DIR: ${{ github.workspace }}/mesh-server/worker
           SHARD: ${{ matrix.shard }}/${{ inputs.mesh_shards }}
           YC_OFFICE_ADDON_REQUIRED: "1"
         run: |
