@@ -31,6 +31,8 @@ import { TERM_PROTO, type ScreenBody } from './wire';
 import { applyScreenPatch, type WatchScreen } from '../../../shared/watch-screen';
 import { BEAT_MS, SLOW_LINK_MS, START_EXTRA_WAIT_MS, typedAnswerWaitMs } from './times';
 
+/** How long connections must stop changing before the views ask again (a reconnect is several changes at once). */
+const WAY_SETTLE_MS = 300;
 /** While the host is offline the watcher quietly asks again every this many heartbeat intervals. */
 const OFFLINE_RETRY_TICKS = 5;
 export type ProxyState = 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed';
@@ -56,6 +58,8 @@ export interface ClientOptions {
   /** Test hook / seam: a protocol number to claim instead of this build's own (to prove version fallback). */
   proto?: number;
   log?: (event: string, fields?: Record<string, string | number>) => void;
+  /** Which ways lead to that computer right now (direct connection, server). A change means something sent over the old one may be lost. */
+  way?: (hostDevice: string) => string;
 }
 
 export interface ProxyListener {
@@ -120,6 +124,16 @@ export class WatchClient {
     else if (kind === K.screen) p.onScreen(body as ScreenBody);
     else p.onLive(body as LiveBody);
     return true;
+  }
+  #wayTimer: Timer | null = null;
+  /** A connection came or went (`all`: our own server connection is new). The views whose computer is affected ask again, once it settles:
+   *  nothing repeats a line or a heartbeat that went into the old connection. */
+  wayChanged(all = false): void {
+    let due = false;
+    for (const p of this.#proxies.values()) due = p.noteWay(all) || due;
+    if (!due) return;
+    this.#wayTimer?.cancel();
+    this.#wayTimer = this.clock.setTimeout(() => { for (const p of this.#proxies.values()) p.refresh(); }, WAY_SETTLE_MS);
   }
   forget(version: string, p: SessionProxy): void { if (this.#proxies.get(version) === p) this.#proxies.delete(version); }
 }
@@ -198,7 +212,24 @@ export class SessionProxy {
   get starting(): boolean { return this.#startingAt !== null && this.#c.clock.now() - this.#startingAt < STARTING_REMEMBERED_MS; }
   #asking(): { wake?: true; send?: true } { return { ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
 
+  #way: string | undefined;
+  #stale = false;
+  noteWay(all: boolean): boolean {
+    const way = this.#o.way?.(this.hostDevice);
+    if (all || (this.#way !== undefined && way !== this.#way)) this.#stale = true;
+    this.#way = way;
+    return this.#stale;
+  }
+  /** Ask again after a change of way. A view showing something is asked for quietly: it stays as it is until the fresh picture arrives. */
+  refresh(): void {
+    if (!this.#stale) return;
+    this.#stale = false;
+    if (this.#state === 'connecting') this.ask();
+    else if (this.#state === 'live' || this.#state === 'host-offline') this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
+  }
+
   ask(): void {
+    this.#way = this.#o.way?.(this.hostDevice);
     this.#waitingSince = this.#c.clock.now();
     this.#quietMs = this.wake || this.#sending ? this.#o.snapTimeoutMs ?? 5000 : SLOW_LINK_MS;
     this.#sendAsk();

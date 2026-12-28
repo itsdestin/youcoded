@@ -360,6 +360,8 @@ export class MeshChats {
   }
 
   // ---------------------------------------------------------------- watching a chat that runs on another device (design 5.5)
+  /** A connection came or went: the watch views hold on to the computer, not to one connection (watch/proxy.ts wayChanged). */
+  wayChanged(all = false): void { this.#watching?.client.wayChanged(all); }
   /** A chat's control entries changed (or the roster did): note who hosts it, then do what this device owes for it (releases, relations, a rule-9 claim). */
   private async readEntries(chat: string): Promise<void> {
     let newer = false;
@@ -721,7 +723,7 @@ export class MeshChats {
       isMember: (hex) => this.mesh.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
       // WHY asked from here: the watching side calls this only while it waits for that computer (no first picture, or late heartbeats)
-      client: { reachable: (hex) => { this.mesh.deviceOwner.askAgainWhileWaiting(); return this.mesh.isOn(hex); } },
+      client: { reachable: (hex) => { this.mesh.deviceOwner.askAgainWhileWaiting(); return this.mesh.isOn(hex); }, way: (hex) => this.mesh.deviceOwner.wayTo(hex) },
     });
     this.startMoverNow(link);
     // events of the chats this device runs reach the devices watching them
