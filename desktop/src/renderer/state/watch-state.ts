@@ -82,8 +82,11 @@ export function applyWatchState(incoming: WatchState): void {
 /** Listen to the bridge once, on the first subscriber (a window with no watched chat never subscribes, so costs nothing). */
 function attach(): void {
   if (attached) return;
+  // WHY only once there is a bridge: the phone app installs it after modules load, and some subscribe while loading. Counting that as attached left the phone deaf to watched chats ("This phone" on a laptop's chat).
+  const session = (window as { claude?: { session?: { onWatchState?: (cb: (e: WatchState) => void) => unknown } } }).claude?.session;
+  if (!session?.onWatchState) return;
   attached = true;
-  (window as { claude?: { session?: { onWatchState?: (cb: (e: WatchState) => void) => unknown } } }).claude?.session?.onWatchState?.(applyWatchState);
+  session.onWatchState(applyWatchState);
 }
 
 /** Told when the host confirmed a send this device had stopped waiting for (so text put back in the box for it is already delivered). Returns its unsubscribe. */
