@@ -47,6 +47,12 @@ export function canRunPrograms(): boolean {
   return process.env.YOUCODED_HOST_OS !== 'ios' && (process.platform as string) !== 'ios';
 }
 
+/** Can this device send and hear multicast (the home-wifi announcements)? iOS allows it only with a permission Apple
+ *  grants on request, which the app does not ask for (Apple TN3179). Devices there still connect by told addresses. */
+export function canMulticast(): boolean {
+  return process.env.YOUCODED_HOST_OS !== 'ios' && (process.platform as string) !== 'ios';
+}
+
 function connect(): Promise<net.Socket | null> {
   if (socket) return Promise.resolve(socket);
   if (connecting) return connecting;
