@@ -36,6 +36,7 @@ describe('the reason a start failed', () => {
     expect(startReason(Object.assign(new Error('A system error occurred: uv_interface_addresses returned Unknown system error 13\nat x'), { code: 'ERR_SYSTEM_ERROR' })))
       .toBe('Error ERR_SYSTEM_ERROR: A system error occurred: uv_interface_addresses returned Unknown system error 13');
     expect(startReason(new Error(`bad value ${'ab12'.repeat(16)} here`))).toBe('Error: bad value … here');
+    expect(startReason(new Error("ENOENT: no such file, open 'C:/Users/someone/a/b.json'"), 'C:\\Users\\someone')).toBe("Error: ENOENT: no such file, open '~/a/b.json'");
     expect(startReason(new SyntaxError('Unexpected token in "secretbytes" is not valid JSON'))).toBe('SyntaxError');
   });
 });

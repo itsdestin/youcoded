@@ -217,7 +217,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   /** The one way a Mesh that cannot run goes down, at app start or later. */
   const giveUp = async (failure: unknown): Promise<void> => {
     // A failing mesh must never take the app down with it. Only its shortened, scrubbed reason is kept (start-reason.ts).
-    const reason = startReason(failure);
+    const reason = startReason(failure, os.homedir());
     event('start-failed', { reason });
     // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
     await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
