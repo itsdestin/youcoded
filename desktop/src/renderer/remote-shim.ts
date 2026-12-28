@@ -1877,7 +1877,7 @@ export function installShim(): void {
         return invoke('session:unwatch', { sessionId });
       },
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
-      // A phone never shows a chat another device runs (it watches this computer), so this never fires there; present for the one shared shape.
+      // Fires in the phone app too: its own backend watches chats your other devices run.
       onWatchState: (cb: (e: any) => void) => {
         const handler = addListener('session:watch-state', (p: any) => cb(p));
         return () => removeListener('session:watch-state', handler);
