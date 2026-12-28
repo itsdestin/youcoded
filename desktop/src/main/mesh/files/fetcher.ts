@@ -681,7 +681,9 @@ export class ProjectFetcher {
       await fs.promises.rm(path.join(temp, IN_PROGRESS_MARKER), { force: true });
       if (ctl.signal.aborted) { await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job); result = { reason: 'cancelled' }; throw new Stop(); }
       try { await fs.promises.rename(temp, dest); }
-      catch (e) { const c = (e as NodeJS.ErrnoException).code; result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
+      catch (e) { const c = (e as NodeJS.ErrnoException).code;
+        { const t0 = Date.now(); const tries: string[] = []; for (const ms of [20, 100, 500, 1500]) { await new Promise((r) => setTimeout(r, ms)); try { await fs.promises.rename(temp, dest); await fs.promises.rename(dest, temp); tries.push(`ok@${Date.now() - t0}`); break; } catch (e2) { tries.push(`${(e2 as NodeJS.ErrnoException).code}@${Date.now() - t0}`); } } process.stdout.write(`RENAMEDIAG ${JSON.stringify({ code: c, message: String((e as Error).message).slice(0, 400), again: tries })}\n`); }
+        result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
       published = true;
       // the note about the downloaded file is of no use in the finished project (best effort: it lives in the hidden folder, which sync ignores)
       await fs.promises.rm(path.join(dest, PARTIAL_STATE), { force: true }).catch((cause) => reportFailure({ what: 'remove the note about a downloaded file from a finished project copy', cause, where: 'mesh.fetch' }));
@@ -695,6 +697,7 @@ export class ProjectFetcher {
     } catch (e) {
       if (!(e instanceof Stop)) {
         const code = (e as NodeJS.ErrnoException).code;
+        if (!ctl.signal.aborted) process.stdout.write(`RENAMEDIAG other ${String((e as Error)?.stack ?? e).slice(0, 700)}\n`);
         result = { reason: ctl.signal.aborted ? 'cancelled' : code === 'EACCES' || code === 'EPERM' || code === 'ENOSPC' || code === 'ENOTDIR' || code === 'EROFS' ? 'cannot-write' : 'error' };
         if (result.reason === 'error') reportFailure({ what: 'copy a project from another device', cause: e, where: 'mesh.fetch' });
       }
