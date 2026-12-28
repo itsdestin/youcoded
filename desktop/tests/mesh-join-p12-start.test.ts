@@ -129,11 +129,12 @@ describe('a resume the window makes, with the Mesh on', () => {
   });
   it('a project copied elsewhere on this device: asked about and opened at that place', async () => {
     const startPlanFor = vi.fn(async () => ({ talkOnly: false, note: 'BACK' }));
-    mesh({ startPlanFor, localFolder: async (d: string) => (d === GONE ? '/tmp' : d) });
+    const copied = os.tmpdir(); // a folder that exists on every system
+    mesh({ startPlanFor, localFolder: async (d: string) => (d === GONE ? copied : d) });
     const a = app();
     await a.create({ resumeSessionId: 'ord-7', cwd: GONE });
     expect(startPlanFor).toHaveBeenCalledWith('claude-code', 'ord-7', true);
-    expect(a.launched()).toMatchObject({ cwd: '/tmp', contextNote: 'BACK' });
+    expect(a.launched()).toMatchObject({ cwd: copied, contextNote: 'BACK' });
   });
   it('the "files are back" entry waits for the program’s first start', async () => {
     const after = vi.fn(async () => {});
