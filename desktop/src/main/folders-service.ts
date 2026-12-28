@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { readFoldersForUpdate, readSavedList, writeFolders, homeIsAppPrivate, withoutPrivateHome, pathKey, type SavedFolder } from './saved-folders';
 import { folderUsage, noteProjectUsed } from './folder-usage';
+import { testCopyFolderRefusal } from './test-copy';
 import { getManagedRoots, isRemovedProject } from './sync-spaces/service';
 import { PROJECT_DESCRIPTION_MAX } from '../shared/artifacts/types';
 
@@ -116,6 +117,8 @@ export function folderUsedAt(saved: SavedFolder[], file?: string): Map<string, n
 export function addFolder(folderPath: string, nickname: string | undefined, file?: string): SavedFolder {
   const folders = readFoldersForUpdate(file);
   const normalized = path.resolve(folderPath);
+  const outside = testCopyFolderRefusal(normalized);
+  if (outside) throw new Error(outside);
   // pathKey, not ===: on Windows/macOS the other casing is the same folder.
   const existing = folders.find((f) => pathKey(f.path) === pathKey(normalized));
   // Re-adding a removed synced project lists it on THIS computer only; sync stays stopped

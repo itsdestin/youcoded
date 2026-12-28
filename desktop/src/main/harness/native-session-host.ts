@@ -1,6 +1,7 @@
 // The live native sessions and the glue that turns their transcript events into screen events and saved records.
 // Events are forwarded at once and appended behind, on one chain per chat: the UI never waits for disk, and two writes
 // to one chat never interleave.
+import { testCopyFolderRefusal } from '../test-copy';
 import type { Allowance } from '../../shared/work-limit';
 import { HeldQueueStore, type HeldMessage } from './held-queue';
 import { EventEmitter } from 'events';
@@ -1362,6 +1363,8 @@ export class NativeSessionHost extends EventEmitter {
     onToolRuns: (toolCallId: string) => Promise<void>;
     mcpServers?: ReadyServer[];
   }): Promise<{ session: HarnessSession; dispose: () => Promise<void> }> {
+    const outside = testCopyFolderRefusal(opts.workDir);
+    if (outside) throw new Error(outside);
     const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(opts.binding);
     const preset = resolvePreset(undefined);
     const allowed = new Set(opts.toolNames);

@@ -26,6 +26,7 @@ import { backupRunning, backupBranch, backupId, cloudSyncAllowed, recordBackupFa
 import { copyHeldChats } from './held-chats';
 import { activeMeshUi, meshSettled } from '../mesh/active';
 import { reportFailure } from '../report-failure';
+import { testCopyFolderRefusal } from '../test-copy';
 
 let roots: ManagedRoots | null = null;
 let manager: SpaceManager | null = null;
@@ -943,6 +944,9 @@ export async function syncSpacesCreateProject(name: string) {
 /** Move an existing folder into ~/YouCoded/Projects/ and sync it. liveCwds comes from the
  *  caller so this module needs no SessionManager. */
 export async function syncSpacesImportProject(sourcePath: string, name: string, liveCwds: string[]) {
+  // Turning sync on MOVES the folder: a test copy must never take one of the real app's away.
+  const outside = testCopyFolderRefusal(sourcePath);
+  if (outside) return { ok: false as const, error: outside };
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   // never synced, and never moved: everything this person owns is in it
   if (path.resolve(sourcePath) === path.resolve(os.homedir())) return { ok: false as const, error: 'Your home folder stays on each device.' };

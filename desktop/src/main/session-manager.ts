@@ -15,6 +15,7 @@ import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/s
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { testCopyFolderRefusal } from './test-copy';
 import { ownScopePrefix } from './own-scope';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
@@ -369,6 +370,8 @@ export class SessionManager extends EventEmitter {
     // WHY (talk-only engine): a chat the Mesh starts must never run in $HOME. The mesh checks the folder before it asks, so a miss here means it vanished
     // in between; refuse loudly and let the chat stay where it is.
     const resolvedCwd = cwdExists ? opts.cwd! : os.homedir();
+    const outside = testCopyFolderRefusal(resolvedCwd);
+    if (outside) throw new Error(outside);
 
     // Native: no PTY worker; ipc-handlers starts the HarnessSession after this returns. On resume the id
     // must equal the resumed id.

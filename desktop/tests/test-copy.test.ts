@@ -33,13 +33,33 @@ describe('the test copy', () => {
     expect(mac.set.CLAUDE_CONFIG_DIR).toBe('/Users/a/YouCodedMeshTest/.claude');
   });
 
-  it('shares nothing outside its own home, and keeps its own temporary folder', () => {
-    const env = { YOUCODED_TEST_COPY: '1', HOME: path.join(desktop, 'tests') };
-    expect(testCopyFolderRefusal(path.join(env.HOME, 'a'), env)).toBeNull();
-    for (const outside of [desktop, env.HOME, path.join(desktop, 'src')]) expect(testCopyFolderRefusal(outside, env)).toContain('test copy');
+  it('opens only folders of its own, and keeps its own temporary folder', () => {
+    const env = { YOUCODED_TEST_COPY: '1', HOME: path.join(desktop, 'tests'), YOUCODED_TEST_USERDATA: path.join(desktop, 'scripts') };
+    for (const own of [env.HOME, path.join(env.HOME, 'a'), path.join(env.YOUCODED_TEST_USERDATA, 'b')]) expect(testCopyFolderRefusal(own, env)).toBeNull();
+    for (const outside of [desktop, path.join(desktop, 'src')]) expect(testCopyFolderRefusal(outside, env)).toContain('test copy');
     expect(testCopyFolderRefusal(desktop, {})).toBeNull();
     for (const k of ['TEMP', 'TMP', 'TMPDIR']) expect(plan.set[k].startsWith(plan.home)).toBe(true);
     expect(plan.set.GIT_SSH_COMMAND).toBeTruthy();
+  });
+
+  it('adds no real folder to the project list', async () => {
+    vi.stubEnv('YOUCODED_TEST_COPY', '1');
+    vi.stubEnv('HOME', path.join(desktop, 'tests'));
+    try {
+      const { addFolder } = await import('../src/main/folders-service');
+      expect(() => addFolder(path.join(desktop, 'src'), undefined, path.join(desktop, 'tests', 'no-such-list.json'))).toThrow('test copy');
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('refuses to move a real folder into itself when sync is turned on', async () => {
+    vi.stubEnv('YOUCODED_TEST_COPY', '1');
+    vi.stubEnv('HOME', path.join(desktop, 'tests'));
+    try {
+      const { syncSpacesImportProject } = await import('../src/main/sync-spaces/service');
+      const result = await syncSpacesImportProject(path.join(desktop, 'src'), 'src', []);
+      expect(result).toMatchObject({ ok: false });
+      expect('error' in result && result.error).toContain('test copy');
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('keeps the computer\'s own PATH first', () => {

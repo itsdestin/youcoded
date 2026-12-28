@@ -7,6 +7,12 @@
     "unreviewed-hot-path-candidate = seeded 2026-09-23 from the code as it stood, not yet judged; converting these to async is welcome — then delete the entry."
   ],
   "startup-or-shutdown-only": [
+    {"file": "test-copy.ts", "fn": "readRelay", "call": "fs.readFileSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
+    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.readFileSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
+    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.mkdirSync", "count": 2, "reason": "the test build moves its folders before anything else loads"},
+    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.existsSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
+    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.symlinkSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
+    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.writeFileSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
     {"file": "headless/superhost-appimage.ts", "fn": "noteWhenAskedToStop", "call": "fs.writeFileSync", "count": 1, "reason": "the super-host was asked to stop and is exiting: an async write would be lost"},
     {"file": "headless/superhost-entry.ts", "fn": "<top-level>", "call": "spawnSync", "count": 1, "reason": "the super-host command line: this process only waits for its child, and must not return to Electron"},
     {"file": "owned-lock.ts", "fn": "acquireOwnedLock.releaseSync", "call": "fs.readFileSync", "count": 1, "reason": "shutdown only: the app is exiting and cannot await the async release; reads one tiny owner file to confirm the lock is still ours"},
@@ -51,6 +57,8 @@
     {"file": "plugin-home.ts", "fn": "moveMarketplace", "call": "fs.rmdirSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"}
   ],
   "user-rare": [
+    {"file": "test-copy.ts", "fn": "testCopyFolderRefusal.real", "call": "fs.realpathSync", "count": 1, "reason": "test build only: once per chosen folder or address file"},
+    {"file": "test-copy.ts", "fn": "askForRelayFile", "call": "fs.writeFileSync", "count": 1, "reason": "test build only: once per chosen folder or address file"},
     {"file": "mesh/service-chats.ts", "fn": "MeshChats.restoreNow", "call": "renameSync", "count": 1, "reason": "restoring a chat file: the rename comes right after the last look, once per restored chat"},
     {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.lstatSync", "count": 1, "reason": "placing a file from another device: nothing may start between the last check and the rename"},
     {"file": "mesh/side-files/place.ts", "fn": "swap", "call": "fs.renameSync", "count": 1, "reason": "see the lstatSync above"},

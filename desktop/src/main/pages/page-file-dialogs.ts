@@ -1,6 +1,7 @@
 // The computer's own Open, Save and Choose folder windows for a page's files, parented to the
 // asking window, and its bin (pages-finish step 2). Kept apart from page-files.ts so that file
 // stays free of electron and its tests drive it with fakes (the office-dialogs.ts split).
+import { testCopyFolderRefusal } from '../test-copy';
 import path from 'path';
 import { app, BrowserWindow, dialog, shell, type WebContents } from 'electron';
 import type { PageFilesDeps } from './page-files';
@@ -17,7 +18,7 @@ export const pageFileDialogs: Pick<PageFilesDeps, 'showOpen' | 'showSave' | 'sho
     const win = winOf(sender);
     const o = { properties: opts.multiple ? ['openFile' as const, 'multiSelections' as const] : ['openFile' as const], filters: filtersOf(opts.types) };
     const r = win ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
-    return r.canceled || !r.filePaths.length ? null : r.filePaths;
+    return r.canceled || !r.filePaths.length || r.filePaths.some((p) => testCopyFolderRefusal(p)) ? null : r.filePaths;
   },
   async showSave(sender, opts) {
     const win = winOf(sender);
@@ -29,13 +30,13 @@ export const pageFileDialogs: Pick<PageFilesDeps, 'showOpen' | 'showSave' | 'sho
       properties: ['showOverwriteConfirmation' as const, 'createDirectory' as const],
     };
     const r = win ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o);
-    return r.canceled || !r.filePath ? null : r.filePath;
+    return r.canceled || !r.filePath || testCopyFolderRefusal(r.filePath) ? null : r.filePath;
   },
   async showFolder(sender) {
     const win = winOf(sender);
     const o = { properties: ['openDirectory' as const, 'createDirectory' as const] };
     const r = win ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
-    return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+    return r.canceled || !r.filePaths.length || testCopyFolderRefusal(r.filePaths[0]) ? null : r.filePaths[0];
   },
   trash: (filePath) => shell.trashItem(filePath),
 };

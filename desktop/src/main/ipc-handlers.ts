@@ -1,4 +1,5 @@
 import { setBrowserAskListener } from './ipc/browser';
+import { testCopyFolderRefusal } from './test-copy';
 import { createTrustDeclined } from './trust-declined';
 import { createSessionOpens, fileOpenStore } from './session-opens';
 import { TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
@@ -764,6 +765,7 @@ export function registerIpcHandlers(
             }
           }
 
+          if (resolvedCwd && !opts.talkOnly) refusal ??= testCopyFolderRefusal(resolvedCwd) ?? undefined;
           if (refusal) {
             throw new Error(refusal);
           } else if (resolvedCwd) {

@@ -44,6 +44,7 @@ export function testCopyPlan({ realHome, appData, platform, env, exists }: TestC
     // Kept for child processes of this app, which start with the private home already in place.
     YOUCODED_TEST_REAL_HOME: realHome,
     YOUCODED_TEST_REAL_APPDATA: appData,
+    YOUCODED_TEST_USERDATA: userData,
     HOME: home,
     USERPROFILE: home,
     YOUCODED_PROFILE: PROFILE,
@@ -91,13 +92,17 @@ export function testCopyPlan({ realHome, appData, platform, env, exists }: TestC
   return { home, userData, set, unset };
 }
 
-/** A real folder may hold the installed app's own history, which sharing it would move aside. */
-export function testCopyFolderRefusal(root: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (!isTestCopy(env) || !env.HOME) return null;
+/** The one rule for folders, asked wherever a chat, project, automation or page is given one: the test copy
+ *  works only inside folders of its own, so it cannot write into, share or move anything the real app uses. */
+export function testCopyFolderRefusal(folder: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!isTestCopy(env)) return null;
   const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-  const rel = path.relative(real(env.HOME), real(root));
-  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-  return inside ? null : `This is a test copy of YouCoded, so it only shares folders inside ${env.HOME}.`;
+  const inside = [env.HOME, env.YOUCODED_TEST_USERDATA].some((own) => {
+    if (!own) return false;
+    const rel = path.relative(real(own), real(folder));
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  });
+  return inside ? null : `This is a test copy of YouCoded, so it only opens folders inside ${env.HOME}.`;
 }
 
 interface AppLike {
