@@ -30,7 +30,7 @@ describe('asking who has a project', () => {
     let finish: (r: R) => void = () => {};
     const ask: Told = (h) => (h === 'host' ? new Promise((res) => { finish = res; }) : Promise.resolve({ ok: true }));
     const all = askRound(['host', 'other'], ask, (h) => h === 'host', 600_000);
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setImmediate(r)); // the other yes is in first
     finish({ ok: true });
     expect((await all).map((a) => a.h)).toEqual(['host', 'other']);
   });
@@ -40,6 +40,7 @@ describe('asking who has a project', () => {
     for (const online of [['slow', 'yes'], ['slow', 'no']]) {
       let done = false;
       const all = askRound(online, slow, nothingSure, 1).then((v) => { done = true; return v; });
+      // settle: negative check that the 1 ms limit has not ended the round
       await new Promise((r) => setTimeout(r, 30));
       expect(done).toBe(false);
       finish({ ok: true });
