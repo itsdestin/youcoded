@@ -287,11 +287,13 @@ describe('direct path: an announcement that does not verify is said once (two-co
 
 describe('direct path: clock skew (engine state)', () => {
   it('a member whose clock is 5 minutes ahead is refused as clock skew and reported with the seconds; once its clock is right and it connects, the report clears; other refusals never set it', async () => {
-    let offsetMs = 5 * 60_000;
-    const w = await mk(['A', 'B'], { clock: (n) => (n === 'B' ? () => Date.now() + offsetMs : undefined) });
+    let offsetMs = 5 * 60_000; let later = 0;
+    const w = await mk(['A', 'B'], { clock: (n) => () => Date.now() + later + (n === 'B' ? offsetMs : 0) });
     expect(w.devs.A.direct.clockSkew()).toBeNull();
     w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port);
-    await vi.waitFor(() => expect(w.devs.A.direct.clockSkew()).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 300));
+    later = 30_000;                                                          // the report needs a second call, sent later
+    await vi.waitFor(() => { w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port); expect(w.devs.A.direct.clockSkew()).not.toBeNull(); }, { timeout: 15_000, interval: 300 });
     const k = w.devs.A.direct.clockSkew()!;
     expect(k.peer).toBe(w.devs.B.hex); expect(Math.abs(k.seconds - 300)).toBeLessThan(5);
     expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(false);
