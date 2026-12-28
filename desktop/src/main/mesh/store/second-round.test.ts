@@ -1,6 +1,7 @@
 // Tests for the SECOND independent review of the chat store (docs/active/reviews/2026-11-14-mesh-store-code-review-2.md).
 // Each finding id (N1...N17) names the demonstration that review ran; here that demonstration is a failing-then-passing test.
 // Synthetic data only, temp folders only.
+import { itNotOnWindows } from '../../../../tests/platform-marks';   // Windows: a locked lock file cannot be removed at all
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -245,7 +246,7 @@ describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version
 // ---------------------------------------------------------------------------------------------- N6
 describe('N9d: a lock file that is gone', () => {
   const lockPath = () => path.join(t.dir, 'LOCK.db');
-  it('N9d: a LOCK file deleted under a live holder is detected before the next write', async () => {
+  itNotOnWindows('N9d: a LOCK file deleted under a live holder is detected before the next write', async () => {
     const a = await openWith(t.dir);
     fs.unlinkSync(lockPath());
     await rejects(a.append(V(1), 0, 0, rows(1)), 'store-locked');

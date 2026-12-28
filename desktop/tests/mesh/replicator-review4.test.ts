@@ -380,7 +380,9 @@ describe('own records that disagree or cannot be read', () => {
   it('records that cannot even be READ count as bad, not as "never written"', async () => {
     w = await repWorld(['A'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-r8');
     await world.create('A', V); await world.append('A', V, lineSet(3)); await down(world, 'A');
-    for (const d of [nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')]) { fs.rmSync(d, { recursive: true, force: true }); fs.writeFileSync(d, 'a file where a folder belongs'); }
+    // a folder where each record file was: reading it fails on every system (Windows answers "not there" for a path under a file)
+    const block = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = nodePath.join(d, e.name); if (e.isDirectory()) block(f); else { fs.rmSync(f); fs.mkdirSync(f); } } };
+    for (const d of [nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')]) block(d);
     await world.restart('A');
     await world.append('A', V, lineSet(1, 'n', 3)).catch(() => undefined /* benign (test): saving the records fails too; only the count matters */);
     expect(world.devs.A.rep.counters()['writer-own-records-unusable']).toBeGreaterThanOrEqual(1);

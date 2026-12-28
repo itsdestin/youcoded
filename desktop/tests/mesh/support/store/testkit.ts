@@ -11,12 +11,24 @@ export const V = (n: number): Buffer => Buffer.from([0xaa, n & 0xff, (n >> 8) & 
 export const CHAT = 'synthetic:chat-1';
 
 // WHY async: this file lives under src/main, where the repo bans blocking fs calls outside tests.
+// Every store a test opens is closed before its folder is removed. WHY: Windows cannot remove a file that is held open (a store's lock file), and most tests leave the close out.
+const opened: Array<{ root: string; store: ChatStore }> = [];
+const open = ChatStore.open.bind(ChatStore);
+ChatStore.open = async (root, o) => { const store = await open(root, o); opened.push({ root: path.resolve(root), store }); return store; };
+async function closeUnder(dir: string): Promise<void> {
+  for (const e of opened.splice(0)) {
+    const rel = path.relative(dir, e.root);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) opened.push(e);
+    else await e.store.close().catch(() => undefined /* benign (test): a store that a test "killed" or broke cannot close cleanly */);
+  }
+}
+
 // WHY MESH_STORE_TMPDIR (review M7): every test used to run on tmpfs, where fsync is free and ordering never bites. Pointing this
 // variable at a folder on a REAL disk (under the worktree's own scratch space, never the user's data) runs the same suites there.
 export async function tmpRoot(prefix = 'mesh-store-'): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await fsp.mkdtemp(path.join(process.env.MESH_STORE_TMPDIR || os.tmpdir(), prefix));
   // WHY maxRetries: a late write from a still-running store throws ENOTEMPTY into an otherwise passing test (test-suite-hygiene.md)
-  return { dir, cleanup: () => fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) };
+  return { dir, cleanup: async () => { await closeUnder(dir); await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } };
 }
 
 export async function openWith(root: string, version = V(1), o: StoreOptions = {}, runtime: RuntimeKind = 'claude-code', chatId = CHAT): Promise<ChatStore> {

@@ -748,7 +748,8 @@ describe('a file attached under a network address', () => {
   it('is read from the copy held here, without looking at the address', async () => {
     const { chat } = await (async () => { await world(); return chatOnA({ action: 'move to', kind: 'claude-code', model: 'here', project: 'here', said: true }); })();
     const file = path.join(dev.A.dir, 'picture.png'); fs.writeFileSync(file, 'picture');
-    const address = `/${file}`;   // two slashes: written as a network address is, and still this file
+    // written as a network address is, and still this file
+    const address = process.platform === 'win32' ? `\\\\?\\${file}` : `/${file}`;
     await on('A', () => dev.A.svc.chatOwner.keepAttachments(chat, [address]));
     await W.until(async () => !!(await dev.A.svc.attachmentCopy(address, { chats: [chat] }))?.copy, 'a copy is held', 60_000);
     const stat = vi.spyOn(fs.promises, 'stat');
