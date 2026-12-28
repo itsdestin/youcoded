@@ -13,6 +13,17 @@ export default class MeshCiReporter {
     put({ planned: specifications.map((s) => rel(s.moduleId)) });
   }
 
+  // WHY: the run's planned list holds every machine's files, so only the files queued here, and whether
+  // the run reached its end, say what this machine left unfinished.
+  onTestModuleQueued(module) {
+    put({ queued: rel(module.moduleId) });
+  }
+
+  onTestRunEnd(modules, errors) {
+    for (const e of errors || []) put({ failed: '(run)', test: '(outside any test)', why: said([e]) });
+    put({ ended: modules.length });
+  }
+
   onTestCaseResult(test) {
     const r = test.result();
     if (r.state !== 'failed') return;
