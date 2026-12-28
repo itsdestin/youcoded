@@ -9,26 +9,27 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
 import { IPC } from '../src/shared/backend-contract';
+import { PHONE_ONLY_PUSHES, PUSHES_ANOTHER_WAY, PUSHES_NOT_FOR_PHONE } from '../src/shared/phone-pushes';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildPreload, paths } from './helpers/bridge-build';
 
-// The phone bridge is handed its "an event arrived" function through this one call; keeping it lets the test
-// push an event in exactly as the socket would.
-let pushToPhone: (type: string, payload: unknown) => void = () => {};
-vi.mock('../src/renderer/android-local-bridge', async (orig) => ({
-  ...(await orig<typeof import('../src/renderer/android-local-bridge')>()),
-  setAndroidHostEventSink: (sink: (type: string, payload: unknown) => void) => { pushToPhone = sink; },
-}));
-
+// The phone page's socket, so a test can push an event in exactly as the computer does. WHY the socket and not the
+// Android app's host object (setAndroidHostEventSink): that one hands every type straight to the listeners, so it
+// hid that the socket's side drops an unlisted message.
+let socket: { readyState: number; onopen?: () => void; onmessage?: (e: { data: string }) => void };
+let connect: (password: string) => Promise<unknown>;
 let preload: ReturnType<typeof buildPreload>;
 let shimPaths: string[];
 const shimUsed = new Map<string, Set<string>>(); // phone call path -> message types it sent
 
 beforeAll(async () => {
   preload = buildPreload();
-  vi.stubGlobal('WebSocket', class { static OPEN = 1; readyState = 0; send() {} close() {} addEventListener() {} });
+  vi.stubGlobal('WebSocket', class { static OPEN = 1; static CONNECTING = 0; readyState = 0; constructor() { socket = this; } send() {} close() {} addEventListener() {} });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
   const shim = await import('../src/renderer/remote-shim');
   shim.installShim();
+  connect = (password) => shim.connect(password);
   shimPaths = paths((window as any).claude);
   // Try each phone call once and note what it would send. WHY through JSON.stringify: every outgoing message is
   // serialised in one place before it is sent or queued, and nothing is connected here, so this is the one point
@@ -127,19 +128,6 @@ Object.assign(PHONE_SILENT, {
 const DIFFERENT_CHANNEL: Record<string, string> = {
   'remote.broadcastAction': 'a window asks the app to relay (ui:action:broadcast); a phone sends the relayed message itself (ui:action)',
 };
-// Events the computer listens for that did not reach the phone's listener when pushed in this test. Most belong to
-// things a phone has no part in (extra windows, the buddy, the built-in browser, app updates); some may be real gaps
-// or need a particular payload. Same rule as above: unexamined, and the list may only shrink.
-const PHONE_NOT_PUSHED: Record<string, string> = Object.fromEntries([
-  'buddy.onAttentionSummary', 'buddy.onBarState', 'buddy.onChatSize',
-  'buddy.onChatState', 'buddy.onFocusSession', 'buddy.onMascotState', 'buddy.onSeenInBuddy', 'buddy.onStatusChanged',
-  'detach.onCrossWindowCursor', 'detach.onDirectoryUpdated', 'detach.onLeaderChanged', 'detach.onOwnershipAcquired', 'detach.onOwnershipLost',
-  'firstRun.onStateChanged', 'pages.onSocketEvent', 'remote.onStatus', 'update.onInstallProgress', 'update.onProgress',
-].map((p) => [p, UNEXAMINED]));
-PHONE_NOT_PUSHED['tts.onEvent'] = 'the computer\'s speech sound goes to its own window; a phone speaks with its own voice';
-// WHY on purpose: same fixed answer as performance.drawing above, so the phone has nothing that could change.
-PHONE_NOT_PUSHED['performance.onDrawingChanged'] = 'the phone never draws without its chip, so nothing is pushed';
-
 describe('window.claude — the computer and the phone are handed the same calls', () => {
   it('builds both for real (so an empty comparison cannot pass by accident)', () => {
     // Measured when written: 566 computer calls, 545 phone calls, 487 and 400 of them reaching a channel when tried.
@@ -205,27 +193,45 @@ describe('window.claude — the computer and the phone are handed the same calls
     expect(speaksNow, 'these now send on the phone: delete them from PHONE_SILENT').toEqual([]);
   });
 
-  it('an event the computer listens for reaches the same listener on the phone', () => {
-    const phone = (window as any).claude;
+  // Both directions of the same promise; the differences made on purpose live in shared/phone-pushes.ts.
+  it('a message the computer\'s windows take, the phone page takes too (or it is named with a reason)', async () => {
+    const connected = connect('pw');
+    socket.readyState = 1;
+    socket.onopen?.();
+    const receive = (message: unknown) => socket.onmessage!({ data: JSON.stringify(message) });
+    receive({ type: 'auth:ok', deviceId: 'd', secret: 's', platform: 'desktop' });
+    await connected;
+    const named = { ...PUSHES_NOT_FOR_PHONE, ...PUSHES_ANOTHER_WAY };
     const deaf: string[] = [];
     const heardNow: string[] = [];
     let checked = 0;
     for (const [call, channels] of preload.listens) {
-      const fn = call.split('.').reduce((o: any, k) => o?.[k], phone);
-      if (typeof fn !== 'function') continue; // a call only the computer has: the tests above name it
+      const fn = call.split('.').reduce((o: any, k) => o?.[k], (window as any).claude);
       for (const ch of channels) {
         if (ch.includes('() =>')) continue; // a per-session channel built from the trial argument
         const heard = vi.fn();
-        try { fn(heard); } catch { continue; }
-        pushToPhone(ch, { sessionId: 's', id: 's' });
+        if (typeof fn === 'function') { fn(heard); receive({ type: ch, payload: { sessionId: 's', id: 's', oldId: 'a', newId: 'b', payload: {} } }); }
         checked++;
-        if (heard.mock.calls.length === 0) { if (!(call in PHONE_NOT_PUSHED)) deaf.push(`${call} <- ${ch}`); }
-        else if (call in PHONE_NOT_PUSHED) heardNow.push(call);
+        if (heard.mock.calls.length === 0) { if (!(ch in named)) deaf.push(`${call} <- ${ch}`); }
+        else if (ch in named) heardNow.push(ch);
       }
     }
-    expect(checked).toBeGreaterThan(50); // 59 when written; a collapse means the trial stopped reaching listeners
-    expect(deaf).toEqual([]);
-    expect(heardNow, 'these now reach the phone: delete them from PHONE_NOT_PUSHED').toEqual([]);
+    expect(checked).toBeGreaterThan(65); // 78 when written; a collapse means the trial stopped reaching listeners
+    expect(deaf, 'add it to PLAIN_PUSHES in remote-shim.ts, or name it in shared/phone-pushes.ts').toEqual([]);
+    expect(heardNow, 'these now reach the phone: delete them from shared/phone-pushes.ts').toEqual([]);
+    const listened = new Set([...preload.listens.values()].flatMap((s) => [...s]));
+    expect(Object.keys(named).filter((ch) => !listened.has(ch)), 'no computer window listens for these any more').toEqual([]);
+  });
+
+  it('a message the phone page takes, a computer window takes too (or it is named with a reason)', () => {
+    const shim = readFileSync(join(__dirname, '../src/renderer/remote-shim.ts'), 'utf8');
+    const list = /const PLAIN_PUSHES[^\n]*\[([\s\S]*?)\n\]\);/.exec(shim)![1].replace(/\/\/.*$/gm, '');
+    const route = shim.slice(shim.indexOf('function routePush('), shim.indexOf('export function connect('));
+    const taken = [...list.matchAll(/'([^']+)'/g), ...route.matchAll(/case '([^']+)'/g)].map((m) => m[1]);
+    expect(taken.length).toBeGreaterThan(50);
+    const listened = new Set([...preload.listens.values()].flatMap((s) => [...s]));
+    expect(taken.filter((ch) => !listened.has(ch) && !(ch in PHONE_ONLY_PUSHES))).toEqual([]);
+    expect(Object.keys(PHONE_ONLY_PUSHES).filter((ch) => !taken.includes(ch) || listened.has(ch))).toEqual([]);
   });
 
   it('the exception lists are honest: each entry is still true', () => {
