@@ -114,6 +114,14 @@ jobs:
         run: npm ci
       - name: Fetch the Office add-on
         run: node scripts/fetch-office.mjs --required
+      # WHY: the super-host tests date "it came up" up to 600 s back on the machine's own uptime, and a fresh
+      # machine has only been on a few minutes.
+      - name: Let a fresh Linux machine get old enough
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          up=$(cut -d. -f1 /proc/uptime); echo "uptime at start: ${up}s"
+          if [ "$up" -lt 700 ]; then sleep $((700 - up)); fi
       - name: Run tests
         timeout-minutes: ${{ fromJSON(inputs.mesh_minutes) }}
         shell: bash
