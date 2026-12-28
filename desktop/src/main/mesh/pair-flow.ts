@@ -120,7 +120,8 @@ export class PairingHost {
       await this.#o.admitAtRelay?.(Buffer.from(key).toString('hex'), add); // relay first: a refusal leaves nothing to undo
       await this.#o.roster.append(add); // verified + fsynced
       await this.#o.afterAdded?.(add);
-    } catch {
+    } catch (e) {
+      console.log('DIAG release failed', (e as Error).stack, JSON.stringify(e)); // DIAGNOSTIC (scratch only)
       // The new device must not hold a welcome for a membership this device could not record.
       return [encode({ t: 'closed' })]; // the joiner reads 'closed' as a failed pairing and can start over
     }
