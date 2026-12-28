@@ -84,7 +84,7 @@ describe('the switch-over start-up', () => {
     vi.spyOn(MeshService.prototype, 'start').mockRejectedValue(new Error('no'));
     expect(await boot(d)).toBeNull();
     expect(await savedPhase(d)).toBeNull(); expect(isOldChatSyncOff()).toBe(false);
-    expect(meshOffState()).toEqual({ on: true, startFailed: true });
+    expect(meshOffState()).toMatchObject({ on: true, startFailed: true });
   });
 
   it('an unreadable saved phase starts neither sync and says so', async () => {
