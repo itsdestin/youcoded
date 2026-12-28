@@ -16,9 +16,7 @@ export function tmp(prefix = 'mesh-'): string {
 /** Remove every folder `tmp` has made so far, with the snapshots named after them (`<folder>-fsnap-N`). A seeded run calls it after each passing seed: one test holds thousands of seeds, and /tmp is memory. */
 export function dropTmp(): void {
   // WHY maxRetries (test-suite-hygiene: temp teardown retries): a service still finishing a write when the folder is removed made a bare rmSync throw ENOTEMPTY into a passing test under heavy load. Windows holds a folder for as long as a git started in it runs, so it waits longer there
-  const rm = (p: string): void => fs.rmSync(p, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 30 : 10, retryDelay: 50 });
-  // TEMPORARY (BUSYDIAG): who holds the folder on Windows
-  const gone = (p: string): void => { try { rm(p); } catch (e) { if (process.platform === 'win32') process.stdout.write(`BUSYDIAG ${String(e)}\n${String(require('node:child_process').execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -match \'git|ssh|sh.exe\' } | ForEach-Object { \'{0} {1} {2} {3}\' -f $_.ProcessId,$_.ParentProcessId,$_.CreationDate,$_.CommandLine }"'))}\n`); throw e; } };
+  const gone = (p: string): void => fs.rmSync(p, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 30 : 10, retryDelay: 50 });
   while (made.length) {
     const d = made.pop() as string;
     gone(d);
