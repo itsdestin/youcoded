@@ -85,6 +85,7 @@ describe('a local save starts a round', () => {
     await vi.waitFor(() => { expect(gone.length).toBeGreaterThan(0); }, { timeout: 10_000 });
     // settle: nothing more must happen
     await new Promise((r) => setTimeout(r, 2_000));
+    console.log(`EVENTCOUNT recursive=${recursive} scheduled=${scheduled.mock.calls.length}`);
     expect(scheduled.mock.calls.length).toBeLessThan(50);
     fs.mkdirSync(root); const back = n;
     await vi.waitFor(() => { expect(n).toBeGreaterThan(back); }, { timeout: 10_000 });
