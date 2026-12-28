@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 // Ways a large file was lost, stuck or fetched for ever.
 import { randomBytes } from 'crypto';
 import fs from 'fs';
@@ -242,6 +243,45 @@ describe('a large file', () => {
     expect(await w.devs.get('B')!.project.largeWanted()).toHaveLength(1);
     expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
   }, 600_000);
+
+  it('that another program holds part of is listed, tried again after growing pauses, and holds nothing else up', async () => {
+    const w = await world(['A', 'B'], false);
+    const a = w.devs.get('A')!.project as unknown as { large: { fingerprintOf(rel: string, st: unknown): Promise<string | null> }; snapshot(): Promise<{ held?: number }>; state: { leftOut?: { path: string; why: string }[] } };
+    const real = a.large.fingerprintOf.bind(a.large); let reads = 0, locked = true;
+    vi.spyOn(a.large, 'fingerprintOf').mockImplementation(async (rel, st) => { if (locked && rel === 'v.mp4') { reads++; throw Object.assign(new Error('EBUSY: resource busy or locked, read'), { code: 'EBUSY' }); } return real(rel, st); });
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); w.write('A', 'small.txt', 'x\n');
+    expect((await a.snapshot()).held).toBe(0);
+    await run(w, 10);
+    expect(reads).toBe(1);
+    expect(w.read('B', 'small.txt')).toBe('x\n');
+    expect(a.state.leftOut).toContainEqual({ path: 'v.mp4', why: 'unreadable' });
+    const now = Date.now(); const clock = vi.spyOn(Date, 'now');
+    clock.mockReturnValue(now + 90_000); await run(w, 4); expect(reads).toBe(2);
+    clock.mockReturnValue(now + 90_000 + 90_000); await run(w, 4); expect(reads).toBe(2);   // the second pause is longer than the first
+    locked = false; clock.mockReturnValue(now + 90_000 + 130_000); await run(w, 10);
+    expect(await w.devs.get('B')!.project.largeWanted()).toHaveLength(1);
+    expect(a.state.leftOut).not.toContainEqual({ path: 'v.mp4', why: 'unreadable' });
+  }, 600_000);
+
+  // Real Windows locks (held by another process): the whole file, and only a part in the middle
+  for (const [how, script] of [['whole', "$f=[IO.File]::Open($env:YC_FILE,'Open','ReadWrite','None')"], ['part', "$f=[IO.File]::Open($env:YC_FILE,'Open','ReadWrite','ReadWrite'); $f.Lock(1048576,4096)"]] as const) {
+    it.runIf(process.platform === 'win32')(`locked ${how} by another program on Windows does not stop the rest, is listed, and goes once let go`, async () => {
+      const w = await world(['A', 'B'], false);
+      const a = w.devs.get('A')!.project as unknown as { large: { shut: Map<string, unknown> }; snapshot(): Promise<{ held?: number }>; state: { leftOut?: { path: string; why: string }[] } };
+      fs.writeFileSync(file(w, 'A', 'v.mp4'), Buffer.alloc(3_000_000, 7));
+      const holder = spawn('powershell', ['-NoProfile', '-Command', `${script}; Write-Output held; Start-Sleep 600`], { env: { ...process.env, YC_FILE: file(w, 'A', 'v.mp4') } });
+      try {
+        await new Promise<void>((resolve, reject) => { holder.stdout.on('data', () => resolve()); holder.on('exit', () => reject(new Error('the lock was not taken'))); });
+        w.write('A', 'small.txt', 'x\n');
+        expect((await a.snapshot()).held).toBe(0);
+        await run(w, 10);
+        expect(w.read('B', 'small.txt')).toBe('x\n');
+        expect(a.state.leftOut).toContainEqual({ path: 'v.mp4', why: 'unreadable' });
+      } finally { const gone = new Promise<void>((r) => holder.on('exit', () => r())); holder.kill(); await gone; }
+      a.large.shut.clear(); await run(w, 10);
+      expect(await w.devs.get('B')!.project.largeWanted()).toHaveLength(1);
+    }, 600_000);
+  }
 
   it('whose only holder was removed stays listed as missing', async () => {
     const w = await world(['A', 'B'], false); phone(w, 'B');
