@@ -184,6 +184,11 @@ jobs:
       - name: Run the packaged Office converter
         if: runner.os == 'macOS'
         run: node scripts/office-packaged-smoke.mjs release
+      # WHY: without an address the test copy opens a file chooser nobody here can answer. A made-up one beside
+      # the program, after the zip is built, starts it exactly as the handed-out folder starts.
+      - name: Give the launch check an address
+        shell: bash
+        run: for d in release/win-unpacked release/mac release/mac-arm64; do if [ -d "$d" ]; then echo ws://100.64.0.1:9 > "$d/mesh-relay.txt"; fi; done
       - name: Smoke test
         run: node scripts/smoke-test.js
       - name: Upload the Mesh test copy
