@@ -410,7 +410,7 @@ function FilesTabImpl({
     const unsub = window.claude.artifacts?.onChanged?.((evt: any) => {
       if (evt.projectRoot !== project.path || evt.by !== 'external') return;
       if (evt.kind === 'edit') {
-        // Only the edited card's time moves, so its preview reads the file again and nothing reorders under the reader.
+        // Only the edited card's time moves, so its preview reads the file again and the folder view keeps its order under the reader.
         const at = new Date().toISOString();
         const touch = (list: ArtifactRecord[]) => (list.some((a) => a.id === evt.artifactId || a.path === evt.artifactId)
           ? list.map((a) => (a.id === evt.artifactId || a.path === evt.artifactId ? { ...a, lastModified: at } : a)) : list);
