@@ -230,6 +230,19 @@ describe('a large file', () => {
     expect(names).toHaveLength(1); expect(holds(w, 'B', mine)).toBe(true);
   }, 600_000);
 
+  // A large file held back as still being written must be a large one when it settles, whether it settles between two saves or while one is adding
+  it.each([['between two saves', 2], ['while it is being saved', 1]])('that settles %s is sent as a large one, never whole inside the history', async (_when, asks) => {
+    const w = await world(['A', 'B'], false);
+    let asked = 0;
+    w.devs.get('A')!.project.setUnsettled(async () => (asked++ < asks ? ['v.mp4'] : []));
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), big());
+    // (the save that left it out says something is held, which is what brings the watcher back for it)
+    expect((await (w.devs.get('A')!.project as unknown as { snapshot(): Promise<{ held?: number }> }).snapshot()).held).toBe(1);
+    await run(w, 10);
+    expect(await w.devs.get('B')!.project.largeWanted()).toHaveLength(1);
+    expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
+  }, 600_000);
+
   it('whose only holder was removed stays listed as missing', async () => {
     const w = await world(['A', 'B'], false); phone(w, 'B');
     fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await run(w, 10);
