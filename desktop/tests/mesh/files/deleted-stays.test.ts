@@ -58,6 +58,30 @@ describe.each(KINDS)('deleted while the folder here was %s', (kind) => {
   }, 300_000);
 });
 
+// The moments another program (an open document, a virus scanner) can hold the file just as the deletion arrives
+it.each(['cannot be moved', 'cannot be opened', 'is locked between the look and the comparison'])('a file that %s when the deletion arrives is deleted once it is free, also after a restart', async (moment) => {
+  const w = new FilesWorld(['A', 'B']); await w.all();
+  const settle = async (): Promise<void> => { await w.quiesce({ cap: 40 }); await w.quiesce({ cap: 40 }); };
+  w.write('A', 'gone.txt', 'one\n'); w.write('A', 'keep.txt', 'k\n'); await settle();
+  const file = path.join(w.devs.get('B')!.root, 'gone.txt'); let locked = true; let hit = 0;
+  const busy = (): never => { hit++; throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
+  const rename = fs.promises.rename.bind(fs.promises); const open = fs.promises.open.bind(fs.promises);
+  if (moment === 'cannot be moved') vi.spyOn(fs.promises, 'rename').mockImplementation(async (a, b) => (locked && a === file ? busy() : rename(a, b)));
+  else if (moment === 'cannot be opened') vi.spyOn(fs.promises, 'open').mockImplementation(async (p, ...rest) => (locked && p === file ? busy() : open(p, ...rest)));
+  else {
+    const project = w.devs.get('B')!.project as unknown as { fileIs(rel: string, oid: string): Promise<boolean> }; const fileIs = project.fileIs.bind(project);
+    vi.spyOn(project, 'fileIs').mockImplementation(async (rel, oid) => (locked && rel === 'gone.txt' ? busy() : fileIs(rel, oid)));
+  }
+  try {
+    w.rm('A', 'gone.txt'); await settle();
+    expect(hit).toBeGreaterThan(0);
+    expect([w.read('A', 'gone.txt'), fs.existsSync(file)]).toEqual([null, true]);
+    locked = false; vi.restoreAllMocks();
+    await w.device('B'); await settle();
+  } finally { vi.restoreAllMocks(); }
+  expect([w.read('A', 'gone.txt'), w.read('B', 'gone.txt'), w.read('B', 'keep.txt')]).toEqual([null, null, 'k\n']);
+}, 300_000);
+
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file that could not be read here when it was deleted elsewhere goes once it can, also after a restart', async () => {
   const w = new FilesWorld(['A', 'B']); await w.all();
   const settle = async (): Promise<void> => { await w.quiesce({ cap: 40 }); await w.quiesce({ cap: 40 }); };
