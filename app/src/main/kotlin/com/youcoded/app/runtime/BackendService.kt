@@ -274,6 +274,8 @@ class BackendService : Service() {
         // Mesh pair-again (desktop/src/main/mesh/key-loss.ts): the backend has removed the old Mesh key file; forget the "key lost" record so the next start reports the Keystore normally.
         "acknowledgeKeyLoss" -> { SecretKeyStore.acknowledgeLoss(applicationContext); null }
         "multicastLock" -> { setMulticastLock(params.optBoolean("on")); null }
+        // The phone's addresses on its wifi or cable (desktop/src/main/mesh/direct/interfaces.ts): Android refuses the backend that question.
+        "networkInterfaces" -> LocalNetworks.of(getSystemService(ConnectivityManager::class.java))
         // The backend's live summary ("2 working · 1 waiting for you"): update the always-on notification and show/clear "needs you" alerts.
         "status" -> { tellForeground(); statusNotifier.show(params); null }
         "notify" -> { Notifier.show(applicationContext, params.optString("title"), params.optString("body")); null }
