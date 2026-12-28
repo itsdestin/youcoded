@@ -149,8 +149,13 @@ export class SessionProxy {
   #lastBeat = 0;
   #lastBeatAt = 0;
   #beatMs = BEAT_MS;
-  /** Highest event number applied (from the snapshot's headSeq, then each event). */
+  /** THE ONE RULE OF A WATCHED CHAT: every picture and every line says its position (the run it comes from, and its number there). The view never goes back, asks
+   *  again only when it is behind, and draws nothing anew when it is level: so it does not matter which connection was lost, how often it asks, or in what order answers arrive. */
   #n = 0;
+  /** The run the shown picture comes from (its numbers count only within it). */
+  #run: string | undefined;
+  /** Somebody outside needs the whole picture again (ask()), level or not. */
+  #need = false;
   #snap: { id: string; of: number; parts: string[] } | null = null;
   #expectSnap: string | null = null;
   #hostProto = 0;
@@ -220,15 +225,19 @@ export class SessionProxy {
     this.#way = way;
     return this.#stale;
   }
-  /** Ask again after a change of way. A view showing something is asked for quietly: it stays as it is until the fresh picture arrives. */
+  /** Ask again after a change of way. */
   refresh(): void {
     if (!this.#stale) return;
     this.#stale = false;
-    if (this.#state === 'connecting') this.ask();
-    else if (this.#state === 'live' || this.#state === 'host-offline') this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
+    if (this.#state === 'connecting') this.#reask();
+    else if (this.#state === 'live' || this.#state === 'host-offline') this.#askQuietly();
   }
+  /** The view stays as it is; only an answer that is ahead of it changes it. */
+  #askQuietly(): void { this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() }); }
 
-  ask(): void {
+  /** Somebody needs the whole picture: the next answer that is not older is drawn. The view's own reasons to ask use #reask. */
+  ask(): void { this.#need = true; this.#reask(); }
+  #reask(): void {
     this.#way = this.#o.way?.(this.hostDevice);
     this.#waitingSince = this.#c.clock.now();
     this.#quietMs = this.wake || this.#sending ? this.#o.snapTimeoutMs ?? 5000 : SLOW_LINK_MS;
@@ -321,10 +330,15 @@ export class SessionProxy {
     for (let i = 0; i < s.of; i++) if (s.parts[i] !== undefined) have++;
     if (have < s.of) return;
     this.#snap = null;
-    this.#awaitingSnapTimer?.cancel();
     let reply: OpenReply;
-    try { reply = JSON.parse(s.parts.join('')) as OpenReply; } catch { this.#o.log?.('snapshot-bad-json'); this.set('gone'); return; }
-    if (!reply.ok) { this.set('gone'); return; }
+    try { reply = JSON.parse(s.parts.join('')) as OpenReply; } catch { this.#awaitingSnapTimer?.cancel(); this.#o.log?.('snapshot-bad-json'); this.set('gone'); return; }
+    if (!reply.ok) { this.#awaitingSnapTimer?.cancel(); this.set('gone'); return; }
+    const run = `${this.#bootId}|${(reply as { epoch?: string }).epoch}|${(reply as { hostInstance?: string }).hostInstance}`;
+    // older than what is shown (lines arrived while it was being read, or it answers an earlier ask): never drawn
+    if (run === this.#run && reply.headSeq < this.#n) return;
+    this.#awaitingSnapTimer?.cancel();
+    const level = run === this.#run && reply.headSeq === this.#n && !this.#need;
+    this.#run = run; this.#need = false;
     this.#n = reply.headSeq;
     this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
     const shows = reply as { hostInstance?: string; hostSaid?: number };
@@ -336,6 +350,7 @@ export class SessionProxy {
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
     if (this.#term.on) this.#sayTerm(true);
+    if (level) return;
     this.#resolveFirst(reply);
     for (const l of [...this.#listeners]) l.onOpen?.(reply);
   }
@@ -343,11 +358,13 @@ export class SessionProxy {
     // a superseded host's events are ignored (design 5.5)
     if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || (this.#state === 'connecting' && !this.#late)) return;
     this.#caughtUp();
+    // where the chat stands, said after a change of way (router.ts wayChanged)
+    if (b.type === '') { if (b.n > this.#n) this.#askQuietly(); return; }
     // (0: said outside the numbered stream, after the chat's program is gone)
     if (b.n && b.n <= this.#n) return;                        // already in the snapshot, or a repeat
-    if (b.n && b.n !== this.#n + 1) { this.#o.log?.('live-gap', { n: b.n }); this.ask(); return; }  // a gap: a fresh snapshot, never a guess
+    if (b.n && b.n !== this.#n + 1) { this.#o.log?.('live-gap', { n: b.n }); this.#reask(); return; }  // a gap: a fresh snapshot, never a guess
     let payload: unknown;
-    try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.ask(); return; }
+    try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.#reask(); return; }
     if (b.n) this.#n = b.n;
     this.#said = Math.max(this.#said, b.said ?? 0);
     for (const l of [...this.#listeners]) l.onPush?.({ type: b.type, payload });
@@ -406,16 +423,16 @@ export class SessionProxy {
   onBeat(b: { n: number; bootId: string }): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;
     this.#lastBeatAt = this.#c.clock.now();
-    if (this.#bootId !== null && b.bootId !== this.#bootId) { this.#bootId = b.bootId; this.ask(); return; } // the host restarted: fill again
+    if (this.#bootId !== null && b.bootId !== this.#bootId) { this.#bootId = b.bootId; this.#reask(); return; } // the host restarted: fill again
     this.#lastBeat = b.n;
-    if (this.#state === 'host-offline') this.ask();                                                          // it is back: events may have been missed, so refill
+    if (this.#state === 'host-offline') this.#reask();                                                          // it is back: events may have been missed, so refill
     else this.#caughtUp();                                                                                   // (a missed event shows as a gap in the numbers, which refills)
   }
   #caughtUp(): void { if (this.#late) { this.#lastBeatAt = this.#c.clock.now(); this.set('live'); } }
   hostPresence(present: boolean): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;
     if (!present) { this.set('host-offline'); this.#giveUpCalls(); }
-    else if (this.#state === 'host-offline') this.ask();
+    else if (this.#state === 'host-offline') this.#reask();
   }
   /** The relay says that computer is gone: waiting calls end now, not after their long wait. They stay answerable late, as after a timeout. */
   #giveUpCalls(): void {
@@ -443,7 +460,7 @@ export class SessionProxy {
       const silent = this.#c.clock.now() - this.#lastBeatAt;
       if (this.#late) {
         if (!this.#there()) this.set('host-offline');
-        else if (silent >= SLOW_LINK_MS) this.ask();   // (it may have restarted, and a restarted computer never beats to a view it forgot)
+        else if (silent >= SLOW_LINK_MS) this.#reask();   // (it may have restarted, and a restarted computer never beats to a view it forgot)
         return;
       }
       if (this.#state !== 'live' || silent <= (this.#o.missBeats ?? 3) * this.#beatMs) return;
@@ -537,7 +554,7 @@ export class SessionProxy {
       const off = this.subscribe({ onState: (s) => { if (s !== 'connecting') done(); } });
       let timer = this.#c.clock.setTimeout(done, waitMs);
       this.#onStarting = (): void => { timer.cancel(); timer = this.#c.clock.setTimeout(done, waitMs); };
-      if (ask) this.ask();
+      if (ask) this.#reask();
       else {
         this.#awaitFill(SLOW_LINK_MS);
       }

@@ -56,3 +56,96 @@ describe('a watched chat and a connection that went away', () => {
     expect(t.w.devs.host.chat.openCalls).toBe(before);
   });
 });
+
+describe('the running computer\'s own connection went away and came back, unnoticed by the watcher', () => {
+  it('a finished reply that fell into the gap still shows, and the view stays up', async () => {
+    const t = await watching();
+    t.w.devs.host.carrier.setOnline(false);
+    t.say('the finished reply');   // nothing can leave the running computer now
+    await settle();
+    t.w.devs.host.carrier.setOnline(true);
+    t.w.devs.host.watching.wayChanged(true);   // the service's call
+    await t.w.clock.advance(1_000);
+    expect(t.shown()).toEqual(['the finished reply']);
+    expect(t.states).toEqual([]);
+  });
+  it('a watcher that missed nothing is told where the chat stands and asks for nothing', async () => {
+    const t = await watching();
+    t.say('seen');
+    await settle();
+    const before = t.w.devs.host.chat.openCalls;
+    t.w.devs.host.watching.wayChanged(true);
+    await t.w.clock.advance(1_000);
+    expect(t.w.devs.host.chat.openCalls).toBe(before);
+    expect(t.shown()).toEqual(['seen']);
+  });
+});
+
+describe('one rule: the view never goes back, and draws nothing anew when it is level', () => {
+  const slow = (d: WatchDev, ms: number): (() => void) => { d.hold = (kind) => (kind === K.snap ? ms : 0); return () => { d.hold = undefined; }; };
+  const redraws = (p: { subscribe(l: { onOpen?(): void }): () => void }): { n: number } => { const c = { n: 0 }; p.subscribe({ onOpen: () => { c.n++; } }); return c; };
+
+  it('an older picture that arrives after a newer line is dropped: the reply that ended meanwhile stays', async () => {
+    const t = await watching();
+    const fast = slow(t.w.devs.watcher, 2_000);
+    t.w.devs.watcher.watching.client.wayChanged(true);
+    await t.w.clock.advance(500);   // the computer has read the chat; its answer is still on the way
+    t.say('the reply just ended');
+    await settle();
+    expect(t.shown()).toEqual(['the reply just ended']);
+    await t.w.clock.advance(3_000);
+    fast();
+    expect(t.shown()).toEqual(['the reply just ended']);
+    expect(t.states).toEqual([]);
+  });
+  it('nothing missing, asked twice: two answers and no redraw', async () => {
+    const t = await watching();
+    t.say('seen');
+    await settle();
+    const drawn = redraws(t.p); const before = t.w.devs.host.chat.openCalls;
+    for (let i = 0; i < 2; i++) { t.w.devs.watcher.watching.client.wayChanged(true); await t.w.clock.advance(1_000); }
+    expect(t.w.devs.host.chat.openCalls).toBe(before + 2);
+    expect(drawn.n).toBe(0);
+    expect(t.states).toEqual([]);
+  });
+  it('the same missing line told twice is drawn once', async () => {
+    const t = await watching();
+    const back = lose(t.w.devs.watcher, K.live);
+    t.say('missed');
+    await settle();
+    back();
+    const drawn = redraws(t.p);
+    t.w.devs.watcher.watching.client.wayChanged(true);
+    t.w.devs.host.watching.wayChanged(true);
+    await t.w.clock.advance(1_000);
+    expect(drawn.n).toBe(1);
+    expect(t.shown()).toEqual(['missed']);
+  });
+});
+
+describe('connections changing at random moments', () => {
+  it.each([1, 2, 3, 4, 5, 6])('the finished text is always complete (seed %i)', async (seed) => {
+    const t = await watching();
+    let x = seed * 2654435761 >>> 0;
+    const rnd = (n: number): number => { x = (x * 1664525 + 1013904223) >>> 0; return (x >>> 16) % n; };
+    const { host, watcher } = t.w.devs;
+    const change = [
+      () => { host.carrier.setOnline(false); },
+      () => { host.carrier.setOnline(true); host.watching.wayChanged(true); },
+      () => { watcher.hold = (kind) => (kind === K.live || kind === K.snap || kind === K.ok ? null : 0); },
+      () => { watcher.hold = undefined; watcher.watching.client.wayChanged(true); },
+      () => { watcher.hold = (kind) => (kind === K.snap ? 500 + rnd(2_000) : 0); watcher.watching.client.wayChanged(true); },
+    ];
+    let lines = 0;
+    for (let i = 0; i < 40; i++) {
+      if (rnd(3) === 0) change[rnd(change.length)](); else t.say(`line ${++lines}`);
+      await t.w.clock.advance(rnd(800));
+    }
+    // every connection is back at last, and each side says so once
+    host.carrier.setOnline(true); watcher.hold = undefined;
+    host.watching.wayChanged(true); watcher.watching.client.wayChanged(true);
+    await t.w.clock.advance(90_000);
+    expect(t.shown()).toEqual(host.chat.history);
+    expect(t.p.state).toBe('live');
+  });
+});
