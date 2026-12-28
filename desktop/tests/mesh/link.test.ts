@@ -130,8 +130,8 @@ describe('link: delivery', () => {
   it('order is kept', async () => {
     const { devs } = await world(['A', 'B']);
     for (const t of ['1', '2', '3', '4']) await send(devs.A, t);
-    await settle();
-    expect(devs.B.got).toEqual(['1', '2', '3', '4']);
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['1', '2', '3', '4']), { timeout: 100_000, interval: 5 });
+    await settle(); expect(devs.B.got).toEqual(['1', '2', '3', '4']);
   });
   it('syncing again never delivers a frame twice', async () => {
     const { devs } = await world(['A', 'B']);

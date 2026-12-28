@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { MeshFetchFailure, MeshOtherProject } from '../../../shared/mesh-devices-types';
 import { awayDevice } from '../../state/away-projects';
-import { dismissCopy, useProjectCopy } from '../../state/project-copy';
+import { abandonCopy, askCopy, askStopped, dismissCopy, useProjectCopy } from '../../state/project-copy';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Button, CARD_LEVEL_2, Dialog, ErrorState } from '../ui';
 import { BigViewer } from '../mesh/BigFile';
@@ -40,10 +40,14 @@ export function GoneFolderRow({ away, path, onLocated, onAsk }: {
   const clear = (): void => { dismissCopy(id); setRefused(null); setLocateProblem(null); };
   const restore = async (): Promise<void> => {
     clear(); setBusy(true);
+    const asking = askCopy(id);   // the ring from the tap on: finding the files takes a few seconds
     const facts = await copyFacts({ chatId: id });
-    if (!facts.ok) { setRefused(facts.failure); setBusy(false); return; }
-    if (facts.facts.existing) { setBusy(false); onAsk(); return; }
+    if (askStopped(asking)) { setBusy(false); return; }
+    if (!facts.ok) { dismissCopy(id); setRefused(facts.failure); setBusy(false); return; }
+    if (facts.facts.existing) { dismissCopy(id); setBusy(false); onAsk(); return; }
     const started = await startCopy(id, facts.facts);
+    // Stop pressed while the start was on its way
+    if (askStopped(asking)) { if (started.ok) { abandonCopy(id, started.job); void Promise.resolve(window.claude.mesh?.cancelFetchProject?.({ job: started.job })).catch((cause) => console.warn('[gone-folder] Stop did not reach the computer', cause)); } else dismissCopy(id); setBusy(false); return; }
     const early = started.ok ? earlyRefusal(id, started.job) : null;
     const failure = early ?? (started.ok ? null : started.failure);
     if (failure) { dismissCopy(id); setRefused(failure); }

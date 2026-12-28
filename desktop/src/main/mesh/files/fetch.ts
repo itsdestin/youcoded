@@ -589,6 +589,7 @@ const UNPACED_BYTES = 4096;
 export class FetchClient {
   readonly #o: ClientOptions;
   readonly #infos = new Map<string, (b: InfoBody) => void>();
+  readonly #working = new Map<string, () => void>();   // the same word, told to whoever asked, as it arrives
   readonly #alive = new Set<string>();   // `${holder}:${id}` of questions the holder said it is still working on, since the last look
   readonly #heads = new Map<string, (b: HeadBody) => void>();
   readonly #chunks = new Map<string, (index: number, bytes: Buffer) => void>();
@@ -617,7 +618,7 @@ export class FetchClient {
     // WHY the answer is matched on the sender as well as the id: a different device must not be able to answer for the one that was asked
     if (kind === KIND_FETCH_LISTED) { const b = parseListedBody(f.body); this.#lists.get(`${from}:${b.id}`)?.(b.projects); return; }
     if (kind === KIND_FETCH_INFO) { const b = parseInfoBody(f.body); this.#infos.get(`${from}:${b.id}`)?.(b); }
-    else if (kind === KIND_FETCH_WORKING) { const b = parseWorkingBody(f.body); if (this.#infos.has(`${from}:${b.id}`) || this.#heads.has(`${from}:${b.id}`)) this.#alive.add(`${from}:${b.id}`); }
+    else if (kind === KIND_FETCH_WORKING) { const b = parseWorkingBody(f.body); if (this.#infos.has(`${from}:${b.id}`) || this.#heads.has(`${from}:${b.id}`)) { this.#alive.add(`${from}:${b.id}`); this.#working.get(`${from}:${b.id}`)?.(); } }
     else if (kind === KIND_FETCH_HEAD) { const b = parseHeadBody(f.body); this.#heads.get(`${from}:${b.id}`)?.(b); }
     else if (kind === KIND_FETCH_CHUNK) { const b = parseChunkBody(f.body); this.#chunks.get(`${from}:${b.id}`)?.(b.index, b.bytes); }
   }
@@ -625,8 +626,9 @@ export class FetchClient {
   private sendBulk(to: string, kind: string, body: CborValue): boolean { return this.#o.link.sendLive({ group: GROUP_FETCH, kind, body, to: Buffer.from(to, 'hex'), bulk: true }); }
 
   /** Ask `to` (hex) about the chat's project. Repeats the same question when no answer comes; "offline" when it cannot even be sent. */
-  async ask(to: string, chat: string, signal?: AbortSignal): Promise<AskResult & { id?: string }> {
+  async ask(to: string, chat: string, signal?: AbortSignal, onWorking?: () => void): Promise<AskResult & { id?: string }> {
     const id = newId(); const key = `${to}:${id}`;
+    if (onWorking) this.#working.set(key, onWorking);
     const wait = this.#o.askWaitMs ?? 6000; const tries = this.#o.askTries ?? 4;
     let answer: InfoBody | null = null;
     this.#infos.set(key, (b) => { answer = b; });
@@ -646,7 +648,7 @@ export class FetchClient {
       const a = answer as InfoBody | null;
       if (!a) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'no-answer' }; }
       return a.ok ? { ok: true, info: a } : { ok: false, reason: a.reason ?? 'error', ...(a.why ? { why: a.why } : {}) };
-    } finally { this.#infos.delete(key); this.#alive.delete(key); }
+    } finally { this.#infos.delete(key); this.#alive.delete(key); this.#working.delete(key); }
   }
 
   /** The piece size a new copy asks for. */
