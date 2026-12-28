@@ -997,7 +997,11 @@ export class MeshProject {
       // off the list when it is done, when the person changed the file, or when the project has a file of that name again
       if (!back?.has(rel)) {
       if (await this.cannotTouch(rel)) continue;   // a disk that is out, a folder left alone, a file that cannot be read
-      if (await this.stillIs(rel, oid)) {
+      let still = false;
+      if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile()) {
+        try { still = await this.fileIs(rel, oid); } catch { continue; /* benign: not readable just now, asked again at the next round */ }
+      }
+      if (still) {
         // a large file kept because the drive of its new name could not take it: moved now if it can
         const to = await this.hist.notes.of(oid) ? await this.waitingFor(oid) : [];
         const moved = to.length ? await this.moveLarge(rel, oid, to) : null;
@@ -1022,7 +1026,10 @@ export class MeshProject {
       if (await isUnreadable(full)) return 'stuck';
       // remove the file only when it is still exactly the old version
       if (!st?.isFile()) return 'done';
-      if (!was || !(await this.fileIs(rel, was))) return 'changed';
+      if (!was) return 'changed';
+      let old: boolean;
+      try { old = await this.fileIs(rel, was); } catch { return 'stuck'; /* benign: another program locked it since the look above */ }
+      if (!old) return 'changed';
       if ((await this.removeFile(rel)) === 'left') return 'stuck';
       await this.pruneEmptyDirs(path.dirname(full));
       return 'done';
@@ -1194,7 +1201,8 @@ export class MeshProject {
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
     const waiting: string[] = [];
-    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
+    // (one that cannot be read just now cannot be seen to have changed: it stays out, or a momentary lock would bring the deleted file back)
+    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile() && await this.fileIs(rel, oid).catch(() => true)) waiting.push(rel);
     return [...r, ...waiting, ...await this.unlistedToSave(), ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
   }
 
