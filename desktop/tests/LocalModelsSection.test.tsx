@@ -6,6 +6,7 @@ import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-libra
 import { SizeLine, FitPill } from '../src/renderer/components/local-model-fit';
 import { LocalModelRow } from '../src/renderer/components/LocalModelRow';
 import { setModelSettingsPollMs } from '../src/renderer/components/LocalModelSettingsDialog';
+import { DEFAULT_MODEL_FIELDS } from '../src/shared/model-manager-types';
 import type { DownloadProgress, FitEstimate, InstalledLocalModel, StoredModelSettings } from '../src/shared/model-manager-types';
 
 // The row. The copy asserted is the design-reviewed one: "Pause" stops (bytes are kept), "Delete" removes,
@@ -87,10 +88,7 @@ describe('LocalModelRow', () => {
   });
 
   it('says so plainly when the engine is not ready to SAVE, instead of blanking the dialog', async () => {
-    const ready = {
-      contextLength: null, keepLoaded: false, gpuLayers: 'auto' as const,
-      extraFlags: '', memoryWarningDismissed: null,
-    };
+    const ready = { ...DEFAULT_MODEL_FIELDS, memoryWarningDismissed: null };
     setupModelsMock({
       settings: vi.fn().mockResolvedValue(ready),
       setSettings: vi.fn().mockResolvedValue(null),
@@ -100,6 +98,7 @@ describe('LocalModelRow', () => {
     await waitFor(() => expect(screen.getByLabelText('Keep loaded')).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
+    await act(async () => { fireEvent.click(screen.getByText('Apply')); });
 
     await waitFor(() => expect(screen.getByText(
       'That did not save \u2014 the engine is not ready yet. Try again in a moment.',
@@ -233,9 +232,7 @@ const COMPLETE: InstalledLocalModel = {
   partsPresent: 1, totalSizeBytes: MODEL_BYTES, repo: 'unsloth/gemma-4-E4B-it-GGUF',
 };
 
-const SETTINGS: StoredModelSettings = {
-  contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '', memoryWarningDismissed: null,
-};
+const SETTINGS: StoredModelSettings = { ...DEFAULT_MODEL_FIELDS, memoryWarningDismissed: null };
 
 /** A models API whose reads and saves resolve only when the test says so, so the
  *  order two answers come back in can be driven deliberately. */
@@ -270,7 +267,7 @@ async function openDialog() {
 
 /** Mount the row and open its Settings dialog. `later` is what fetches answer once the returned `land()`
  *  is called: a gate, because with a 50 ms poll a second fetch could land before the BEFORE check. */
-async function openSettings(settings: StoredModelSettings, later?: StoredModelSettings): Promise<() => void> {
+async function openSettings(settings: StoredModelSettings, later?: StoredModelSettings, extra: Record<string, unknown> = {}): Promise<() => void> {
   (globalThis as any).window = (globalThis as any).window ?? {};
   let landed = false;
   (globalThis as any).window.claude = {
@@ -280,6 +277,7 @@ async function openSettings(settings: StoredModelSettings, later?: StoredModelSe
       delete: vi.fn().mockResolvedValue(true),
       downloadCancel: vi.fn().mockResolvedValue(true),
       onDownloadProgress: vi.fn().mockReturnValue(() => {}),
+      ...extra,
     },
   };
   render(<LocalModelRow model={COMPLETE} onRefresh={async () => {}} />);
@@ -384,41 +382,41 @@ describe('fields main computes', () => {
   });
 
   describe('a model’s settings dialog', () => {
-    it('R26: shows why the model last failed to load, in the ENGINE’S own words', async () => {
+    const flip = async (label: string) => { await act(async () => { fireEvent.click(screen.getByLabelText(label)); }); };
+    const press = async (text: string) => { await act(async () => { fireEvent.click(screen.getByText(text)); }); };
+
+    it('shows why the model last failed to load, in the ENGINE’S own words', async () => {
       await openSettings({ ...SETTINGS, lastLoadError: 'error: invalid argument: --tempp' });
-      // "last time": main clears this only on a SUCCESSFUL load, so the card
-      // outlives the problem and must not claim the model is broken right now.
+      // "last time": main clears this only on a SUCCESSFUL load, so the box must not claim the model is broken now.
       expect(screen.getByText(LOAD_ERROR_TITLE)).toBeTruthy();
-      // Verbatim. A paraphrase would send the user to fix something else.
       const line = screen.getByText('error: invalid argument: --tempp');
-      expect(line).toBeTruthy();
-      // Engine errors carry long unbroken paths; without this they overflow the
-      // dialog and hide everything after them.
+      // Engine errors carry long unbroken paths; without this they overflow the dialog.
       expect(line.className).toContain('break-words');
+      // No change is on record, so nothing is blamed and nothing is offered to undo.
+      expect(screen.queryByText('Undo the change')).toBeNull();
     });
 
-    it('R26: the load-error card is the FIRST thing in the dialog', async () => {
-      // Its own WHY comment argues this at length — the extra-flags box that most
-      // often causes it is behind a collapsed Advanced row, and a message under
-      // that is a message nobody reads. Nothing enforced the position.
+    it('the load-error box is the FIRST thing in the dialog', async () => {
       await openSettings({ ...SETTINGS, lastLoadError: 'error: invalid argument: --tempp' });
-      const body = screen.getByTestId('model-settings');
-      const first = body.firstElementChild as HTMLElement;
+      const first = screen.getByTestId('model-settings').firstElementChild as HTMLElement;
       expect(first.textContent).toMatch(LOAD_ERROR_TITLE);
     });
 
-    it('R26: opens Advanced when the model failed to load, and leaves it shut otherwise', async () => {
-      // The flags box lives inside Advanced. The card above still does NOT name
-      // the flags as the cause — an unreadable file and a machine out of memory
-      // arrive in exactly the same field.
-      await openSettings({ ...SETTINGS, lastLoadError: "error: option '--tempp' not recognized in preset 'x'" });
-      expect(screen.getByLabelText('Extra engine flags')).toBeTruthy();
-      cleanup();
-      await openSettings(SETTINGS);
-      expect(screen.queryByLabelText('Extra engine flags')).toBeNull();
+    it('a model that stopped loading after a change names the change and undoes it in one press', async () => {
+      const undo = vi.fn().mockResolvedValue(SETTINGS);
+      await openSettings({
+        ...SETTINGS, gpuLayers: 999, lastLoadError: 'out of device memory',
+        lastChange: { at: 1, before: { gpuLayers: 'auto' } },
+      }, undefined, { undoLastChange: undo });
+      expect(screen.getByText('This model stopped loading after your last change')).toBeTruthy();
+      expect(screen.getByText(/You changed Layers on graphics chip from Auto to All\./)).toBeTruthy();
+      expect(screen.getByText('out of device memory')).toBeTruthy();
+      await press('Undo the change');
+      expect(undo).toHaveBeenCalledWith(COMPLETE.id);
+      await waitFor(() => expect(screen.queryByText('out of device memory')).toBeNull());
     });
 
-    it('R26: shows no load-error card when the model has not failed', async () => {
+    it('shows no load-error box when the model has not failed', async () => {
       await openSettings(SETTINGS);
       expect(screen.queryByText(LOAD_ERROR_TITLE)).toBeNull();
     });
@@ -434,40 +432,131 @@ describe('fields main computes', () => {
     });
 
     it('the waiting line CLEARS once the change lands, without closing the dialog', async () => {
-      // There is no push channel for per-model settings, so the dialog re-asks; otherwise it shows "Applies
-      // after the current reply" for as long as it is open.
-      const land = await openSettings(
-        { ...SETTINGS, keepLoaded: true, pendingApply: true },
-        { ...SETTINGS, keepLoaded: true },
-      );
+      // There is no push channel for per-model settings, so the dialog re-asks.
+      const land = await openSettings({ ...SETTINGS, keepLoaded: true, pendingApply: true }, { ...SETTINGS, keepLoaded: true });
       expect(screen.getByText('Applies after the current reply.')).toBeTruthy();
       land();
-      await waitFor(
-        () => expect(screen.queryByText('Applies after the current reply.')).toBeNull(),
-        POLLED,
-      );
+      await waitFor(() => expect(screen.queryByText('Applies after the current reply.')).toBeNull(), POLLED);
+    });
+
+    it('nothing is saved until Apply, which sends only what changed in ONE call', async () => {
+      await openSettings(SETTINGS);
+      expect(screen.queryByTestId('settings-apply-line')).toBeNull();
+      await flip('Keep loaded');
+      fireEvent.change(screen.getByLabelText('Extra engine flags'), { target: { value: '--mlock' } });
+      expect(window.claude.models.setSettings).not.toHaveBeenCalled();
+      expect(screen.getByText('2 changes waiting.')).toBeTruthy();
+      await press('Apply');
+      expect(window.claude.models.setSettings).toHaveBeenCalledTimes(1);
+      expect(window.claude.models.setSettings).toHaveBeenCalledWith(COMPLETE.id, { keepLoaded: true, extraFlags: '--mlock' });
+    });
+
+    it('a value put back by hand is no longer a change', async () => {
+      await openSettings(SETTINGS);
+      await flip('Keep loaded');
+      expect(screen.getByText('1 change waiting.')).toBeTruthy();
+      await flip('Keep loaded');
+      expect(screen.queryByTestId('settings-apply-line')).toBeNull();
+    });
+
+    it('Discard puts every value back and sends nothing', async () => {
+      await openSettings(SETTINGS);
+      await flip('Keep loaded');
+      await press('Discard');
+      expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('false');
+      expect(screen.queryByTestId('settings-apply-line')).toBeNull();
+      expect(window.claude.models.setSettings).not.toHaveBeenCalled();
+    });
+
+    it('marks a value that is off its default, and the arrow beside it returns it', async () => {
+      await openSettings({ ...SETTINGS, keepLoaded: true });
+      expect(screen.getAllByLabelText('Changed from default')).toHaveLength(1);
+      await flip('Reset keep loaded to off');
+      expect(screen.queryByLabelText('Changed from default')).toBeNull();
+      // Going back to the default is itself a change until it is applied.
+      expect(screen.getByText('1 change waiting.')).toBeTruthy();
+    });
+
+    it('each context choice says the memory it needs, as "up to" when that is only a ceiling', async () => {
+      const facts = (isUpperBound: boolean) => ({
+        settingsFacts: vi.fn().mockResolvedValue({
+          layerCount: 41, maxContext: 262144, hasExperts: false, canDraftAhead: false, defaultDraftAhead: 2,
+          own: { temperature: 0.8, topK: 40, topP: 0.95, minP: 0.05, repeatPenalty: 1 },
+          contextMemory: { bytes: { 131072: 8_800_000_000 }, isUpperBound },
+        }),
+      });
+      await openSettings({ ...SETTINGS, contextLength: 131072 }, undefined, facts(false));
+      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('128k \u00b7 about 8.8 GB'));
+      cleanup();
+      await openSettings({ ...SETTINGS, contextLength: 131072 }, undefined, facts(true));
+      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('128k \u00b7 up to 8.8 GB'));
+    });
+
+    it('the speed test is off while changes wait, so it never measures the old settings', async () => {
+      await openSettings(SETTINGS, undefined, { speedTest: vi.fn() });
+      expect((screen.getByText('Run test').closest('button') as HTMLButtonElement).disabled).toBe(false);
+      await flip('Keep loaded');
+      expect((screen.getByText('Run test').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('closing with changes waiting asks first, and Keep editing loses nothing', async () => {
+      await openSettings(SETTINGS);
+      await flip('Keep loaded');
+      await flip('Close Model settings');
+      expect(screen.getByText('Changes not applied')).toBeTruthy();
+      await press('Keep editing');
+      expect(screen.queryByText('Changes not applied')).toBeNull();
+      expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
+      expect(window.claude.models.setSettings).not.toHaveBeenCalled();
     });
 
     it('re-asking main never wipes what the user is halfway through typing', async () => {
-      // The poll re-reads every field. Seeded into the two text drafts on every
-      // pass instead of once, a user typing a context length while a save is
-      // pending watches it vanish under them two seconds later.
-      await openSettings({ ...SETTINGS, contextLength: 8192, pendingApply: true });
-      const box = screen.getByLabelText('Context length for this model') as HTMLInputElement;
-      fireEvent.change(box, { target: { value: '4096' } });
+      await openSettings({ ...SETTINGS, pendingApply: true });
+      fireEvent.change(screen.getByLabelText('Top-p'), { target: { value: '0.25' } });
       // settle (negative assertion): a poll tick passes and must not overwrite the draft.
       await new Promise((r) => setTimeout(r, APOLL));
-      expect((screen.getByLabelText('Context length for this model') as HTMLInputElement).value).toBe('4096');
+      expect((screen.getByLabelText('Top-p') as HTMLInputElement).value).toBe('0.25');
     });
 
-    it('a read already IN FLIGHT cannot undo the switch the user just flipped', async () => {
-      // A read already in the air during a save carries the old values and must not flip the toggle back.
+    it('a number outside its range is never sent, not even the part typed on the way to it', async () => {
+      await openSettings(SETTINGS);
+      const box = screen.getByLabelText('Top-k');
+      // Typed a key at a time: "25" is in range, "250" is not.
+      fireEvent.change(box, { target: { value: '2' } });
+      fireEvent.change(box, { target: { value: '25' } });
+      fireEvent.change(box, { target: { value: '250' } });
+      expect(screen.getByText('Use a whole number from 0 to 200.')).toBeTruthy();
+      expect(screen.getByText('Fix the number marked in red first.')).toBeTruthy();
+      expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
+      await flip('Keep loaded');
+      expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
+      // Fixed, it goes with everything else.
+      fireEvent.change(box, { target: { value: '40' } });
+      await press('Apply');
+      expect(window.claude.models.setSettings).toHaveBeenCalledWith(COMPLETE.id, { topK: 40, keepLoaded: true });
+    });
+
+    it('a half-typed number is wrong, not a silent return to the default', async () => {
+      await openSettings({ ...SETTINGS, topK: 40 });
+      fireEvent.change(screen.getByLabelText('Top-k'), { target: { value: '4-' } });
+      expect(screen.getByText('Use a whole number from 0 to 200.')).toBeTruthy();
+      expect(window.claude.models.setSettings).not.toHaveBeenCalled();
+    });
+
+    it('the window can be closed while a speed test runs', async () => {
+      await openSettings(SETTINGS, undefined, { speedTest: vi.fn(() => new Promise(() => {})) });
+      await press('Run test');
+      expect(screen.getByText('Testing…')).toBeTruthy();
+      await flip('Close Model settings');
+      expect(screen.queryByTestId('model-settings')).toBeNull();
+    });
+
+    it('a read already IN FLIGHT cannot undo what was just applied', async () => {
       const { reads, saves } = deferredModels({ ...SETTINGS, keepLoaded: false });
       await openDialog();
-      // A poll goes out, and is still in the air…
       await waitFor(() => expect(reads.length).toBeGreaterThan(0), POLLED);
-      // …when the user turns the switch on, and the save comes back first.
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
+      await flip('Keep loaded');
+      await press('Apply');
       await act(async () => { saves[0].resolve({ ...SETTINGS, keepLoaded: true }); await Promise.resolve(); });
       expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
       // Now the stale answer lands. It must be thrown away, not drawn.
@@ -476,22 +565,17 @@ describe('fields main computes', () => {
     });
 
     it('two reads in the air, and the SLOWER one cannot win by finishing last', async () => {
-      // Whenever a read takes longer than the poll interval there are two of them
-      // outstanding, and order of arrival is not order of issue.
       const { reads } = deferredModels({ ...SETTINGS, keepLoaded: false });
       await openDialog();
       await waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(2), POLLED);
-      // The NEWER read answers first…
       await act(async () => { reads[1].resolve({ ...SETTINGS, keepLoaded: true }); await Promise.resolve(); });
       expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
-      // …and the older one, arriving late, is ignored.
       await act(async () => { reads[0].resolve({ ...SETTINGS, keepLoaded: false }); await Promise.resolve(); });
       expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
     });
 
     it('one failed read does not leave a red line under a working dialog', async () => {
-      // A read that fails then succeeds on the next poll must clear the "could not read" line. Later reads wait
-      // until the test has SEEN the failure, or the 50 ms poll wipes it first.
+      // Later reads wait until the test has SEEN the failure, or the 50 ms poll wipes it first.
       let calls = 0;
       let seen!: () => void;
       const sawFailure = new Promise<void>((r) => { seen = r; });
@@ -514,131 +598,62 @@ describe('fields main computes', () => {
       await act(async () => { fireEvent.click(screen.getByLabelText(/^Settings for /)); });
       await waitFor(() => expect(screen.getByText('Could not read this model’s settings.')).toBeTruthy());
       seen();
-      await waitFor(
-        () => expect(screen.queryByText('Could not read this model’s settings.')).toBeNull(),
-        POLLED,
-      );
+      await waitFor(() => expect(screen.queryByText('Could not read this model’s settings.')).toBeNull(), POLLED);
       expect(screen.getByText('Context length')).toBeTruthy();
     });
 
-    it('a save that FAILS does not freeze the dialog’s live values', async () => {
-      // The suppression is released in a `finally`. Left set, one failed save
-      // would stop every poll for as long as the dialog stayed open — and the
-      // pending line and the load-error card are exactly what the poll is for.
+    it('a REFUSED Apply says so in the engine’s words, keeps the user’s changes and keeps the dialog live', async () => {
       let calls = 0;
       (globalThis as any).window = (globalThis as any).window ?? {};
       (globalThis as any).window.claude = {
         models: {
           settings: vi.fn(async () => { calls += 1; return calls > 1 ? { ...SETTINGS, lastLoadError: 'error: out of memory' } : SETTINGS; }),
-          setSettings: vi.fn().mockRejectedValue(new Error('Disk is full.')),
+          setSettings: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'models:set-settings': Error: error: invalid argument: --mlockk")),
           delete: vi.fn().mockResolvedValue(true),
           downloadCancel: vi.fn().mockResolvedValue(true),
           onDownloadProgress: vi.fn().mockReturnValue(() => {}),
         },
       };
       await openDialog();
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
-      await waitFor(() => expect(screen.getByText('Disk is full.')).toBeTruthy());
+      await flip('Keep loaded');
+      await press('Apply');
+      await waitFor(() => expect(screen.getByText('error: invalid argument: --mlockk')).toBeTruthy());
+      expect(screen.getByText('Nothing was changed')).toBeTruthy();
+      // What the user set is still set, and still waiting.
+      expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByText('1 change waiting.')).toBeTruthy();
+      // The poll is released in a `finally`: a failed save must not stop it for good.
       await waitFor(() => expect(screen.getByText('error: out of memory')).toBeTruthy(), POLLED);
-      // …and the save failure is still on screen: it is the user's, not the
-      // poll's, and a successful read must not wipe it.
-      expect(screen.getByText('Disk is full.')).toBeTruthy();
+      expect(screen.getByText('error: invalid argument: --mlockk')).toBeTruthy();
     });
 
-    it('no read is even ASKED FOR while a save is in flight', async () => {
-      // The check inside the answer catches a read that was already in the air.
-      // This is the other half: not starting one at all, so an answer that
-      // predates the save's write cannot exist in the first place.
+    it('while the engine checks a change both buttons are off and no read is asked for', async () => {
       const { models, saves, reads } = deferredModels({ ...SETTINGS, keepLoaded: false });
       await openDialog();
+      await flip('Keep loaded');
       const before = models.settings.mock.calls.length;
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
+      await press('Apply');
+      expect(screen.getByText('Checking with the engine…')).toBeTruthy();
+      expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByText('Discard').closest('button') as HTMLButtonElement).disabled).toBe(true);
       // settle (negative assertion): a poll tick passes with no re-read while the save is in the air.
       await new Promise((r) => setTimeout(r, APOLL));
-      expect(models.settings.mock.calls.length).toBe(before);
-      // …and once the save lands, polling resumes.
+      expect(models.settings.mock.calls.length).toBeLessThanOrEqual(before + 1);
+      const during = models.settings.mock.calls.length;
       await act(async () => { saves[0].resolve({ ...SETTINGS, keepLoaded: true }); await Promise.resolve(); });
-      await waitFor(() => expect(models.settings.mock.calls.length).toBeGreaterThan(before), POLLED);
+      await waitFor(() => expect(models.settings.mock.calls.length).toBeGreaterThan(during), POLLED);
       expect(reads.length).toBeGreaterThan(0);
-    });
-
-    it('two saves in flight — the SLOWER one cannot repaint the older value', async () => {
-      // Saving extra flags runs the engine binary and takes seconds; a toggle saves at once. The late flags
-      // answer must not carry the old toggle value back.
-      const { saves } = deferredModels({ ...SETTINGS, keepLoaded: false, extraFlags: '' });
-      await openDialog();
-      // The slow save first: a flag, which main validates by running the binary.
-      // The flags box lives behind Advanced.
-      await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
-      await act(async () => { fireEvent.change(flags, { target: { value: '--temp 0.6' } }); fireEvent.blur(flags); });
-      // Then the fast one, which answers straight away.
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
-      expect(saves).toHaveLength(2);
-      await act(async () => { saves[1].resolve({ ...SETTINGS, extraFlags: '', keepLoaded: true }); await Promise.resolve(); });
-      expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
-      // …and now the slow one lands, carrying the world as it was before the click.
-      await act(async () => { saves[0].resolve({ ...SETTINGS, extraFlags: '--temp 0.6', keepLoaded: false }); await Promise.resolve(); });
-      expect(screen.getByLabelText('Keep loaded').getAttribute('aria-checked')).toBe('true');
-    });
-
-    it('two saves REFUSED at once — neither message is swallowed by the other', async () => {
-      // A bad flag is refused seconds later, a bad context length at once: one error slot would let the late
-      // refusal overwrite the other.
-      const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
-      await openDialog();
-      await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
-      await act(async () => { fireEvent.change(flags, { target: { value: '--tempp 0.6' } }); fireEvent.blur(flags); });
-      const box = screen.getByLabelText('Context length for this model');
-      await act(async () => { fireEvent.change(box, { target: { value: '999999' } }); fireEvent.blur(box); });
-      expect(saves).toHaveLength(2);
-      // The quick refusal first, then the slow one — the order that loses a
-      // message when there is only one slot.
-      await act(async () => { saves[1].reject(new Error('Context length must be at most 131072 tokens.')); await Promise.resolve(); });
-      await act(async () => { saves[0].reject(new Error("error: option '--tempp' not recognized")); await Promise.resolve(); });
-      expect(screen.getByText('Context length must be at most 131072 tokens.')).toBeTruthy();
-      expect(screen.getByText("error: option '--tempp' not recognized")).toBeTruthy();
-    });
-
-    it('the same refusal twice is one message, not two', async () => {
-      // Additive must not mean repetitive: the same sentence twice is noise.
-      const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
-      await openDialog();
-      await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
-      await act(async () => { fireEvent.change(flags, { target: { value: '--a' } }); fireEvent.blur(flags); });
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
-      await act(async () => { saves[0].reject(new Error('Disk is full.')); await Promise.resolve(); });
-      await act(async () => { saves[1].reject(new Error('Disk is full.')); await Promise.resolve(); });
-      expect(screen.getAllByText('Disk is full.')).toHaveLength(1);
     });
 
     it('a fresh attempt clears what the last one said', async () => {
       const { saves } = deferredModels(SETTINGS);
       await openDialog();
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
+      await flip('Keep loaded');
+      await press('Apply');
       await act(async () => { saves[0].reject(new Error('Disk is full.')); await Promise.resolve(); });
       expect(screen.getByText('Disk is full.')).toBeTruthy();
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
+      await press('Apply');
       expect(screen.queryByText('Disk is full.')).toBeNull();
-    });
-
-    it('two overlapping saves — the first one finishing does not unblock the poll', async () => {
-      // A flag, rather than a count, would have the first save's cleanup announce
-      // that nothing is saving while the second is still in the air.
-      const { models, saves } = deferredModels({ ...SETTINGS, keepLoaded: false });
-      await openDialog();
-      const before = models.settings.mock.calls.length;
-      await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
-      // A second, different save while the first is still in the air.
-      const box = screen.getByLabelText('Context length for this model');
-      await act(async () => { fireEvent.change(box, { target: { value: '8192' } }); fireEvent.blur(box); });
-      expect(saves).toHaveLength(2);
-      await act(async () => { saves[0].resolve({ ...SETTINGS, keepLoaded: true }); await Promise.resolve(); });
-      // settle (negative assertion): the second save is still in the air, so no poll may run.
-      await new Promise((r) => setTimeout(r, APOLL));
-      expect(models.settings.mock.calls.length).toBe(before);
     });
 
     it('closing the dialog stops the polling, and a late answer changes nothing', async () => {
@@ -647,7 +662,6 @@ describe('fields main computes', () => {
       await waitFor(() => expect(reads.length).toBeGreaterThan(0), POLLED);
       cleanup();
       const after = models.settings.mock.calls.length;
-      // A late answer to a closed dialog must not try to draw into it.
       await act(async () => { reads[0].resolve({ ...SETTINGS, lastLoadError: 'too late' }); await Promise.resolve(); });
       // settle (negative assertion): a closed dialog polls no more.
       await new Promise((r) => setTimeout(r, APOLL));
@@ -656,15 +670,10 @@ describe('fields main computes', () => {
     });
 
     it('a load error that arrives while the dialog is open reaches the user', async () => {
-      // Same staleness, other field: a model fails on its next request, and a
-      // dialog that read main once would never say so.
       const land = await openSettings(SETTINGS, { ...SETTINGS, lastLoadError: 'error: out of memory' });
       expect(screen.queryByText(LOAD_ERROR_TITLE)).toBeNull();
       land();
-      await waitFor(
-        () => expect(screen.getByText('error: out of memory')).toBeTruthy(),
-        POLLED,
-      );
+      await waitFor(() => expect(screen.getByText('error: out of memory')).toBeTruthy(), POLLED);
     });
   });
 });

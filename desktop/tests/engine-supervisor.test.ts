@@ -865,7 +865,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
   it('re-reads config at EVERY spawn: a switch flipped between runs reaches the second command line', async () => {
     mockSpawn.mockImplementation(() => makeFakeChild());
     // readConfig builds a FRESH object per call, or a supervisor that cached one would pass.
-    let onDisk = { contextSize: 32768, speed: { speculative: true, compressCache: true } };
+    let onDisk = { contextSize: 32768, speed: { speculative: true, compress: 'half' } };
     sup = makeSupervisor(healthAfter(0), {
       readConfig: () => ({
         cacheDir: 'C:/fake/cache',
@@ -877,7 +877,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     expect(spawnArgs(0)).toEqual([...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0', '--models-preset', PRESET_PATH]);
 
     await sup.stop();
-    onDisk = { contextSize: 8192, speed: { speculative: false, compressCache: true } };
+    onDisk = { contextSize: 8192, speed: { speculative: false, compress: 'half' } };
     await sup.ensureRunning();
     // The whole point: the second spawn is built from the file as it is NOW.
     expect(spawnArgs(1)).toEqual([...BASE_ARGS, '--cache-type-k', 'q8_0', '--models-preset', PRESET_PATH]);
@@ -887,14 +887,14 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
 
   it('speed switches OFF drop both flags — and nothing else', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
-    sup = makeSupervisor(healthAfter(0), { speed: { speculative: false, compressCache: false } });
+    sup = makeSupervisor(healthAfter(0), { speed: { speculative: false, compress: 'off' } });
     await sup.ensureRunning();
     expect(spawnArgs()).toEqual([...BASE_ARGS, '--models-preset', PRESET_PATH]);
   });
 
   it('the two speed switches are independent: compress-cache off keeps --spec-default', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
-    sup = makeSupervisor(healthAfter(0), { speed: { speculative: true, compressCache: false } });
+    sup = makeSupervisor(healthAfter(0), { speed: { speculative: true, compress: 'off' } });
     await sup.ensureRunning();
     expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--models-preset', PRESET_PATH]);
   });

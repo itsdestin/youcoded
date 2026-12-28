@@ -6,8 +6,8 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { EventEmitter } from 'events';
-import type { EngineModel, EngineModelState, EngineRunState } from '../../shared/engine-types';
-import type { ModelSettings } from '../../shared/model-manager-types';
+import type { EngineModel, EngineModelState, EngineRunState, EngineSpeedSettings } from '../../shared/engine-types';
+import type { ModelSettings, ReplySettings } from '../../shared/model-manager-types';
 import { scanGgufCache, scanGgufCacheAsync } from './cache-scan';
 import { isFollowerPart } from '../../shared/gguf-split';
 import { renderPresetFile, writePresetFile, type ExternalPresetModel } from './model-presets';
@@ -19,8 +19,10 @@ export interface EngineSpawnConfig {
   cacheDir: string;  // --models-dir, also exported as LLAMA_CACHE
   contextSize: number;  // preset `[*] ctx-size` (a model may override)
   sleepIdleSeconds?: number;  // preset `[*] sleep-idle-seconds`; default 900
-  /** Speed switches. Speculative is on unless false; cache compression is on only when true. */
-  speed?: { speculative?: boolean; compressCache?: boolean };
+  /** Every-model settings; an absent one is the engine's own (speculative is on unless false). */
+  speed?: Partial<EngineSpeedSettings>;
+  /** Maker reply values per model id, written where the user has set nothing. */
+  makerSampling?: ReadonlyMap<string, Partial<ReplySettings>>;
   /** Models whose file carries MTP heads (their preset section turns MTP on). Absent = none known. */
   mtpModelIds?: readonly string[];
   /** Per-model preset sections. The key is a FILENAME, so read it only with an own-property check. */
@@ -151,7 +153,22 @@ export async function findModelChildRss(
 const MODELS_MAX = 2;
 // Per-model idle sleep frees memory (status 'sleeping'); the next request wakes it. Finer than the engine-wide
 // idle stop (idleMs). Exported so the preset's `[*]` and the no-preset command line share one value.
-export const SLEEP_IDLE_SECONDS = 900;
+const SLEEP_IDLE_SECONDS = 900;
+/** The command-line options the every-model settings control; the save-time check runs the same list. */
+export function speedArgs(speed: Partial<EngineSpeedSettings>): string[] {
+  return [
+    // Draft-free speculative decoding (measured b10665: a file rewrite 16 → 104 tok/s, novel prose unchanged).
+    // Router children inherit it. See docs/engine-dependencies.md.
+    ...(speed.speculative !== false ? ['--spec-default'] : []),
+    // 8-bit cache. V only for 'both': a quantized V cache is FATAL when flash attention resolves off.
+    ...(speed.compress === 'half' || speed.compress === 'both' ? ['--cache-type-k', 'q8_0'] : []),
+    ...(speed.compress === 'both' ? ['--cache-type-v', 'q8_0'] : []),
+    // An explicit slot count turns the shared pool OFF, giving each reply context / N: `--kv-unified` keeps it.
+    ...(speed.parallel ? ['--parallel', String(speed.parallel), '--kv-unified'] : []),
+    ...(speed.threads ? ['--threads', String(speed.threads)] : []),
+    ...(speed.device ? ['--device', speed.device] : []),
+  ];
+}
 // Crash strike-out: this many crashes in the window → 'error' until the user presses Restart.
 const STRIKE_LIMIT = 3;
 const STRIKE_WINDOW_MS = 5 * 60_000;
@@ -471,6 +488,9 @@ export class EngineSupervisor extends EventEmitter {
   /** A bad key in ANY preset section stops the whole engine, so: retry without the section the engine names, and
    *  if that also fails boot with no preset (it names only the first bad one; an engine bump can break several).
    *  Per-model settings are lost for that run, reported by presetInForce(). */
+  /** Set once the engine refused the chosen graphics chip, for this supervisor's life. */
+  private omitDevice = false;
+
   private async start(): Promise<string> {
     try {
       return await this.attemptStart({});
@@ -478,6 +498,11 @@ export class EngineSupervisor extends EventEmitter {
       // WHY: a stop during startup is not a bad-preset failure; never retry into a new spawn.
       if (this.stopRequestedDuringStart || this.intentionalShutdown) throw err;
       const output = this.lastStartupOutput;
+      // A chosen graphics chip that is gone (unplugged) stops the engine: start on the engine's own choice.
+      if (!this.omitDevice && /invalid device/i.test(output)) {
+        this.omitDevice = true;
+        return this.start();
+      }
       const rejected = rejectedPresetModel(output);
       if (rejected !== null && this.presetSections.has(rejected)) {
         // The model has no router row to fail on, so this is where its `lastLoadError` comes from.
@@ -552,12 +577,7 @@ export class EngineSupervisor extends EventEmitter {
         // Without this, any new request clears idle slots into a RAM copy that hybrid Qwen3.5/3.8 never restore
         // (measured b10665: 35.6 s re-read vs 0.8 s). Idle slots are purged only when memory is needed. See slot-pins.ts.
         '--no-cache-idle-slots',
-        // Draft-free speculative decoding (measured b10665: a file rewrite 16 → 104 tok/s, novel prose unchanged).
-        // Router children inherit it. See docs/engine-dependencies.md.
-        ...(speed.speculative !== false ? ['--spec-default'] : []),
-        // 8-bit cache: half the K memory but slower on b13146, so opt-in. K ONLY: a quantized V cache is FATAL
-        // when flash attention ('auto') resolves off, e.g. CPU fallback or an unsupported GPU.
-        ...(speed.compressCache === true ? ['--cache-type-k', 'q8_0'] : []),
+        ...speedArgs(this.omitDevice ? { ...speed, device: null } : speed),
         // Context and auto-sleep live in the preset's `[*]`: command-line args OVERRIDE every preset. They are
         // passed here only on a boot with no usable preset.
         ...(presetPath !== null
@@ -672,6 +692,8 @@ export class EngineSupervisor extends EventEmitter {
       const contents = renderPresetFile({
         contextSize: cfg.contextSize,
         sleepIdleSeconds: cfg.sleepIdleSeconds ?? SLEEP_IDLE_SECONDS,
+        chunk: cfg.speed?.chunk,
+        makerSampling: cfg.makerSampling,
         modelIds,
         settings: cfg.models ?? null,
         mtpModelIds: new Set(cfg.mtpModelIds ?? []),
@@ -847,13 +869,17 @@ export class EngineSupervisor extends EventEmitter {
 
   private armIdleTimer(): void {
     this.disarmIdleTimer();
-    const idleMs = this.opts.idleMs ?? 25 * 60_000;
     const checkMs = this.opts.idleCheckMs ?? 60_000;
     this.idleTimer = setInterval(() => {
       if (this.state !== 'running') return;
       if (this.inFlight > 0) return;  // never stop mid-stream
       // This stops the WHOLE engine, which would drop a "keep loaded" model.
       if (this.hasKeepLoadedResident()) return;
+      // The whole-engine stop must not undercut the sleep time the user chose.
+      let sleep = SLEEP_IDLE_SECONDS;
+      try { sleep = this.config().sleepIdleSeconds ?? SLEEP_IDLE_SECONDS; } catch { /* unreadable: the default */ } // benign: the idle timer only needs a sleep time
+      if (sleep < 0 && this.lastPolledModels?.some((m) => m.state === 'loaded')) return;
+      const idleMs = this.opts.idleMs ?? Math.max(25 * 60_000, (sleep + 600) * 1000);
       if (Date.now() - this.lastActivity < idleMs) return;
       // Transparent: the next send's ensureRunning restarts it.
       void this.stop();
@@ -1239,6 +1265,13 @@ export class EngineSupervisor extends EventEmitter {
       });
     } catch { /* best-effort */ }
     this.nudgeModelPoll();
+  }
+
+  /** Resident memory of the process serving `modelId`; undefined where it cannot be read (not Linux). */
+  async modelMemoryBytes(modelId: string): Promise<number | undefined> {
+    if (!this.opts.procFs && process.platform !== 'linux') return undefined;
+    const hit = await findModelChildRss(modelId, this.child?.pid ?? undefined, undefined, this.opts.procFs ?? realProcFs);
+    return hit?.bytes;
   }
 
   /** Recent engine output, for explaining a failed model load (load-failure.ts). */

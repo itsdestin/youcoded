@@ -72,7 +72,8 @@ describe('remote-shim — rejecting failures', () => {
     const engineEntries = read('../src/main/ipc/engine.ts') + read('../src/main/ipc/models.ts') + read('../src/main/ipc/claude-code.ts');
     for (const [c, constant] of [['claude-code:install', 'CLAUDE_CODE_INSTALL'], ['engine:run-in-terminal', 'ENGINE_RUN_IN_TERMINAL'],
       ['engine:set-config', 'ENGINE_SET_CONFIG'], ['engine:prereqs', 'ENGINE_PREREQS'], ['models:settings', 'MODELS_SETTINGS'],
-      ['models:set-settings', 'MODELS_SET_SETTINGS'], ['models:add-vision', 'MODELS_ADD_VISION'],
+      ['models:set-settings', 'MODELS_SET_SETTINGS'], ['models:undo-last-change', 'MODELS_UNDO_LAST_CHANGE'],
+      ['models:speed-test', 'MODELS_SPEED_TEST'], ['models:add-vision', 'MODELS_ADD_VISION'],
       ['models:add-folder', 'MODELS_ADD_FOLDER'], ['models:remove-folder', 'MODELS_REMOVE_FOLDER'],
       ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER']])
       if (engineEntries.includes(`name: IPC.${constant},`)) out.add(c);
@@ -130,6 +131,9 @@ describe('remote-shim — rejecting failures', () => {
         'models:set-download-folder',
         'models:set-settings',
         'models:settings',
+        // A refused speed test or undo must not read as stored settings.
+        'models:speed-test',
+        'models:undo-last-change',
         'native:get-context-preferences',
         'native:get-step-guard',
         'native:set-context-preferences',

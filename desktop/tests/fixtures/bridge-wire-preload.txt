@@ -347,6 +347,7 @@ engine.setConfig#2 | invoke engine:set-config {"sessionId":"s","id":"i","toEnd":
 engine.setContext#0 | invoke engine:set-context {"contextSize":"<undefined>"} | = | = | =
 engine.setContext#1 | invoke engine:set-context {"contextSize":"s0"} | = | = | =
 engine.setContext#2 | invoke engine:set-context {"contextSize":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+engine.settingsFacts | invoke engine:settings-facts  | = | = | =
 engine.status | invoke engine:status  | = | = | =
 fireRemoteAttentionChanged#0 | send remote:attention-changed "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 fireRemoteAttentionChanged#1 | send remote:attention-changed "s0" | "<undefined>" | "<undefined>" | "<undefined>"
@@ -561,6 +562,15 @@ models.setSettings#2 | invoke models:set-settings {"modelId":{"sessionId":"s","i
 models.settings#0 | invoke models:settings {"modelId":"<undefined>"} | = | = | =
 models.settings#1 | invoke models:settings {"modelId":"s0"} | = | = | =
 models.settings#2 | invoke models:settings {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+models.settingsFacts#0 | invoke models:settings-facts {"modelId":"<undefined>"} | = | = | =
+models.settingsFacts#1 | invoke models:settings-facts {"modelId":"s0"} | = | = | =
+models.settingsFacts#2 | invoke models:settings-facts {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+models.speedTest#0 | invoke models:speed-test {"modelId":"<undefined>"} | = | = | =
+models.speedTest#1 | invoke models:speed-test {"modelId":"s0"} | = | = | =
+models.speedTest#2 | invoke models:speed-test {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+models.undoLastChange#0 | invoke models:undo-last-change {"modelId":"<undefined>"} | = | = | =
+models.undoLastChange#1 | invoke models:undo-last-change {"modelId":"s0"} | = | = | =
+models.undoLastChange#2 | invoke models:undo-last-change {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 modes.get | invoke modes:get  | = | = | =
 modes.set#0 | invoke modes:set  | = | = | =
 modes.set#1 | invoke modes:set "s0" | = | = | =

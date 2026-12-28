@@ -744,6 +744,8 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   'engine:prereqs',
   // A refused setting must reach the dialog's error line.
   'models:settings', 'models:set-settings', 'models:add-vision',
+  // A refused undo or speed test must reach the screen as an error, not as settings.
+  'models:undo-last-change', 'models:speed-test',
   // Folder writes answer {ok:false} on a phone.
   'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',

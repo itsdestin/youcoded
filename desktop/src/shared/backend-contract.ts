@@ -568,6 +568,8 @@ export const IPC = {
   ENGINE_RUN_IN_TERMINAL: 'engine:run-in-terminal',
   // What a faster engine build needs installed first (Linux ROCm).
   ENGINE_PREREQS: 'engine:prereqs',
+  // Graphics chips, cores and this computer's name, for the every-model settings window.
+  ENGINE_SETTINGS_FACTS: 'engine:settings-facts',
   MODELS_CURATED: 'models:curated',
   MODELS_SEARCH: 'models:search',
   MODELS_QUANTS: 'models:quants',
@@ -582,6 +584,10 @@ export const IPC = {
   MODELS_SETTINGS: 'models:settings',
   // The patch is ModelSettingsWrite. `dismissMemoryWarning` is a signal, not a value: only main can resolve the effective context length.
   MODELS_SET_SETTINGS: 'models:set-settings',
+  // What one model's file can do (read); put back what the last save replaced; one fixed timed task (both write).
+  MODELS_SETTINGS_FACTS: 'models:settings-facts',
+  MODELS_UNDO_LAST_CHANGE: 'models:undo-last-change',
+  MODELS_SPEED_TEST: 'models:speed-test',
   // Fetch a local model's vision projector → { downloadId }; progress on models:download-progress.
   MODELS_ADD_VISION: 'models:add-vision',
   // Extra model folders. `models:folders` is a read; the writes are the computer's alone (a phone cannot reach its drives).
@@ -1403,6 +1409,8 @@ interface ClaudeApi {
     models: () => Promise<import('./engine-types').EngineModel[]>;
     /** What a faster backend needs before it can be installed (Linux ROCm). */
     prereqs: (backend: string) => Promise<import('./engine-types').EnginePrereqs>;
+    /** What the every-model settings window needs to know about the computer. */
+    settingsFacts: () => Promise<import('./engine-types').EngineSettingsFacts | null>;
     /** Opens a plain shell and TYPES an install command without running it; resolves with the new session. */
     runInTerminal: (command: string) => Promise<{ sessionId: string }>;
   };
@@ -1439,6 +1447,12 @@ interface ClaudeApi {
       modelId: string,
       patch: import('./model-manager-types').ModelSettingsWrite,
     ) => Promise<import('./model-manager-types').StoredModelSettings>;
+    /** What one model's file allows, and the reply values in force when a setting is left alone. */
+    settingsFacts: (modelId: string) => Promise<import('./model-manager-types').ModelSettingsFacts | null>;
+    /** Puts back what the last save replaced. */
+    undoLastChange: (modelId: string) => Promise<import('./model-manager-types').StoredModelSettings | null>;
+    /** One fixed task, timed; the result is stored with the settings. */
+    speedTest: (modelId: string) => Promise<import('./model-manager-types').StoredModelSettings | null>;
     /** Fetch a local model's vision projector and move both into a folder. */
     addVision: (modelId: string) => Promise<{ downloadId: string }>;
     /** The folders models are read from, own folder first. `probe`: cheap re-check (scans only if a folder root changed). */

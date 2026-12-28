@@ -5,6 +5,7 @@
 // `contextBytesIsUpperBound` is set whenever anything is not fully understood.
 import * as fs from 'fs';
 import * as path from 'path';
+import type { ReplySettings } from '../../shared/model-manager-types';
 
 const MAGIC = 'GGUF';
 // v2 and v3 lay out metadata identically (v1 used 32-bit lengths).
@@ -58,6 +59,12 @@ const WANTED = new Set([
   'ssm.state_size',
   'ssm.inner_size',
   'ssm.group_count',
+]);
+
+/** The reply values a model file may recommend (llama.cpp reads the same keys, common.cpp). */
+const SAMPLING_KEYS: ReadonlyMap<string, keyof ReplySettings> = new Map<string, keyof ReplySettings>([
+  ['general.sampling.temp', 'temperature'], ['general.sampling.top_k', 'topK'], ['general.sampling.top_p', 'topP'],
+  ['general.sampling.min_p', 'minP'], ['general.sampling.penalty_repeat', 'repeatPenalty'],
 ]);
 
 /** `set_swa_pattern` dense_first architectures (llama.cpp src/models). Pinned in
@@ -130,6 +137,8 @@ export interface GgufHeader {
   ssmInnerSize: number | null;
   ssmGroupCount: number | null;
   expertCount: number | null;
+  /** The file's own recommended reply values; absent when it carries none. */
+  sampling?: Partial<ReplySettings>;
   /** true = slides; from the bool array, else period + dense-first. null = unknown. */
   slidingLayers: boolean[] | null;
   /** Present the figure as "up to". */
@@ -292,8 +301,11 @@ export function parseGgufHeader(buf: Buffer): GgufParseResult {
       if (isArchKey) sawArchKey = true;
       else if (sawArchKey) archRunEnded = true;
       const suffix = isArchKey ? key.slice(prefix.length) : '';
+      const reply = SAMPLING_KEYS.get(key);
       const keep = isArchKey && WANTED.has(suffix);
-      const v = cur.value(type, keep);
+      const v = cur.value(type, keep || reply !== undefined);
+      // float32 reads back as 0.949999988…: four places is what the file meant.
+      if (reply && typeof v === 'number' && Number.isFinite(v)) (h.sampling ??= {})[reply] = Math.round(v * 1e4) / 1e4;
       if (keep && v !== null) raw.set(suffix, v);
       if (isArchKey) archKeysEnd = cur.offset;
     }
@@ -536,8 +548,8 @@ export async function fetchRemoteGgufHeader(url: string, fetchImpl: FetchLike = 
 // ---------------------------------------------------------------------------
 
 const CACHE_FILE = 'gguf-headers-cache.json';
-// Bump when header fields change (v2 added expertCount).
-const CACHE_VERSION = 2;
+// Bump when header fields change (v3 added sampling).
+const CACHE_VERSION = 3;
 
 interface CacheEntry { stamp: string; header: GgufHeader }
 interface CacheFile { version: number; entries: Record<string, CacheEntry> }

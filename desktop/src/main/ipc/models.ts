@@ -20,6 +20,9 @@ export const modelsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MODELS_SETTINGS, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.engineManager.modelSettings(modelId) : null }),
   // Rejections THROW with the reason the dialog shows. The engine is left alone until the reply ends.
   defineChannel({ name: IPC.MODELS_SET_SETTINGS, kind: 'handle', handler: ({ modelId, patch }, ctx) => ctx.runtime ? ctx.runtime.engineManager.setModelSettings(modelId, patch ?? {}) : null }),
+  defineChannel({ name: IPC.MODELS_SETTINGS_FACTS, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.engineManager.modelSettingsFacts(modelId) : null }),
+  defineChannel({ name: IPC.MODELS_UNDO_LAST_CHANGE, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.engineManager.undoLastChange(modelId) : null }),
+  defineChannel({ name: IPC.MODELS_SPEED_TEST, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.engineManager.speedTest(modelId) : null }),
   defineChannel({ name: IPC.MODELS_FOLDERS, kind: 'handle', handler: (p, ctx) => ctx.runtime ? ctx.runtime.modelManager.modelFolders({ probe: !!(p && (p as { probe?: boolean }).probe) }) : [] }),
   defineChannel({ name: IPC.MODELS_ADD_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.addFolder(path) : [] }),
   defineChannel({ name: IPC.MODELS_REMOVE_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.removeFolder(path) : [] }),

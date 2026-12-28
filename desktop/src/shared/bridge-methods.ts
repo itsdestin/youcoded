@@ -1,6 +1,7 @@
 // The window.claude requests that are the same on every screen, written once. preload.ts (the computer) and
 // remote-shim.ts (phone and browser) each hand in how a request travels and add the members where they differ.
 // Runtime imports must stay tiny: this file is compiled into the sandboxed preload.
+import type { EngineSpeedSettings } from './engine-types';
 import type { ChannelTypes } from './backend-contract';
 import { COMPACT_CONTROL_TIMEOUT_MS } from './claude-control-types';
 import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
@@ -398,13 +399,14 @@ export function bridgeMethods(wire: BridgeWire) {
       // Alias for setConfig({contextSize}).
       setContext: (contextSize: number): Promise<unknown> => call('engine:set-context', { contextSize }),
       // Saves at once; reaches the engine after the reply now streaming.
-      setConfig: (patch: { contextSize?: number; speed?: { speculative?: boolean; compressCache?: boolean } }): Promise<unknown> => call('engine:set-config', patch),
+      setConfig: (patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> }): Promise<unknown> => call('engine:set-config', patch),
       // Opens a shell on the computer and types `command` without running it; the returned session is then selected.
       runInTerminal: (command: string): Promise<{ sessionId: string }> => call('engine:run-in-terminal', { command }),
       // What a faster engine build needs first (Linux ROCm). The object payload matches remote-server's read.
       prereqs: (backend: string): Promise<unknown> => call('engine:prereqs', { backend }),
       // Live per-model residency.
       models: (): Promise<unknown> => call('engine:models'),
+      settingsFacts: () => call('engine:settings-facts'),
     },
     models: {
       curated: () => call('models:curated'),
@@ -420,6 +422,10 @@ export function bridgeMethods(wire: BridgeWire) {
       settings: (modelId: string) => call('models:settings', { modelId }),
       // `dismissMemoryWarning` is a signal, not a value: main works out the context length to remember it against.
       setSettings: (modelId: Req<'models:set-settings'>['modelId'], patch: Req<'models:set-settings'>['patch']) => call('models:set-settings', { modelId, patch }),
+      settingsFacts: (modelId: string) => call('models:settings-facts', { modelId }),
+      undoLastChange: (modelId: string) => call('models:undo-last-change', { modelId }),
+      // Answers when the run has finished, which can include loading the model.
+      speedTest: (modelId: string) => call('models:speed-test', { modelId }, { timeoutMs: 11 * 60_000 }),
       // Fetch the vision file and move the model into a folder of its own; progress rides the download stream.
       addVision: (modelId: string) => call('models:add-vision', { modelId }),
       // Model folders outside the app's own.

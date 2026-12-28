@@ -51,7 +51,7 @@ describe('ModelManager — the memory estimate uses the cache the engine really 
       const userData = path.join(root, 'userData');
       const engine = new EngineManager(home, userData, 9999);
       const mm = new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null });
-      const spawnsCompressed = (engine as any).spawnConfig().speed?.compressCache === true;
+      const spawnsCompressed = (engine as any).spawnConfig().speed?.compress === 'half';
       expect((mm as any).cacheTypes().k).toBe(spawnsCompressed ? 'q8_0' : 'f16');
       expect(spawnsCompressed).toBe(stored === true);
     });

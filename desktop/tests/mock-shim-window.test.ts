@@ -133,12 +133,14 @@ describe('engine states', () => {
   afterEach(() => { vi.useRealTimers(); window.history.replaceState({}, '', '/'); });
 
   describe('the workbench can show every local-engine state T23 draws', () => {
-    it('a model that FAILED TO LOAD, so the red card in its settings is reviewable', async () => {
-      const settings = await shimFor('/').models.settings('Qwen3.5-9B-Q8_0');
-      expect(settings.lastLoadError).toBeTruthy();
-      // A real llama-server line, not invented prose: the dialog quotes whatever
-      // it is handed, so reviewing that card against a paraphrase reviews nothing.
-      expect(settings.lastLoadError).toContain('not recognized in preset');
+    it('a model that STOPPED LOADING after a change, so the red box and its Undo are reviewable', async () => {
+      const settings = await shimFor('/?localSettings=failed').models.settings('Qwen3.5-9B-Q8_0');
+      // The engine's own line, not invented prose: the dialog quotes whatever it is handed.
+      expect(settings.lastLoadError).toContain('ErrorOutOfDeviceMemory');
+      expect(settings.lastChange.before).toEqual({ gpuLayers: 'auto' });
+      const undone = await shimFor('/?localSettings=failed').models.undoLastChange('Qwen3.5-9B-Q8_0');
+      expect(undone.gpuLayers).toBe('auto');
+      expect(undone.lastLoadError).toBeUndefined();
     });
 
     it('a size whose context memory is only a CEILING, so "up to" is reviewable', async () => {

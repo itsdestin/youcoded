@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';
+import { DEFAULT_ENGINE_SPEED } from '../src/shared/engine-types';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -13,7 +14,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const RUNNING = {
   installed: true, installedVersion: 'b10665', pinnedVersion: 'b10665',
   backend: 'vulkan', state: 'running' as const, cacheDir: '/cache', contextSize: 32768,
-  speed: { speculative: true, compressCache: true },
+  speed: { ...DEFAULT_ENGINE_SPEED },
 };
 
 function mountEngine(status: Record<string, unknown>) {
@@ -32,11 +33,25 @@ function mountEngine(status: Record<string, unknown>) {
   };
 }
 
-/** Render the card with its details and open Advanced, where the settings live. */
-async function renderAdvanced(status: Record<string, unknown>) {
+const DETAILS = 'Engine settings';
+
+/** Render the card with its details. */
+async function renderCard(status: Record<string, unknown>) {
   mountEngine(status);
   render(<EngineCard showDetails />);
-  await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(DETAILS)).toBeTruthy());
+}
+
+/** Open the settings window from the card. */
+async function openWindow(status: Record<string, unknown>) {
+  await renderCard(status);
+  await act(async () => { fireEvent.click(screen.getByText('Settings')); });
+  await waitFor(() => expect(screen.getByTestId('engine-settings')).toBeTruthy());
+}
+
+/** …and its Advanced fold, where speed, memory and the optional engine builds live. */
+async function renderAdvanced(status: Record<string, unknown>) {
+  await openWindow(status);
   await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
   await waitFor(() => expect(screen.getByTestId('engine-advanced')).toBeTruthy());
 }
@@ -94,13 +109,13 @@ describe('the engine card', () => {
     await waitFor(() => expect(screen.getByText(NOT_IN_FORCE)).toBeTruthy());
     expect(screen.getByText(OS_ERROR)).toBeTruthy();
     // …and the details really are collapsed, so this is not a false pass.
-    expect(screen.queryByText('Advanced')).toBeNull();
+    expect(screen.queryByText(DETAILS)).toBeNull();
   });
 
   it('T7: says nothing when those settings ARE in force', async () => {
     mountEngine({ ...RUNNING, modelSettingsInForce: true });
     render(<EngineCard showDetails />);
-    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(DETAILS)).toBeTruthy());
     expect(screen.queryByText(NOT_IN_FORCE)).toBeNull();
   });
 
@@ -108,7 +123,7 @@ describe('the engine card', () => {
     // `undefined` is not `false`.
     mountEngine({ ...RUNNING, state: 'stopped' as const });
     render(<EngineCard showDetails />);
-    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(DETAILS)).toBeTruthy());
     expect(screen.queryByText(NOT_IN_FORCE)).toBeNull();
   });
 
@@ -118,13 +133,13 @@ describe('the engine card', () => {
     const { modelSettingsInForce, ...noAnswer } = { ...RUNNING, modelSettingsInForce: true };
     mountEngine(noAnswer);
     render(<EngineCard showDetails />);
-    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(DETAILS)).toBeTruthy());
     expect(screen.queryByText(NOT_IN_FORCE)).toBeNull();
     expect(screen.queryByText('Diagnose with the assistant')).toBeNull();
   });
 
   it('says a saved setting waits for the reply on screen', async () => {
-    await renderAdvanced({ ...RUNNING, configApplyPending: true, configApplyWaitingForReply: true });
+    await renderCard({ ...RUNNING, configApplyPending: true, configApplyWaitingForReply: true });
     expect(screen.getByTestId('engine-apply-pending').textContent).toContain('Applies after the current reply.');
   });
 
@@ -132,38 +147,80 @@ describe('the engine card', () => {
     // `configApplyPending` is true from the moment a change is queued, including
     // a restart on a machine with nothing running — where the change lands a
     // poll interval later and there is no reply anywhere in sight.
-    await renderAdvanced({ ...RUNNING, configApplyPending: true, configApplyWaitingForReply: false });
+    await renderCard({ ...RUNNING, configApplyPending: true, configApplyWaitingForReply: false });
     const line = screen.getByTestId('engine-apply-pending').textContent ?? '';
     expect(line).toContain('Applying now');
     expect(line).not.toContain('current reply');
   });
 
   it('says nothing about waiting when nothing is pending', async () => {
-    await renderAdvanced(RUNNING);
+    await renderCard(RUNNING);
     expect(screen.queryByTestId('engine-apply-pending')).toBeNull();
   });
 
   it('shows the REAL failure when applying a saved setting went wrong', async () => {
-    await renderAdvanced({ ...RUNNING, configApplyError: 'EACCES: permission denied, open ’/home/d/.youcoded/engine/models.ini’' });
+    await renderCard({ ...RUNNING, configApplyError: 'EACCES: permission denied, open ’/home/d/.youcoded/engine/models.ini’' });
     expect(screen.getByText(/EACCES: permission denied/)).toBeTruthy();
   });
 
   it('shows no failure line when applying went fine', async () => {
-    await renderAdvanced({ ...RUNNING, configApplyError: null });
+    await renderCard({ ...RUNNING, configApplyError: null });
     expect(screen.queryByText(/EACCES/)).toBeNull();
   });
 
-  it('draws the speed switches from the status, and NOT from a copy of the defaults', async () => {
-    // No `speed` in the status means no switches, not defaults asserting an ON state nobody reported.
-    await renderAdvanced({ ...RUNNING, speed: { speculative: false, compressCache: true } });
-    expect(screen.getByLabelText('Speculative decoding').getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByLabelText('Compress context memory').getAttribute('aria-checked')).toBe('true');
+  it('draws the settings from the status, and NOT from a copy of the defaults', async () => {
+    // A value under Advanced that is off its default opens the fold, so it is never changed out of sight.
+    await openWindow({ ...RUNNING, contextSize: 131072, speed: { ...DEFAULT_ENGINE_SPEED, speculative: false, compress: 'half' } });
+    expect(screen.getByLabelText('Guess ahead').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByLabelText('Compress context memory').textContent).toContain('Half');
+    expect(screen.getByLabelText('Context length').textContent).toContain('128k');
+    // Three values off their defaults, three marks.
+    expect(screen.getAllByLabelText('Changed from default')).toHaveLength(3);
+  });
 
-    cleanup();
+  it('offers no settings window when the host reports no settings', async () => {
+    // An older desktop reached from a phone: defaults drawn here would assert a state nobody reported.
     const { speed, ...noSpeed } = RUNNING;
-    await renderAdvanced(noSpeed);
-    expect(screen.queryByLabelText('Speculative decoding')).toBeNull();
-    expect(screen.queryByLabelText('Compress context memory')).toBeNull();
+    mountEngine(noSpeed);
+    render(<EngineCard showDetails />);
+    await waitFor(() => expect(screen.getByText('Local engine')).toBeTruthy());
+    // settle (negative assertion): the status has landed, and the row is not drawn.
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText('Settings')).toBeNull();
+  });
+
+  it('nothing is saved until Apply, which sends every change in ONE call', async () => {
+    await openWindow(RUNNING);
+    await act(async () => { fireEvent.click(screen.getByLabelText('Guess ahead')); });
+    expect(window.claude.engine.setConfig).not.toHaveBeenCalled();
+    expect(screen.getByText('1 change waiting.')).toBeTruthy();
+    expect(screen.getByText('Apply restarts the engine.')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByText('Apply')); });
+    expect(window.claude.engine.setConfig).toHaveBeenCalledTimes(1);
+    expect(window.claude.engine.setConfig).toHaveBeenCalledWith({ speed: { speculative: false } });
+  });
+
+  it('a REFUSED Apply shows the engine’s words and keeps the change waiting', async () => {
+    await openWindow(RUNNING);
+    (window.claude.engine.setConfig as any).mockRejectedValue(
+      new Error("Error invoking remote method 'engine:set-config': Error: error: invalid argument: --parallel"),
+    );
+    await act(async () => { fireEvent.click(screen.getByLabelText('Guess ahead')); });
+    await act(async () => { fireEvent.click(screen.getByText('Apply')); });
+    await waitFor(() => expect(screen.getByText('error: invalid argument: --parallel')).toBeTruthy());
+    expect(screen.getByText('Nothing was changed')).toBeTruthy();
+    expect(screen.getByText('1 change waiting.')).toBeTruthy();
+  });
+
+  it('closing with changes waiting asks first', async () => {
+    await openWindow(RUNNING);
+    await act(async () => { fireEvent.click(screen.getByLabelText('Guess ahead')); });
+    await act(async () => { fireEvent.click(screen.getByLabelText('Close Engine settings')); });
+    expect(screen.getByText('Changes not applied')).toBeTruthy();
+    // The line's own Discard is still there underneath; the question's is the later one.
+    await act(async () => { fireEvent.click(screen.getAllByText('Discard').at(-1)!); });
+    expect(screen.queryByTestId('engine-settings')).toBeNull();
+    expect(window.claude.engine.setConfig).not.toHaveBeenCalled();
   });
 });
 
@@ -175,12 +232,9 @@ describe('T25: which engine builds the card pushes, and which it merely offers',
   const ROCM = { backend: 'rocm', label: 'Try ROCm (AMD) — usually slower in real use', state: 'ready' as const };
   const CUDA = { backend: 'cuda', label: 'Switch to CUDA (faster on NVIDIA)', state: 'ready' as const };
 
-  it('ROCm is not in the card body at all — it is inside Advanced, which is shut', async () => {
-    mountEngine({ ...RUNNING, backendOptions: [ROCM] });
-    render(<EngineCard showDetails />);
-    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+  it('ROCm is not in the card body at all — it is in the settings window, under Advanced, which is shut', async () => {
+    await openWindow({ ...RUNNING, backendOptions: [ROCM] });
     expect(screen.queryByText(/Optional engine for your AMD chip/)).toBeNull();
-    // Not merely invisible: the whole Advanced section is unrendered.
     expect(screen.queryByTestId('engine-advanced')).toBeNull();
 
     await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
@@ -201,7 +255,7 @@ describe('T25: which engine builds the card pushes, and which it merely offers',
   it('CUDA keeps the card body and keeps its recommendation', async () => {
     mountEngine({ ...RUNNING, backendOptions: [CUDA] });
     render(<EngineCard showDetails />);
-    // Present WITHOUT opening Advanced — this is the prominence ROCm lost.
+    // Present on the card itself — this is the prominence ROCm lost.
     await waitFor(() => expect(screen.getByText(/Faster engine for your NVIDIA chip/)).toBeTruthy());
     expect(screen.getByText(/CUDA \(NVIDIA\) is usually much faster than Vulkan/)).toBeTruthy();
     expect(screen.queryByTestId('engine-advanced')).toBeNull();
