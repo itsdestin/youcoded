@@ -21,6 +21,7 @@ import { PathCarrier } from './direct/path-carrier';
 import { KeeperPath } from './keeper-path';
 import { HoldingPolicy } from './holding-policy';
 import { privateInterfaceAddresses } from './direct/discovery';
+import { learnDeviceInterfaces } from './direct/interfaces';
 import type { DirectCarrier } from './direct/peers';
 import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } from './link';
 import { SendBudget } from './send-budget';
@@ -406,6 +407,7 @@ export class MeshDevices {
     const dopt = this.mesh.o.direct;
     await this.loadSettings();   // WHY here: the person's same-wifi choice decides whether the path starts listening at all (loaded again later with the rest; reading is harmless)
     const remembered = dopt ? await this.directAddresses() : undefined;
+    if (dopt) await learnDeviceInterfaces();   // (on a phone only the app itself can say; see direct/interfaces.ts)
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.mesh.o.testMode }, env: dopt.env, carrier: {
       remembered, identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.mesh.roster.signKeyFor(d),
       greet: (peer) => (this.#core?.news(peer) ?? []).flatMap((o) => { const frame = this.mesh.link?.sealFor({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to as Buffer, wide: o.wide }); return frame ? [{ group: GROUP_ROSTER, frame }] : []; }),

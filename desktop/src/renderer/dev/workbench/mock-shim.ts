@@ -5,6 +5,7 @@ import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import { getPlatform, isRemoteMode } from '../../platform';
 import {
   ANDROID_LOCAL_CAPABILITIES,
+  IOS_LOCAL_CAPABILITIES,
   DESKTOP_WINDOW_CAPABILITIES,
   PROTOCOL_VERSION,
   REMOTE_SCREEN_CAPABILITIES,
@@ -167,7 +168,8 @@ export function createMockShim(store: MockStore): Window['claude'] {
     capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true, pageFiles: true }
       : getPlatform() === 'android'
         // `?pages=0`: the iPhone's first App Store version, without Pages.
-        ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
+        ? typeof location !== 'undefined' && new URLSearchParams(location.search).get('ios') === '1' ? IOS_LOCAL_CAPABILITIES   // `?ios=1`: the iPhone app
+          : { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
         // WHY wall: false: the workbench is an ordinary browser tab with no `ycwall:` address, so its pages and
         // previews keep their in-page frames.
         : { ...DESKTOP_WINDOW_CAPABILITIES, wall: false },

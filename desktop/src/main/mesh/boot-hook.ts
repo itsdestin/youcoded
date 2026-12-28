@@ -20,6 +20,7 @@ import { NativeHome } from '../native-home';
 import { chatsearchDir } from '../chatsearch-index/index-store';
 import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
 import { troubleFrom } from '../headless/superhost-health';
+import { startReason } from './start-reason';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
@@ -39,6 +40,8 @@ export interface MeshBootInput {
   push?: (channel?: string, payload?: unknown) => void;
   /** Can this device start a separate program (git)? Default true. The phone-without-programs build (iPhone) passes false; see MeshServiceOptions.canRunPrograms. */
   canRunPrograms?: boolean;
+  /** Can this device send and hear multicast? Default true; the iPhone passes false (headless/host-bridge.ts canMulticast). */
+  canMulticast?: boolean;
   /** Is GitHub cloud sync available on this device? Default true. False: the GitHub backup push never starts and the restore answers `not-available`. */
   cloudSync?: boolean;
   /** TEST SEAM: replaces the startup check of the curves (a failing crypto). Never set by the app. */
@@ -215,12 +218,13 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   };
   /** The one way a Mesh that cannot run goes down, at app start or later. */
   const giveUp = async (failure: unknown): Promise<void> => {
-    // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
-    event('start-failed');
+    // A failing mesh must never take the app down with it. Only its shortened, scrubbed reason is kept (start-reason.ts).
+    const reason = startReason(failure, os.homedir());
+    event('start-failed', { reason });
     // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
     await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
     // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
-    setMeshStartFailed(true);
+    setMeshStartFailed(true, undefined, reason);
     setMeshStartTrouble(troubleFrom(failure)); // only the super-host acts on it
     await tellState();
   };
@@ -272,7 +276,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       replicator: on('YOUCODED_MESH_REPLICATOR'),
       chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
       // The same-wifi direct path (direct/index.ts). A shipped build reads nothing from the environment: a list of addresses there is a rig's tool.
-      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event) },
+      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event, i.canMulticast) },
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)

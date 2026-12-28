@@ -38,6 +38,8 @@ Android app (one APK)
   only, never YouCoded's own providers; limits in `ShareIntake.kt`), holds it in memory until the page asks
   (`android:take-shared`), and the page puts it in a message box, never sending it. A page connected to a computer
   reads the bytes from `/shared/<id>` and uploads them like Attach.
+- **Raising `targetSdk` to 37** brings Android's "local network" permission: without it the same-wifi path between devices
+  (`desktop/src/main/mesh/direct/`) reaches nothing on the home network.
 
 ## Bundled programs (`app/runtime/`)
 

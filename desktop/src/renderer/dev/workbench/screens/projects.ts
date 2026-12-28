@@ -49,6 +49,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/gone/locate#unrelated', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'unrelated' }, waitMs: 900 },
   { ...pr('projects/gone/locate#other', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'other' }, mark: 'projects/gone/notice', waitMs: 900 },
   { ...pr('projects/gone/locate#empty', 'dialog'), params: { projects: 'many', mesh: 'flow', away: 'gone', gone: 'empty' }, mark: 'projects/gone/notice', waitMs: 900 },
+  // an iPhone cannot keep project files: the chip is a fact with nothing behind it
+  { ...pr('projects#iphone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'notsynced', platform: 'android', ios: '1' }, mark: 'projects', waitMs: 800 },
   // a project kept in step between paired devices (no GitHub sync): the same pill, box and confirmation
   { ...pr('projects#synced-devices', 'view'), params: { sync: 'mesh' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#synced-devices-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },

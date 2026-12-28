@@ -4,6 +4,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { IOS_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 import { TalkOnlyOffer, TalkOnlyOfferFlow } from '../src/renderer/components/mesh/TalkOnlyOffer';
 import { SessionCardMeta } from '../src/renderer/components/SessionCardDetails';
 import { withAvailability } from '../src/renderer/utils/project-availability';
@@ -30,6 +31,17 @@ describe('the offer popup', () => {
   it('a secondary button given by the caller sits between the main button and Cancel (the later fetch button)', () => {
     render(<TalkOnlyOffer open busy={false} onContinue={() => {}} onCancel={() => {}} secondary={<button>Later</button>} />);
     expect(screen.getAllByRole('button').map((b) => b.textContent).filter((t) => ['Continue without project files', 'Later', 'Cancel'].includes(t ?? ''))).toEqual(['Continue without project files', 'Later', 'Cancel']);
+  });
+  it('offers no project files on a device that cannot keep them (an iPhone), and does offer them elsewhere', () => {
+    const offer = (programs: boolean) => {
+      (window as unknown as { claude: unknown }).claude = { capabilities: { ...IOS_LOCAL_CAPABILITIES, programs }, mesh: { continueHere: async () => ({ ok: true }) } };
+      render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
+      const there = !!screen.queryByRole('button', { name: 'Enable sync for this project' });
+      expect(screen.getByRole('button', { name: 'Continue without project files' })).toBeInTheDocument();
+      cleanup();
+      return there;
+    };
+    expect([offer(false), offer(true)]).toEqual([false, true]);
   });
   it('the main button continues the chat on this device (the engine is asked with talkOnly), and the caller is told it started', async () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
