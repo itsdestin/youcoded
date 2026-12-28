@@ -395,7 +395,7 @@ export class MeshDevices {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.mesh.chatOwner.watchOpens?.wake(); this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.projectOwner.files?.helloAll(); this.mesh.chatOwner.repNow?.hello(); this.mesh.chatOwner.announceControl(true); this.#retryAttempt = 0; this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.mesh.bg('look at who is on (it is done again in five minutes)', this.mesh.devicesOnline()); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('ready', () => { this.mesh.chatOwner.watchOpens?.wake(); this.mesh.chatOwner.wayChanged(true); this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.projectOwner.files?.helloAll(); this.mesh.chatOwner.repNow?.hello(); this.mesh.chatOwner.announceControl(true); this.#retryAttempt = 0; this.mesh.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.mesh.bg('look at who is on (it is done again in five minutes)', this.mesh.devicesOnline()); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
       this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.mesh.projectOwner.superProjects?.soon(); this.confirmJoin(p.device); this.mesh.chatOwner.watchOpens?.wake(); this.mesh.chatOwner.side?.changed(); this.mesh.projectOwner.files?.large.retry(); } if (this.isMember(p.device)) this.mesh.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
@@ -437,12 +437,13 @@ export class MeshDevices {
     this.#startedAt = this.mesh.now();
     this.mesh.clock.setTimeout(() => { this.mesh.lookAtProjects(); this.mesh.o.onPresenceChange?.(); /* the start-up hold is over: the screens ask again */ }, SETTLE_MS);
     carrier.onPresence?.(() => this.tellWhere());
+    carrier.onPresence?.(() => this.mesh.chatOwner.wayChanged());   // (the server's word and the direct connections both come through here)
     // WHY always (phase 2): the role can be switched on later; reviewHolding() itself does nothing while this device is the super-host
     if (kpOn) carrier.onPresence?.(() => this.reviewHolding());
     // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
     if (kpOn) carrier.onPresence?.(() => this.mesh.link?.kick());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
-    if (this.mesh.o.carrier) carrier.onConnected(() => { this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.projectOwner.files?.helloAll(); this.mesh.chatOwner.repNow?.hello(); this.mesh.chatOwner.announceControl(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+    if (this.mesh.o.carrier) carrier.onConnected(() => { this.mesh.chatOwner.wayChanged(true); this.mesh.projectOwner.nudgeProjectWatchers(); this.mesh.projectOwner.files?.helloAll(); this.mesh.chatOwner.repNow?.hello(); this.mesh.chatOwner.announceControl(); this.mesh.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     return new Link({
       identity: this.id, setId, carrier, meshDir: this.mesh.dir,
       secrets: () => this.#book.secrets(),
@@ -856,6 +857,8 @@ export class MeshDevices {
     const c = this.#pathCarrier ?? this.#base;   // (with no connection of our own its list is old news)
     return (!!c?.connected && !!this.onNow()?.includes(device)) || !!this.#direct?.peerIds().includes(device) || this.heardFrom(device, HEARD_MS);
   }
+  /** Which ways lead to that device right now: the direct connection and the server, each there or not. */
+  wayTo(device: string): string { return `${!!this.#direct?.peerIds().includes(device)}:${!!this.#base?.connected && !!this.#base.peersOn?.().includes(device)}`; }
   /** The frames no other part of the Mesh claims: the device set's own, and the test note. */
   async onFrame(f: LinkFrame): Promise<void> {
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.

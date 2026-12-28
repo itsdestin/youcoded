@@ -378,7 +378,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       } else lastProgress.delete(e.job);
       // WHY the memory of "is this project here" is dropped when a copy ends: the project is here now, and "(Not Available)" must go from every list without a restart
       if (e.type === 'done') void import('./project-here').then((m) => m.forgetProjectHere(), (cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'forget which projects are missing after a copy', cause, where: 'mesh.boot-hook' })));
-      pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e);
+      // one or the other: on a phone both routes reach the same page, and a second "done" leaves a finished copy behind
+      if (i.push) i.push(IPC.MESH_FETCH_PROJECT_EVENT, e); else pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e);
     });
     // WHY (sync problems, owner deck project-copy-3 Q-1): the windows are poked when any project's list of problems changes, and read the list themselves
     svc.onProjectAttention(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
