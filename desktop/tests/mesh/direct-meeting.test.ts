@@ -115,7 +115,8 @@ describe('local meeting point: hostile callers and wrong codes', () => {
     // and the real guest can still join
     expect(await guest().connectTo('127.0.0.1', port)).toEqual({ gen: 1, peer: true });
   });
-  it('F17: one address holding an idle connection cannot lock out the real guest from ANOTHER address; a second idle one from the same address is refused', async () => {
+  // (a Mac has only 127.0.0.1 on its loopback)
+  it.runIf(process.platform !== 'darwin')('F17: one address holding an idle connection cannot lock out the real guest from ANOTHER address; a second idle one from the same address is refused', async () => {
     const { port } = await host({ handshakeMs: 30_000 });
     const idle = net.connect({ host: '127.0.0.1', port, localAddress: '127.0.0.5' }); idle.on('error', () => undefined);
     await new Promise<void>((r) => idle.once('connect', () => r()));
