@@ -149,3 +149,20 @@ describe('connections changing at random moments', () => {
     expect(t.p.state).toBe('live');
   });
 });
+
+describe('a line said while the chat is still being read for the view', () => {
+  it('on a first open it is not lost, even as the last line', async () => {
+    const w = await watchWorld(['host', 'watcher']);
+    w.devs.host.chat.hosted.set(V, 'claim-1');
+    w.devs.watcher.hold = (kind) => (kind === K.ok || kind === K.snap ? 500 : 0);
+    const p = w.devs.watcher.watching.client.watch(w.devs.host.hex, V);
+    let shown: string[] = [];
+    p.subscribe({ onOpen: (r) => { shown = [...(r as unknown as { history: string[] }).history]; }, onPush: (x) => shown.push((x.payload as { line: string }).line) });
+    await settle();   // the computer has read the chat; its answer is on the way
+    w.devs.host.chat.history.push('said meanwhile'); w.devs.host.chat.emit(V, 't', { line: 'said meanwhile' });
+    await settle();
+    await w.clock.advance(3_000);
+    expect(p.state).toBe('live');
+    expect(shown).toEqual(['said meanwhile']);
+  });
+});

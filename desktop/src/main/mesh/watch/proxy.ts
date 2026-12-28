@@ -154,6 +154,8 @@ export class SessionProxy {
   #n = 0;
   /** The run the shown picture comes from (its numbers count only within it). */
   #run: string | undefined;
+  /** The furthest line heard of while no picture could take it (the view was still being filled). */
+  #heard = { entry: '', n: 0 };
   /** Somebody outside needs the whole picture again (ask()), level or not. */
   #need = false;
   #snap: { id: string; of: number; parts: string[] } | null = null;
@@ -350,11 +352,16 @@ export class SessionProxy {
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
     if (this.#term.on) this.#sayTerm(true);
-    if (level) return;
+    const behind = this.#heard.entry === this.#hostEntry && this.#heard.n > this.#n;
+    this.#heard = { entry: '', n: 0 };   // (once: the next answer settles it, so a number from an earlier run cannot ask for ever)
+    if (level) { if (behind) this.#askQuietly(); return; }
     this.#resolveFirst(reply);
     for (const l of [...this.#listeners]) l.onOpen?.(reply);
+    if (behind) this.#askQuietly();
   }
   onLive(b: LiveBody): void {
+    // WHY kept and not drawn: the picture on its way may have been read before this line, and after a last line nothing else would show it is missing
+    if (this.#state === 'connecting' && !this.#late && b.n > (b.hostEntry === this.#heard.entry ? this.#heard.n : 0)) this.#heard = { entry: b.hostEntry, n: b.n };
     // a superseded host's events are ignored (design 5.5)
     if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || (this.#state === 'connecting' && !this.#late)) return;
     this.#caughtUp();
