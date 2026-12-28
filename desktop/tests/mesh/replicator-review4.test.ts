@@ -249,7 +249,8 @@ describe('F5: a stale fault clears only when the writer\'s current history exten
     const more = lineSet(2, 'more', 6); const ch = [...(await world.readAll('B', V)), ...more].reduce((h, l) => chainStep(h, l), seed());
     await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 6, lines: more, head: { lines: 8, hash: ch, sig: signWith(world.ids.A, headMessage(V, 8, ch)) } }) });
     await vi.waitFor(async () => expect(await st(world, 'B', V)).not.toMatch(/writer-two-histories/));
-    expect((await textOf(world, 'B', V)).slice(0, 6)).toEqual(keep); expect((await textOf(world, 'B', V)).length).toBe(8);
+    await vi.waitFor(async () => expect((await textOf(world, 'B', V)).length).toBe(8));   // (the fault is lifted a moment before the lines are in)
+    expect((await textOf(world, 'B', V)).slice(0, 6)).toEqual(keep);
     expect(world.devs.B.rep.counters()['fault-cleared-by-extension']).toBe(1);
   });
   it('a copy that the writer holds exactly (nothing to extend) asks the writer for its signed head and is taken off the fault without waiting for the next append', async () => {

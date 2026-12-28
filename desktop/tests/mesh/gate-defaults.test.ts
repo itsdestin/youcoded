@@ -112,7 +112,8 @@ describe('one gate turns the product on', () => {
     expect(meshOffState()).toEqual({ on: true, startFailed: true, startFailedReason: 'no-secret-store' });
   });
   it('a saved phase that cannot be read starts neither sync, says so by name and throws nothing', async () => {
-    const d = tmp('profile-'); switchOn(d); fs.writeFileSync(path.join(d, 'mesh'), 'in the way');
+    // a folder where the saved phase file belongs: reading it fails on every system (Windows answers "not there" for a path under a file)
+    const d = tmp('profile-'); switchOn(d); fs.mkdirSync(path.join(d, 'mesh', 'switchover', 'state.json'), { recursive: true });
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
     expect(meshOffState()).toEqual({ on: true, switchBlocked: 'phase-unreadable' });
   });

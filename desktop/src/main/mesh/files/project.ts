@@ -992,9 +992,16 @@ export class MeshProject {
   private async retryTrash(): Promise<void> {
     const waiting = Object.entries(this.state.toTrash ?? {});
     if (!waiting.length) return;
+    const head = await this.head(); const back = head ? await this.entriesOf(head) : null;
     for (const [rel, oid] of waiting) {
-      if (await this.here.away(rel)) continue;   // it goes when its disk is back
-      if ((await this.stillIs(rel, oid)) && !(await this.blocked(rel))) {
+      // off the list when it is done, when the person changed the file, or when the project has a file of that name again
+      if (!back?.has(rel)) {
+      if (await this.cannotTouch(rel)) continue;   // a disk that is out, a folder left alone, a file that cannot be read
+      let still = false;
+      if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile()) {
+        try { still = await this.fileIs(rel, oid); } catch { continue; /* benign: not readable just now, asked again at the next round */ }
+      }
+      if (still) {
         // a large file kept because the drive of its new name could not take it: moved now if it can
         const to = await this.hist.notes.of(oid) ? await this.waitingFor(oid) : [];
         const moved = to.length ? await this.moveLarge(rel, oid, to) : null;
@@ -1003,9 +1010,30 @@ export class MeshProject {
         if ((await this.removeFile(rel)) === 'left') continue;
         await this.pruneEmptyDirs(path.dirname(path.join(this.root, rel)));
       }
+      }
       delete this.state.toTrash![rel]; this.clearAttention('trash-failed', rel);
     }
     await this.saveState();
+  }
+  /** Carry out one deletion that arrived. 'waiting' and 'stuck' (the person is told) could not be done yet; 'changed': the person's newer file, which stays. */
+  private async deleteHere(rel: string, was: string | null, movedTo: string[]): Promise<'done' | 'changed' | 'waiting' | 'stuck'> {
+    const full = path.join(this.root, rel);
+    try {
+      if (await this.blocked(rel)) return 'waiting';
+      // still under the old name (the drive it goes to cannot take it): it stays until it can, and is never saved as a new file
+      if (movedTo.length && await this.moveLarge(rel, was!, movedTo)) return (await this.lstatOrNull(full)) ? 'waiting' : 'done';
+      const st = await this.lstatOrNull(full);
+      if (await isUnreadable(full)) return 'stuck';
+      // remove the file only when it is still exactly the old version
+      if (!st?.isFile()) return 'done';
+      if (!was) return 'changed';
+      let old: boolean;
+      try { old = await this.fileIs(rel, was); } catch { return 'stuck'; /* benign: another program locked it since the look above */ }
+      if (!old) return 'changed';
+      if ((await this.removeFile(rel)) === 'left') return 'stuck';
+      await this.pruneEmptyDirs(path.dirname(full));
+      return 'done';
+    } catch (e) { if (!CANNOT_HERE.has((e as NodeJS.ErrnoException).code ?? '')) throw e; return 'stuck'; }
   }
   /** The names still waiting for the file of the note `oid`. */
   private async waitingFor(oid: string): Promise<string[]> {
@@ -1173,7 +1201,8 @@ export class MeshProject {
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
     const waiting: string[] = [];
-    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
+    // (one that cannot be read just now cannot be seen to have changed: it stays out, or a momentary lock would bring the deleted file back)
+    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile() && await this.fileIs(rel, oid).catch(() => true)) waiting.push(rel);
     return [...r, ...waiting, ...await this.unlistedToSave(), ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
   }
 
@@ -1457,24 +1486,16 @@ export class MeshProject {
       const movedTo = was && c.next?.oid !== was && await this.hist.notes.of(was) ? changes.filter((n) => n !== c && n.next?.oid === was).map((n) => n.path) : [];
       if (c.next !== null) { if (movedTo.length && !(await this.cannotTouch(c.path)) && await this.moveLarge(c.path, was!, movedTo) === 'stays') await this.keepForLater(c.path, was!); continue; }
       delete held[c.path];
-      const full = path.join(this.root, c.path);
-      try {
-        if (await this.here.away(c.path)) { if (was) toTrash[c.path] = was; continue; }
-        if (await this.blocked(c.path)) continue;
-        const moved = movedTo.length ? await this.moveLarge(c.path, was!, movedTo) : null;
-        // still under the old name (the drive it goes to cannot take it): it stays until it can (retryTrash moves it), and is never saved as a new file
-        if (moved) { if (await this.lstatOrNull(full)) toTrash[c.path] = was!; continue; }
-        const st = await this.lstatOrNull(full);
-        if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
-        // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
-        if (st?.isFile()) { if (was && (await this.fileIs(c.path, was))) { if ((await this.removeFile(c.path)) === 'left') { keptLocal.push(c.path); toTrash[c.path] = was; } else await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
-      } catch (e) { if (!CANNOT_HERE.has((e as NodeJS.ErrnoException).code ?? '')) throw e; keptLocal.push(c.path); }
+      const out = await this.deleteHere(c.path, was, movedTo);
+      if (out === 'stuck' || out === 'changed') keptLocal.push(c.path);
+      // THE list of deletions this device has not carried out. This is the one place that adds to it; retryTrash is the one that takes off.
+      if ((out === 'waiting' || out === 'stuck') && was) toTrash[c.path] = was;
     }
     for (const c of changes) {
       if (skip.has(c.path) || c.next === null) continue;
-      const base = held[c.path]?.base ?? c.base ?? '';
+      // (a file that comes back to the name of one still waiting to go replaces that old version, not a person's edit of it)
+      const base = held[c.path]?.base ?? c.base ?? toTrash[c.path] ?? '';
       const done = await this.put(c.path, c.next, base, true, copies);
-      delete toTrash[c.path];
       if (done === 'written' || done === 'kept') delete held[c.path]; else held[c.path] = { base, why: done };
       if (done === 'kept') keptLocal.push(c.path);
     }
@@ -1482,6 +1503,7 @@ export class MeshProject {
     // WHY saved before the history moves: from then on the next save must know these are waiting, not deleted
     this.state.toTrash = toTrash;
     await this.saveHeld(held);
+    await this.saveState();   // saveHeld writes nothing when only the list of deletions changed
     this.tellArriving();
     this.o.crash?.('apply:after-files');
     // the index now matches the new head; a crash before the ref moves is finished by recover()
@@ -1513,7 +1535,7 @@ export class MeshProject {
   private async pruneEmptyDirs(dir: string): Promise<void> {
     let d = dir;
     while (d.startsWith(this.root + path.sep) && !d.startsWith(path.join(this.root, '.youcoded'))) {
-      try { await fs.promises.rmdir(d); } catch (e) { const c = (e as NodeJS.ErrnoException).code; if (c === 'ENOTEMPTY' || c === 'ENOENT' || c === 'EEXIST') return; throw e; }
+      try { await fs.promises.rmdir(d); } catch (e) { const c = (e as NodeJS.ErrnoException).code ?? ''; if (c === 'ENOTEMPTY' || c === 'ENOENT' || c === 'EEXIST' || CANNOT_HERE.has(c)) return; /* benign: an empty folder stays, and the round goes on */ throw e; }
       d = path.dirname(d);
     }
   }
