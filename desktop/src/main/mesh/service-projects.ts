@@ -455,6 +455,7 @@ export class MeshProjects {
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
       { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
+      if (this.#closed) return;
       // WHY a stop already known is carried out here, with its record: refused by registerProject instead, a switch-on arriving a moment later found no record to take up
       // (in turn with every other look at the stops: two at once would both set the history aside)
       const stop = this.#reconciling.then(async () => { const seen = await this.stopDecided(id); if (seen) await this.stopHere(folder, false, seen); return !!seen; });
