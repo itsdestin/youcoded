@@ -20,6 +20,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import { writeFileDurable, readFileIfExists, ensureDir } from '../fs-durable';
 import { foldComponent } from './inbound';
+import { PROJECT_REF } from '../super-host-projects';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
@@ -36,26 +37,30 @@ const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 const GIT_TEMP_NAME = /^\.(.+)\.yc-git-[a-f0-9]{16}$/;
 /** A history folder older than this and not in use by this run is left from a copy that was killed. */
 const GIT_TEMP_STALE_MS = 10 * 60_000;
-/** WHY: a phone or a sleeping computer is counted "on" but never answers, and waiting it out took 40 s of a Restore. Once one device has said yes, the others get this much longer. */
-const LATE_ANSWER_MS = 2_000;
+/** WHY: a phone or a sleeping computer is counted "on" but never answers, and waiting it out took 40 s of a Restore. After the first yes the others get this long: enough for the
+ *  question to be repeated once, which is when a slow one says it is still working (fetch.ts ask, 6 s). */
+const LATE_ANSWER_MS = 8_000;
 
-/** Ask all at once. Ends when everyone answered, or the chat's own device said yes, or `lateMs` after the first yes; those still silent are told to stop. */
-export async function askRound<R extends { ok: boolean }>(online: string[], host: string | null, ask: (h: string, signal: AbortSignal) => Promise<R>, lateMs: number, signal?: AbortSignal): Promise<Array<{ h: string; r: R }>> {
+/** Ask all at once. Ends when everyone answered, or at a yes that is `sure`, or `lateMs` after the first yes once nobody who says "still working" is left; the rest are told to stop. */
+export async function askRound<R extends { ok: boolean }>(online: string[], ask: (h: string, signal: AbortSignal, working: () => void) => Promise<R>, sure: (h: string, r: R) => boolean, lateMs: number, signal?: AbortSignal): Promise<Array<{ h: string; r: R }>> {
   const stop = new AbortController();
   const abort = (): void => stop.abort();
   signal?.addEventListener('abort', abort);
   if (signal?.aborted) abort();
   const got = new Map<string, R>();
+  const working = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      let left = online.length;
-      if (!left) resolve();
+      let late = false;
+      const look = (): void => { if (got.size === online.length || (late && [...working].every((h) => got.has(h)))) resolve(); };
+      look();
       for (const h of online) {
-        ask(h, stop.signal).then((r) => {
+        ask(h, stop.signal, () => { working.add(h); }).then((r) => {
           got.set(h, r);
-          if (--left === 0 || (r.ok && h === host)) resolve();
-          else if (r.ok) timer ??= setTimeout(resolve, lateMs);
+          if (r.ok && sure(h, r)) { resolve(); return; }
+          if (r.ok) timer ??= setTimeout(() => { late = true; look(); }, lateMs);
+          look();
         }, reject);
       }
     });
@@ -228,7 +233,9 @@ export class ProjectFetcher {
   /** Ask every device that is on. Several that name different projects are never chosen between. */
   private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; holders: string[]; info: InfoBody } | { ok: false; failure: FetchFailure }> {
     const { online, offlineCount, host } = await this.#o.port.holders(chat);
-    const round = () => askRound<Awaited<ReturnType<FetchClient['ask']>>>(online, host ?? null, (h, s) => this.#o.client.ask(h, chat, s), this.#o.lateAnswerMs ?? LATE_ANSWER_MS, signal);
+    // WHY a yes is sure at once for a project asked for by itself: it names one project by its id, so a device that keeps it in step has the same one, and an older copy gets the newer files by ordinary sync
+    const byId = chat.startsWith(PROJECT_REF);
+    const round = () => askRound<Awaited<ReturnType<FetchClient['ask']>>>(online, (h, s, working) => this.#o.client.ask(h, chat, s, working), (h, r) => h === host || (byId && r.ok && r.info.shared === true), this.#o.lateAnswerMs ?? LATE_ANSWER_MS, signal);
     const answers = await this.whileBusy(round, (all) => !all.some((a) => a.r.ok) && all.some((a) => !a.r.ok && a.r.reason === 'busy'), signal);
     if (signal?.aborted) return fail('cancelled');
     const yes = answers.filter((a): a is { h: string; r: { ok: true; info: InfoBody } } => a.r.ok);

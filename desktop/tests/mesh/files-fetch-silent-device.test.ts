@@ -11,25 +11,39 @@ const answers = (table: Record<string, R | 'silent'>) => {
   return { ask, told };
 };
 
+const nothingSure = () => false;
+type Told = (h: string, signal: AbortSignal, working: () => void) => Promise<R>;
+
 describe('asking who has a project', () => {
-  it('goes on shortly after the first yes, and tells the silent device to stop', async () => {
+  it('takes a sure yes at once, and tells the silent device to stop', async () => {
     const { ask, told } = answers({ sleeping: 'silent', laptop: { ok: true } });
-    const got = await askRound(['sleeping', 'laptop'], null, ask, 20);
+    const got = await askRound(['sleeping', 'laptop'], ask, (_h, r) => r.ok, 600_000);
     expect(got.map((a) => a.h)).toEqual(['laptop']);
     expect(told).toEqual(['sleeping']);
   });
-  it('goes on at once when the chat\'s own device says yes', async () => {
-    const { ask } = answers({ host: { ok: true }, sleeping: 'silent' });
-    expect((await askRound(['host', 'sleeping'], 'host', ask, 600_000)).map((a) => a.h)).toEqual(['host']);
+  it('after an unsure yes, gives the others a while and then goes on', async () => {
+    const { ask, told } = answers({ sleeping: 'silent', laptop: { ok: true } });
+    expect((await askRound(['sleeping', 'laptop'], ask, nothingSure, 20)).map((a) => a.h)).toEqual(['laptop']);
+    expect(told).toEqual(['sleeping']);
   });
-  it('keeps waiting while nobody has said yes, and keeps the list\'s order', async () => {
+  it('a later sure yes within that while is heard, in the list\'s order', async () => {
     let finish: (r: R) => void = () => {};
-    const ask = (h: string): Promise<R> => (h === 'slow' ? new Promise((res) => { finish = res; }) : Promise.resolve({ ok: false }));
-    let done = false;
-    const all = askRound(['slow', 'no'], null, ask, 1).then((v) => { done = true; return v; });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(done).toBe(false);
+    const ask: Told = (h) => (h === 'host' ? new Promise((res) => { finish = res; }) : Promise.resolve({ ok: true }));
+    const all = askRound(['host', 'other'], ask, (h) => h === 'host', 600_000);
+    await new Promise((r) => setTimeout(r, 10));
     finish({ ok: true });
-    expect((await all).map((a) => a.h)).toEqual(['slow', 'no']);
+    expect((await all).map((a) => a.h)).toEqual(['host', 'other']);
+  });
+  it('keeps waiting, past that while, for a device that says it is still working, and while nobody has said yes', async () => {
+    let finish: (r: R) => void = () => {};
+    const slow: Told = (h, _s, working) => (h === 'slow' ? new Promise((res) => { finish = res; working(); }) : Promise.resolve({ ok: h === 'yes' }));
+    for (const online of [['slow', 'yes'], ['slow', 'no']]) {
+      let done = false;
+      const all = askRound(online, slow, nothingSure, 1).then((v) => { done = true; return v; });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(done).toBe(false);
+      finish({ ok: true });
+      expect((await all).map((a) => a.h)).toEqual(online);
+    }
   });
 });
