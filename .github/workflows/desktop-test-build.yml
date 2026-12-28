@@ -166,9 +166,15 @@ jobs:
       - name: Fetch the Office add-on
         run: node scripts/fetch-office.mjs --required
       - name: Build
+        # WHY the targets on the command line: `extends` adds this config's targets to the installers' instead of
+        # replacing them. WHY DEBUG: only then is builder-effective-config.yaml written, which the check reads.
         env:
           YOUCODED_BUILD_CHANNEL: BETA
-        run: npm run build -- --config electron-builder.mesh-test.yml --publish never
+          DEBUG: electron-builder
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then TARGETS="--mac zip --x64 --arm64"; else TARGETS="--win zip --x64"; fi
+          npm run build -- --config electron-builder.mesh-test.yml --publish never $TARGETS
       - name: Check the test copy is the test copy
         run: node scripts/check-test-copy.mjs release
       - name: Verify the macOS bundle is signed
