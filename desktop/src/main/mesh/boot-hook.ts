@@ -40,6 +40,8 @@ export interface MeshBootInput {
   push?: (channel?: string, payload?: unknown) => void;
   /** Can this device start a separate program (git)? Default true. The phone-without-programs build (iPhone) passes false; see MeshServiceOptions.canRunPrograms. */
   canRunPrograms?: boolean;
+  /** Can this device send and hear multicast? Default true; the iPhone passes false (headless/host-bridge.ts canMulticast). */
+  canMulticast?: boolean;
   /** Is GitHub cloud sync available on this device? Default true. False: the GitHub backup push never starts and the restore answers `not-available`. */
   cloudSync?: boolean;
   /** TEST SEAM: replaces the startup check of the curves (a failing crypto). Never set by the app. */
@@ -274,7 +276,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       replicator: on('YOUCODED_MESH_REPLICATOR'),
       chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
       // The same-wifi direct path (direct/index.ts). A shipped build reads nothing from the environment: a list of addresses there is a rig's tool.
-      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event) },
+      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event, i.canMulticast) },
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)

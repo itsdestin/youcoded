@@ -39,7 +39,7 @@ import { hostOs } from './host-os';
 import { safeStorage } from 'electron';
 import { hostSecretStoreBackend } from './electron-headless';
 import type { Platform } from '../platform';
-import { canRunPrograms, hasHost, hostNotify, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
+import { canMulticast, canRunPrograms, hasHost, hostNotify, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
 import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
 import { reportFailure } from '../report-failure';
@@ -254,7 +254,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // Mesh ("Chats on every device"), SWITCHED OFF: one guarded call. Off by default it reads one optional file and does nothing else;
   // the wiring lives in mesh/boot-hook.ts because this file has a line budget. The phone's backend reports itself as 'android', or 'ios' when the iPhone host says so (YOUCODED_HOST_OS), so an iPhone is not listed as an Android phone.
   // WHY not awaited (Mesh-off regression review C1): with the switch off this is one tiny file read, but the phone's door must never wait on it; shutdown stops it once it has started.
-  const meshStarting = startMeshIfWanted({ userData, safeStorage, packaged: false, platform: hostOs(), canRunPrograms: canRunPrograms(), secretStoreBackend: () => hostSecretStoreBackend(), push: (channel, payload) => (channel === IPC.MESH_STATE_CHANGED /* the device list: its own screen only */ ? remoteServer.tellOwnPage({ type: channel, payload }) : remoteServer.broadcast({ type: channel ?? IPC.MESH_NOTICES_CHANGED, payload: payload ?? null })) }).catch((cause) => { reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }); return null; });
+  const meshStarting = startMeshIfWanted({ userData, safeStorage, packaged: false, platform: hostOs(), canRunPrograms: canRunPrograms(), canMulticast: canMulticast(), secretStoreBackend: () => hostSecretStoreBackend(), push: (channel, payload) => (channel === IPC.MESH_STATE_CHANGED /* the device list: its own screen only */ ? remoteServer.tellOwnPage({ type: channel, payload }) : remoteServer.broadcast({ type: channel ?? IPC.MESH_NOTICES_CHANGED, payload: payload ?? null })) }).catch((cause) => { reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }); return null; });
 
   // Last: open the door. The app waits for this line before it loads its page.
   await remoteServer.start();
