@@ -165,7 +165,8 @@ export class MeshProjects {
     // WHY first: a registration still under way would otherwise put up its watch after the others were closed, and go on writing into a stopped set
     this.#closed = true;
     const soon = <T>(work: Promise<T>): Promise<unknown> => (this.mesh.quitting ? Promise.race([work, new Promise<void>((r) => { setTimeout(r, QUIT_ROUND_MS).unref?.(); })]) : work);
-    await soon(Promise.allSettled([...this.#starting]));
+    // (only a stop for good: a switch of set waits for no registration, which may itself be waiting for the switch; one that ends late throws on the restart)
+    if (this.mesh.halted) await soon(Promise.allSettled([...this.#starting]));
     // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
     const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
     await soon(rounds);
