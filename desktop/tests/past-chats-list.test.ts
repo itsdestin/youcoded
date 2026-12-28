@@ -287,6 +287,12 @@ describe('a person with the synced Conversation Store', () => {
     expect(byId(rows, SID_B).projectSlug).toBe('C--other-place');
   });
 
+  it('sees no row for a record that names no folder and no transcript (a pin or name alone is not a chat to reopen)', async () => {
+    const store = seedStore();
+    await store.setFlag('claude', SID_A, 'complete', false);
+    await store.setTitle('claude', SID_A, 'Reply with only: WEATHER');
+    expect(await scan()).toEqual([]);
+  });
   it('still sees the legacy list when the store cannot be read', async () => {
     storeHolder.current = { list: () => Promise.reject(new Error('store dir unreadable')) };
     tx('C--proj-alpha', SID_A, { firstUserText: 'survives a broken store read' });

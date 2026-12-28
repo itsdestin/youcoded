@@ -40,8 +40,6 @@ export interface MeshBootInput {
   push?: (channel?: string, payload?: unknown) => void;
   /** Can this device start a separate program (git)? Default true. The phone-without-programs build (iPhone) passes false; see MeshServiceOptions.canRunPrograms. */
   canRunPrograms?: boolean;
-  /** Can this device send and hear multicast? Default true; the iPhone passes false (headless/host-bridge.ts canMulticast). */
-  canMulticast?: boolean;
   /** Is GitHub cloud sync available on this device? Default true. False: the GitHub backup push never starts and the restore answers `not-available`. */
   cloudSync?: boolean;
   /** TEST SEAM: replaces the startup check of the curves (a failing crypto). Never set by the app. */
@@ -276,7 +274,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       replicator: on('YOUCODED_MESH_REPLICATOR'),
       chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
       // The same-wifi direct path (direct/index.ts). A shipped build reads nothing from the environment: a list of addresses there is a rig's tool.
-      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event, i.canMulticast) },
+      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event) },
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
@@ -380,7 +378,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       } else lastProgress.delete(e.job);
       // WHY the memory of "is this project here" is dropped when a copy ends: the project is here now, and "(Not Available)" must go from every list without a restart
       if (e.type === 'done') void import('./project-here').then((m) => m.forgetProjectHere(), (cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'forget which projects are missing after a copy', cause, where: 'mesh.boot-hook' })));
-      pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e);
+      // one or the other: on a phone both routes reach the same page, and a second "done" leaves a finished copy behind
+      if (i.push) i.push(IPC.MESH_FETCH_PROJECT_EVENT, e); else pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e);
     });
     // WHY (sync problems, owner deck project-copy-3 Q-1): the windows are poked when any project's list of problems changes, and read the list themselves
     svc.onProjectAttention(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
