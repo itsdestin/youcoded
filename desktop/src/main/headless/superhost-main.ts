@@ -9,12 +9,12 @@
 import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import net from 'net';
-import os from 'os';
 import { appImageLayout, canGoBack, HEALTHY_AFTER_MS, noteWhenAskedToStop, reportUp, type AppImageLayout } from './superhost-appimage';
 import { realCliEnv, runCli, superHostPaths } from './superhost-cli';
 import { socketTarget } from './superhost-control';
 import { holdDataFolder } from './superhost-lock';
 import { troubleFrom, watchStart } from './superhost-health';
+import { deviceInterfaces } from '../mesh/direct/interfaces';
 
 const REFUSED = 3;
 const RETRY_LATER = 4;
@@ -76,7 +76,7 @@ async function watchHealth(socket: string, l: AppImageLayout, userData: string):
   await watchStart({
     isUp: () => t.status().then(() => true, () => false /* benign: not up yet */),
     trouble: meshStartTrouble,
-    network: () => Object.values(os.networkInterfaces()).some((a) => a?.some((i) => !i.internal)),
+    network: () => Object.values(deviceInterfaces()).some((a) => a?.some((i) => !i.internal)),
     now: () => performance.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms).unref()),
     exit: (code) => process.exit(code),
