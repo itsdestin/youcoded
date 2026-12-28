@@ -77,6 +77,7 @@ final class RootViewController: UIViewController {
         center.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(tellTimeZone), name: .NSSystemTimeZoneDidChange, object: nil)
 
         Notifier.shared.onOpenSession = { [weak self] sessionId in self?.bridge.openSession(sessionId) }
         Notifier.shared.onOpenLink = { [weak self] url in self?.openLink(url) }
@@ -92,7 +93,7 @@ final class RootViewController: UIViewController {
             self.handleHostCall(method, params, reply)
         }
         // The backend may connect (or reconnect, after iOS suspended the app) at any time: tell it where things stand.
-        hostSocket.onBackendConnected = { [weak self] in self?.tellForeground() }
+        hostSocket.onBackendConnected = { [weak self] in self?.tellForeground(); self?.tellTimeZone() }
         guard let hostPort = hostSocket.start() else {
             show(failure: "The app could not open a local connection for the assistant.")
             return
@@ -307,6 +308,11 @@ final class RootViewController: UIViewController {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
+    }
+
+    // The backend keeps its own copy of the zone (headless/time-zone.ts); also said on reconnect, after a sleep.
+    @objc private func tellTimeZone() {
+        hostSocket.emit(event: "timezone", params: ["zone": TimeZone.current.identifier])
     }
 
     /// `cannotReach`: this app knocked on the backend's door and nobody answered, so the backend should reopen it
