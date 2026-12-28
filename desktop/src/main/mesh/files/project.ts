@@ -2646,6 +2646,8 @@ export class MeshProject {
         if (!(await this.damaged(cause))) return false;
         this.repairSpent = true;
         this.log('the hidden history is damaged: repairing it');
+        { const c = cause as { syncErrorCode?: string; code?: unknown; message?: string; stack?: string } | null; const rp = await this.sgit.run(['rev-parse', '--git-dir'], { ok: true }); const cf = await fs.promises.readFile(path.join(this.histDir, 'config'), 'utf8').catch((e: Error) => e.message); const real = await fs.promises.realpath(this.root).catch((e: Error) => e.message);
+          process.stdout.write(`DAMAGEDIAG ${JSON.stringify({ root: this.root, real, syncErrorCode: c?.syncErrorCode, code: c?.code, message: c?.message?.slice(0, 600), stack: c?.stack?.split('\n').slice(1, 7), revParse: { code: rp.code, out: rp.out.slice(0, 200), all: JSON.stringify(rp).slice(0, 600) }, config: cf.slice(0, 500) })}\n`); }
         // (a small repair that git itself fails part way through has not been enough; a check that ran out of time proves nothing)
         const mended = await this.mend().catch((e: unknown) => { if (e instanceof CarrierGitError && e.code !== 124) return false; throw e; });
         if (mended) return true;
