@@ -36,6 +36,33 @@ const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 const GIT_TEMP_NAME = /^\.(.+)\.yc-git-[a-f0-9]{16}$/;
 /** A history folder older than this and not in use by this run is left from a copy that was killed. */
 const GIT_TEMP_STALE_MS = 10 * 60_000;
+/** WHY: a phone or a sleeping computer is counted "on" but never answers, and waiting it out took 40 s of a Restore. Once one device has said yes, the others get this much longer. */
+const LATE_ANSWER_MS = 2_000;
+
+/** Ask all at once. Ends when everyone answered, or the chat's own device said yes, or `lateMs` after the first yes; those still silent are told to stop. */
+export async function askRound<R extends { ok: boolean }>(online: string[], host: string | null, ask: (h: string, signal: AbortSignal) => Promise<R>, lateMs: number, signal?: AbortSignal): Promise<Array<{ h: string; r: R }>> {
+  const stop = new AbortController();
+  const abort = (): void => stop.abort();
+  signal?.addEventListener('abort', abort);
+  if (signal?.aborted) abort();
+  const got = new Map<string, R>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let left = online.length;
+      if (!left) resolve();
+      for (const h of online) {
+        ask(h, stop.signal).then((r) => {
+          got.set(h, r);
+          if (--left === 0 || (r.ok && h === host)) resolve();
+          else if (r.ok) timer ??= setTimeout(resolve, lateMs);
+        }, reject);
+      }
+    });
+    // in `online` order, which decides between equals
+    return online.flatMap((h) => (got.has(h) ? [{ h, r: got.get(h)! }] : []));
+  } finally { clearTimeout(timer); abort(); signal?.removeEventListener('abort', abort); }
+}
 
 /** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
@@ -97,6 +124,8 @@ export interface FetcherOptions {
   emit(e: FetchEvent): void;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
+  /** How long the others are waited for after the first yes. */
+  lateAnswerMs?: number;
   /** How often a cut copy looks for its other device again (default 5 s), and how old a waiting copy may get before it is given up and removed (default 7 days). Test seams: `now`. */
   retryMs?: number; maxAgeMs?: number; now?: () => number; /** How long a holder may keep answering busy / no room before the copy gives up with that reason (default 1 hour). */ busyMaxMs?: number;
   /** How long a person's press is held while the other device only answers busy (default 20 s: the window gives a start 30 s, project-copy-actions.ts). */ pressWaitMs?: number;
@@ -199,7 +228,7 @@ export class ProjectFetcher {
   /** Ask every device that is on. Several that name different projects are never chosen between. */
   private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; holders: string[]; info: InfoBody } | { ok: false; failure: FetchFailure }> {
     const { online, offlineCount, host } = await this.#o.port.holders(chat);
-    const round = () => Promise.all(online.map(async (h) => ({ h, r: await this.#o.client.ask(h, chat, signal) })));
+    const round = () => askRound<Awaited<ReturnType<FetchClient['ask']>>>(online, host ?? null, (h, s) => this.#o.client.ask(h, chat, s), this.#o.lateAnswerMs ?? LATE_ANSWER_MS, signal);
     const answers = await this.whileBusy(round, (all) => !all.some((a) => a.r.ok) && all.some((a) => !a.r.ok && a.r.reason === 'busy'), signal);
     if (signal?.aborted) return fail('cancelled');
     const yes = answers.filter((a): a is { h: string; r: { ok: true; info: InfoBody } } => a.r.ok);
