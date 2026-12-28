@@ -185,6 +185,7 @@ ios/runtime/shell/conformance-run.mjs <built dir>` (adds `--jitless`, a symlinke
 CI under Node 18 (`ios-ci.yml`); (3) inside the real app in the simulator: with `YOUCODED_IOS_SHELL_SELFTEST=1` the build also
 bundles `selftest.ts`, which runs the list through the real `Bash` path at start-up and writes `SHELL_SELFTEST PASS n/n` (or
 `FAIL <command>: <why>`) to `backend.log`; the workflow fails without PASS. A release build never contains the list.
+- **Home-wifi announcements (Mesh, seen on a real phone 2026-12-28, iOS 27.2.1, test-signed build without the multicast permission):** receiving them works, sending is refused (`multicast-send:EADDRNOTAVAIL`, one log line per start). Apple's table (TN3179) says receiving needs the permission too, and a released build may behave differently, so nothing may depend on an iPhone hearing them: it connects by told and remembered addresses.
 
 ## Background
 
