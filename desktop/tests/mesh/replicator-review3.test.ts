@@ -1,5 +1,6 @@
 // Independent review 3: the writer's "may I append" gate, the checksummed records, the unbacked-claim clock and the small findings. Each test names the behaviour a person would notice.
 import * as fs from 'node:fs';
+import os from 'node:os';
 import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -143,7 +144,7 @@ describe('the unbacked-claim clock', () => {
 
 describe('signed points and covering points', () => {
   it('two loads of one version that overlap an add never lose the point that was added', async () => {
-    const dir = fs.mkdtempSync(nodePath.join(fs.realpathSync('/tmp'), 'r3-sh-')); const wire = randomBytes(32);
+    const dir = fs.mkdtempSync(nodePath.join(fs.realpathSync(os.tmpdir()), 'r3-sh-')); const wire = randomBytes(32);
     let reads = 0; const slow = { ...realFs, readFile: async (p: string) => { const got = await realFs.readFile(p); if (reads++ === 0) await new Promise((r) => setTimeout(r, 150)); return got; } }; // it READS first, then is slow to answer: a stale answer // only the FIRST read is slow
     const heads = new SignedHeads(slow as typeof realFs, dir);
     const pt = { lines: 3, hash: randomBytes(32), sig: randomBytes(64), spanBytes: 10 };

@@ -165,7 +165,8 @@ export class MeshProjects {
     // WHY first: a registration still under way would otherwise put up its watch after the others were closed, and go on writing into a stopped set
     this.#closed = true;
     const soon = <T>(work: Promise<T>): Promise<unknown> => (this.mesh.quitting ? Promise.race([work, new Promise<void>((r) => { setTimeout(r, QUIT_ROUND_MS).unref?.(); })]) : work);
-    await soon(Promise.allSettled([...this.#starting]));
+    // (only a stop for good: a switch of set waits for no registration, which may itself be waiting for the switch; one that ends late throws on the restart)
+    if (this.mesh.halted) await soon(Promise.allSettled([...this.#starting]));
     // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
     const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
     await soon(rounds);
@@ -683,6 +684,8 @@ export class MeshProjects {
       setMeshStopped(space.root, false);
       await this.showProjectName(projectId, space.root);
     }
+    // (before the folder is marked as the Mesh's: after a stop or a switch of set nothing would take the mark off again)
+    if (this.#closed || this.#files !== files) throw new Error('project files restarted while this folder was being shared');
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
     const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), notes: () => this.settleProjectNotes(projectId, space.root), onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
