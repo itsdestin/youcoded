@@ -296,17 +296,25 @@ function unwatchedPath(root: string, ignoredDirs: ReadonlySet<string> | undefine
 function recursiveSource(o: ProjectWatcherOptions): (root: string, h: WatchHandlers) => WatchSource {
   return (root, h) => {
     let closed = false;
-    const watcher = fs.watch(root, { recursive: true }, (_type, name) => {
+    const seen = (type: string, name: string | Buffer | null): void => {
       if (closed) return;
       // no name: the system lost track of which file; a round finds out
       if (!name) { h.event('unknown', root); return; }
       const file = path.join(root, String(name));
+      if (unwatchedPath(root, o.ignoredDirs, file)) return;   // before the look: a package install is thousands of these
       void fs.promises.lstat(file).then((st) => st, () => undefined /* benign: gone, which is a change too */).then((st) => {
         if (closed || unwatchedPath(root, o.ignoredDirs, file, st)) return;
-        // WHY only a file is 'change': it is then held back until it stops changing, and a folder reports a change whenever anything in it does
-        h.event(!st ? 'unlink' : st.isDirectory() ? 'addDir' : 'change', file);
+        // WHY a folder's "changed" is dropped: Windows sends it for anything inside, ignored folders and this app's own included (a round would
+        // then start the next one); what matters inside has its own event, and a new or renamed folder is a "rename"
+        if (st?.isDirectory() && type === 'change') return;
+        // WHY only a file is 'change': it is then held back until it stops changing. Not the other watch's 'add'/'unlink' words: nothing is counted here
+        h.event(!st ? 'gone' : st.isDirectory() ? 'dir' : 'change', file);
       });
-    });
+    };
+    let watcher: fs.FSWatcher;
+    // watch() throws at once for a folder gone that instant, or a disk that cannot be watched: said the same way as a later error
+    try { watcher = fs.watch(root, { recursive: true }, seen); }
+    catch (e) { queueMicrotask(() => h.error(e)); return { close: async () => {} }; }
     watcher.on('error', (e) => h.error(e));
     // Windows and Mac start reporting a moment after watch() returns; the first round comes after that
     const armed = setTimeout(() => h.ready(false, 0), 500); armed.unref?.();
