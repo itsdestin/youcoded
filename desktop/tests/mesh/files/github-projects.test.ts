@@ -14,8 +14,8 @@ import { tmp } from '../helpers';
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
 
-// the repository is named from the folder, as the older sync names it
-const bare = (): string => { const d = path.join(tmp('github-'), `${repoNameForSpace({ id: 'project:work', kind: 'project', root: '' })}.git`); execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', d]); return d; };
+// the repository is named from the folder, as the older sync names it; its address is written with "/" as a GitHub address is, also on Windows
+const bare = (): string => { const d = path.join(tmp('github-'), `${repoNameForSpace({ id: 'project:work', kind: 'project', root: '' })}.git`); execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', d]); return d.replace(/\\/g, '/'); };
 const write = (root: string, f: string, text: string): void => { fs.writeFileSync(path.join(root, f), text); };
 const files = (root: string): string[] => fs.readdirSync(root).filter((f) => !f.startsWith('.')).sort();
 const read = (root: string, f: string): string => fs.readFileSync(path.join(root, f), 'utf8');

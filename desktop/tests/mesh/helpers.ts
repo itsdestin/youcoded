@@ -15,8 +15,8 @@ export function tmp(prefix = 'mesh-'): string {
 }
 /** Remove every folder `tmp` has made so far, with the snapshots named after them (`<folder>-fsnap-N`). A seeded run calls it after each passing seed: one test holds thousands of seeds, and /tmp is memory. */
 export function dropTmp(): void {
-  // WHY maxRetries (test-suite-hygiene: temp teardown retries): a service still finishing a write when the folder is removed made a bare rmSync throw ENOTEMPTY into a passing test under heavy load
-  const gone = (p: string): void => fs.rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  // WHY maxRetries (test-suite-hygiene: temp teardown retries): a service still finishing a write when the folder is removed made a bare rmSync throw ENOTEMPTY into a passing test under heavy load. Windows holds a folder for as long as a git started in it runs, so it waits longer there
+  const gone = (p: string): void => fs.rmSync(p, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 30 : 10, retryDelay: 50 });
   while (made.length) {
     const d = made.pop() as string;
     gone(d);
