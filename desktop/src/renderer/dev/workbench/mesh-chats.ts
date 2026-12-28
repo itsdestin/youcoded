@@ -66,6 +66,8 @@ export function meshChatsPast(variant: string): PastSession[] {
   if (variant === 'chats-unsettled') return patch('wb-mc-3', { needsContinue: 'unsettled' });
   // `chats-elsewhere`: a device with no chat of its own, just paired with one that has some
   if (variant === 'chats-elsewhere') return rows.filter((r) => !r.mesh!.isThisDevice);
+  // `&notAvailable`: the chats' projects are not on this device, so each row also carries "(Not Available)" where space is short
+  if (param('notAvailable')) return rows.map((r, i) => ({ ...r, missingProject: true, projectPath: i % 2 ? '/home/destin/Trip planning' : r.projectPath }));
   if (variant === 'chats-removed') return patch('wb-mc-3', { needsContinue: 'removed' });
   if (variant !== 'chats-project') return rows;
   const off = row('wb-mc-6', 'plan the release notes', 'youcoded', 10 * 60_000, { chatId: 'native:wb-mc-6', runtime: 'native', device: 'phone', deviceName: 'Phone', deviceOnline: false }, { provider: 'native', lastUsedModel: undefined });

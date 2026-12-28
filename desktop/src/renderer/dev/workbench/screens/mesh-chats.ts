@@ -26,6 +26,7 @@ const LIST: readonly ScreenEntry[] = [
   // the list: a chat here, one on a device that is on, one arriving, one on a device that is off, one only an off device holds, and one with long names
   T('chat/resume#mesh-list', { viewport: DESK }),
   T('chat/resume#mesh-list-phone', { viewport: PHONE_LIST }),
+  T('chat/resume#mesh-not-available-phone', { viewport: PHONE_LIST, params: { ...params(), notAvailable: '1', phone: '1' } }),
   // with no second device the rows are exactly today's (no chip, the model back)
   T('chat/resume#mesh-solo', { viewport: DESK, params: params('chats-solo'), sameAs: { name: 'chat/resume', why: 'with no second device the list is exactly today\'s' } }),
   T('chat/resume#mesh-solo-phone', { viewport: PHONE_LIST, params: params('chats-solo') }), // WHY no sameAs: no plain phone Resume list exists to equal, and it is NOT the device-chip list (mesh-list-phone): this one shows today's list with models
