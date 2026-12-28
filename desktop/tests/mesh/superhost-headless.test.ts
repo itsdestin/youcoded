@@ -1,5 +1,6 @@
 // The headless side of a super-host: the start-at-login unit (temp folders ONLY, systemctl is never called), the secret-store gate, the platform word,
 // the command line, and pairing a box with no screen (real services over the stand-in relay; the matching number is checked on the screen device).
+import { itNotOnWindows } from '../platform-marks';   // the super-host runs on Linux only
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -68,7 +69,7 @@ describe('platform word', () => {
 
 describe('command line', () => {
   const quiet = (out: string[]): PairIo => ({ readLine: async () => null, print: (l) => out.push(l), sleep: async () => undefined });
-  it('default folders are the super-host\'s own and are only computed, never created', () => {
+  itNotOnWindows('default folders are the super-host\'s own and are only computed, never created', () => {
     const p = superHostPaths({ env: {}, home: '/home/u', nodePath: '', launcherPath: '' });
     expect(p.userData).toBe('/home/u/.local/share/youcoded-superhost');
     expect(p.configDir).toBe('/home/u/.config');
@@ -147,7 +148,7 @@ describe('pairing a box with no screen', () => {
     expect(screen.status().rosterCount).toBe(1);
   });
 
-  it('the local socket answers only status / join / join-status / make-super-host / quit, is private to the owner, and carries a pairing end to end', async () => {
+  itNotOnWindows('the local socket answers only status / join / join-status / make-super-host / quit, is private to the owner, and carries a pairing end to end', async () => {
     relay = await new FakeRelay().ready();
     const screen = await mk('Desktop'); const box = await mk('Pi', true);
     await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
@@ -170,7 +171,7 @@ describe('pairing a box with no screen', () => {
     expect(JSON.parse(reply)).toEqual({ ok: false, error: 'unknown-command' });
   });
 
-  it('a line that is too long ends the connection even when it arrives with its line break', async () => {
+  itNotOnWindows('a line that is too long ends the connection even when it arrives with its line break', async () => {
     const box = await mk('Pi', true);
     const f = path.join(tmp('sock4-'), 'control.sock');
     socks.push(await startControlSocket(box, f));
@@ -186,7 +187,7 @@ describe('pairing a box with no screen', () => {
     expect(fs.readFileSync(f, 'utf8')).toBe('precious');
   });
 
-  it('a control socket that something still answers on is not taken over, a left-over one is, and a socket that never answers times out', async () => {
+  itNotOnWindows('a control socket that something still answers on is not taken over, a left-over one is, and a socket that never answers times out', async () => {
     const box = await mk('Pi', true);
     const d = tmp('sock3-'); const f = path.join(d, 'control.sock');
     const first = await startControlSocket(box, f);
@@ -237,7 +238,7 @@ describe('pairing a box with no screen', () => {
     };
     const approve = async (screen: MeshService): Promise<void> => { await until(() => !!screen.pairingPrompt(), 'prompt'); await screen.hostPairingDecide(screen.pairingPrompt()!.conn, true); };
 
-    it('starts the box, pairs with the number approved on the screen device, turns super-host on, enables start at login and says what to do about staying on with nobody logged in', async () => {
+    itNotOnWindows('starts the box, pairs with the number approved on the screen device, turns super-host on, enables start at login and says what to do about staying on with nobody logged in', async () => {
       const w = await world(); const m = machine();
       const { code } = await w.screen.openPairingViaRelay();
       const out: string[] = [];
@@ -258,7 +259,7 @@ describe('pairing a box with no screen', () => {
       expect(out.join('\n')).not.toContain(code);
     });
 
-    it('linger is turned on without asking; a refusal prints the command to run later and setup still finishes; already on says nothing about it', async () => {
+    itNotOnWindows('linger is turned on without asking; a refusal prints the command to run later and setup still finishes; already on says nothing about it', async () => {
       const w = await world(); const m = machine();
       const { code } = await w.screen.openPairingViaRelay();
       const refused = async (cmd: string, args: string[]) => (cmd === 'loginctl' && args[0] === 'enable-linger' ? { code: 1, out: '' } : m.run(cmd, args));
@@ -274,7 +275,7 @@ describe('pairing a box with no screen', () => {
       expect(out.join('\n')).not.toContain('nobody is logged in');
     });
 
-    it('running it again on a set-up box starts nothing new, pairs nothing and still ends done', async () => {
+    itNotOnWindows('running it again on a set-up box starts nothing new, pairs nothing and still ends done', async () => {
       const w = await world(); const m = machine({ linger: 'yes' });
       const { code } = await w.screen.openPairingViaRelay();
       const first = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'yes'], []));
@@ -287,7 +288,7 @@ describe('pairing a box with no screen', () => {
       expect(out[out.length - 1]).toBe('Done. This computer is now your super-host.');
     });
 
-    it('when systemctl cannot enable the unit it says so with the exact command and exits 1', async () => {
+    itNotOnWindows('when systemctl cannot enable the unit it says so with the exact command and exits 1', async () => {
       const w = await world(); const m = machine({ enableCode: 1 });
       const { code } = await w.screen.openPairingViaRelay(); const out: string[] = [];
       const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'yes'], out));
@@ -304,7 +305,7 @@ describe('pairing a box with no screen', () => {
       expect(fs.existsSync(path.join(w.p.userData, 'mesh-switch.json'))).toBe(false);
     });
 
-    it('status and stop talk to the running box, and say so plainly when it is not running', async () => {
+    itNotOnWindows('status and stop talk to the running box, and say so plainly when it is not running', async () => {
       const w = await world(); const m = machine(); const out: string[] = [];
       expect(await runCli(['status'], { ...w.cli, run: m.run }, typist([], out))).toBe(1);
       expect(out.join('\n')).toContain('The super-host is not running.');
@@ -393,7 +394,7 @@ describe('pairing a box with no screen', () => {
       expect(b).not.toContain(line);
     });
 
-    it('messages name the command that works on this install', async () => {
+    itNotOnWindows('messages name the command that works on this install', async () => {
       const pkg = fake(); const a: string[] = [];
       await runCli(['status'], pkg.cli, io([], a));
       expect(a).toEqual(['The super-host is not running. To set it up, run: youcoded-superhost setup']);

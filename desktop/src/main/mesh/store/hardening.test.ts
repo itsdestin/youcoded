@@ -1,6 +1,7 @@
 // Tests for the independent review of the chat store (docs/active/reviews/2026-11-14-mesh-store-code-review.md).
 // Each finding id (C1, C2, H1...) names the demonstration that review ran; here that demonstration is a test.
 // Synthetic data only. Kept apart from store.test.ts so the finding-to-test mapping stays readable.
+import { itNotOnWindows } from '../../../../tests/platform-marks';   // Windows: a locked lock file cannot be removed at all
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -181,7 +182,7 @@ describe('C2: one writer per store root', () => {
     await c.close();
   });
 
-  it('defence in depth: even with the lock file removed by hand, a stale writer refuses to overwrite a moved index', async () => {
+  itNotOnWindows('defence in depth: even with the lock file removed by hand, a stale writer refuses to overwrite a moved index', async () => {
     const A = await openWith(t.dir); await A.append(V(1), 0, 0, rows(10));
     fs.unlinkSync(path.join(t.dir, 'LOCK.db'));
     dropLockAsIfProcessDied(t.dir);          // B stands for another process, which knows nothing of A's hold
