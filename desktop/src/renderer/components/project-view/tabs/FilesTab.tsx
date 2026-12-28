@@ -409,7 +409,16 @@ function FilesTabImpl({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsub = window.claude.artifacts?.onChanged?.((evt: any) => {
       if (evt.projectRoot !== project.path || evt.by !== 'external') return;
-      if (evt.kind !== 'add' && evt.kind !== 'remove') return;  // edits refetch per-file
+      if (evt.kind === 'edit') {
+        // Only the edited card's time moves, so its preview reads the file again and nothing reorders under the reader.
+        const at = new Date().toISOString();
+        const touch = (list: ArtifactRecord[]) => (list.some((a) => a.id === evt.artifactId || a.path === evt.artifactId)
+          ? list.map((a) => (a.id === evt.artifactId || a.path === evt.artifactId ? { ...a, lastModified: at } : a)) : list);
+        setFolderFiles(touch);
+        setArtifacts(touch);
+        return;
+      }
+      if (evt.kind !== 'add' && evt.kind !== 'remove') return;
       if (hiddenRef.current) { missedChangeRef.current = true; return; }
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { timer = null; refreshRef.current(); }, 500);

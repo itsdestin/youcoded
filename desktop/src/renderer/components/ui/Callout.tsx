@@ -90,7 +90,8 @@ export function Callout({ tone = 'info', title, className = '', collapsible = fa
   const text = (
     <>
       {title && <div className={`text-xs font-medium ${children ? 'mb-0.5' : ''} ${t.title}`.trim()}>{title}</div>}
-      {children && <div className={`text-xs ${t.body}`}>{children}</div>}
+      {/* break-words: a long folder path has nowhere to wrap and pushed past a phone's edge */}
+      {children && <div className={`text-xs break-words ${t.body}`}>{children}</div>}
     </>
   );
   // Buttons always sit BELOW the Details fold.
