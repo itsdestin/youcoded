@@ -40,6 +40,7 @@ import { safeStorage } from 'electron';
 import { hostSecretStoreBackend } from './electron-headless';
 import type { Platform } from '../platform';
 import { canRunPrograms, hasHost, hostNotify, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
+import { followPhoneZone } from './time-zone';
 import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
 import { reportFailure } from '../report-failure';
@@ -158,6 +159,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
 
   // The phone's notification counts working and waiting sessions. The backend decides; the app says when it is on
   // screen, so a reply that lands meanwhile counts as unseen.
+  if (hasHost()) followPhoneZone();
   if (hasHost() && nativeRuntime) {
     startBackgroundStatus({
       records: nativeRuntime.records,
