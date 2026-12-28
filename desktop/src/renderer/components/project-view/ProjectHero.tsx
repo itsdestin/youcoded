@@ -11,6 +11,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useEscClose } from '../../hooks/use-esc-close';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
+import { canKeepProjectFiles } from '../../can-keep-project-files';
 import { ONLY_HERE, waitingSentence, type SyncDot } from '../sync-dot-state';
 import { useReach } from '../mesh/reach';
 
@@ -292,7 +293,7 @@ export function ProjectHero({
       : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
   const red = !!problems?.red && !onlyThere;
   const failedBox = plainPill?.box?.kind === 'failed';
-  const syncPill: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
+  const offered: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
     : red && !failedBox ? {
         short: 'Sync problem', tone: 'text-fg-2',
         box: {
@@ -305,7 +306,9 @@ export function ProjectHero({
     : problems?.behind && !failedBox ? { short: problems.behind, tone: 'text-fg-2', box: { kind: 'note', text: problems.behind } }
     : plainPill;
   // Sentences that sit above what the box already offers: the small ones, or those beside a failing save.
-  const notices = problems && !onlyThere && syncPill === plainPill ? problems.lines : [];
+  const notices = problems && !onlyThere && offered === plainPill ? problems.lines : [];
+  // Where project files cannot be kept, the chip states the fact and offers nothing (a note has nothing to press).
+  const syncPill: typeof plainPill = offered?.box && offered.box.kind !== 'note' && !canKeepProjectFiles() ? { ...offered, box: null } : offered;
   const dot = red ? 'red' : onlyThere ? 'gray' : sync?.dot.color;
 
   return (

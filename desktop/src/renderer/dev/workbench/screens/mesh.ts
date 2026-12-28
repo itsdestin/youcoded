@@ -86,6 +86,8 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes(`${MOVE}#here`, { watch: 'live', mark: MOVE, steps: [] }),
   // the offer for a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer): opened by its name from the watch strip, on the computer and on the phone
   ...menuScenes('chat/talk-offer#main', { watch: 'live', more: { project: 'missing' }, mark: 'chat/talk-offer', steps: [] }),
+  // the same offer on an iPhone, which cannot keep project files: no second button
+  { name: 'chat/talk-offer#iphone', tags: ['chat', 'dialog', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', project: 'missing', ios: '1' }, mark: 'chat/talk-offer', waitMs: 1500 },
   // project copy (owner decks mesh-sync-project-copy and -2): the offer with its second button, the one-card confirmation, the strip above the message box in every state. `copy=` scripts the engine (dev/workbench/mesh-mock.ts).
   ...menuScenes('chat/talk-offer#off', { watch: 'live', more: { project: 'missing', copy: 'off' }, mark: 'chat/talk-offer', steps: [] }),
   // the hover hint on the greyed second button: it must hang outside the button group and cover no label

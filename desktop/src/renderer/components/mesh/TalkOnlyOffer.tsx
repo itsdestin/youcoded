@@ -7,6 +7,7 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
+import { canKeepProjectFiles } from '../../can-keep-project-files';
 import { carryPick, continueHereAsking, keepModelPick } from './model-ask';
 import { StatusStrip } from '../ui/StatusStrip';
 import { continueWhenArrived, stopFlag } from './continue-wait';
@@ -272,5 +273,5 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     <CopyOfferButton onPress={() => setStep('confirm')} disabled={facts.kind !== 'ok'}
       hint={unavailable ? hintFor(facts.failure, hostName) : undefined} />
   );
-  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} canCancel={!tooLate} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} present={facts.kind === 'ok' && !!facts.facts.existing} />;
+  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} canCancel={!tooLate} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={canKeepProjectFiles() ? second : undefined} present={facts.kind === 'ok' && !!facts.facts.existing} />;
 }
