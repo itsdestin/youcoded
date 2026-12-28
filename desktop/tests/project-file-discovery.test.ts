@@ -88,14 +88,11 @@ describe('discoverProjectFiles', () => {
     }
   });
 
-  it('caches within the TTL (same array instance) until invalidated', async () => {
+  it('does not remember a finished walk, so the next ask reads the disk', async () => {
     invalidateDiscoveryCache(root);
     const a = await discoverProjectFiles(root);
     const b = await discoverProjectFiles(root);
-    expect(b).toBe(a); // cached result reused
-    invalidateDiscoveryCache(root);
-    const c = await discoverProjectFiles(root);
-    expect(c).not.toBe(a); // fresh scan after invalidation
+    expect(b).not.toBe(a);
   });
 
   // import-file.ts copies to a `.youcoded-import-*.part` temp in the destination and renames; a crash
@@ -150,8 +147,10 @@ describe('discoverProjectFiles cost', () => {
       expect(stat).not.toHaveBeenCalled();
       const listed = await discoverProjectFiles(tmp);
       expect(listed.files.every((f) => f.lastModified !== '')).toBe(true);
-      // The list walk is good enough for a count, so it is reused.
-      expect(await discoverProjectFiles(tmp, { countOnly: true })).toBe(listed);
+      // A list walk under way is good enough for a count, so it is shared.
+      const running = discoverProjectFiles(tmp);
+      expect(discoverProjectFiles(tmp, { countOnly: true })).toBe(running);
+      expect(await running).not.toBe(listed);
     } finally {
       vi.restoreAllMocks();
       fs.rmSync(tmp, { recursive: true, force: true });
