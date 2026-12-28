@@ -97,6 +97,22 @@ export function whenCopyEnds(chat: string): Promise<'done' | 'ended'> {
 const sessionOfChat = new Map<string, string>();
 export function bindCopySession(chat: string, sessionId: string): void { sessionOfChat.set(sessionId, chat); emit(); }
 export const boundChat = (sessionId: string): string | null => sessionOfChat.get(sessionId) ?? null;
+/** A press that is still asking the other devices has no job yet: its ring shows from the tap, and Stop means "do not start". */
+const ASKING = 'asking:';
+const stoppedAsks = new Set<string>();
+let asks = 0;
+export function askCopy(chat: string): string {
+  const job = `${ASKING}${++asks}`;
+  beginCopy(chat, job, 0);
+  return job;
+}
+export const askStopped = (job: string): boolean => stoppedAsks.has(job);
+/** True when this ring was only asking: there is nothing for the computer to cancel. */
+export function stopAsking(copy: CopyView): boolean {
+  if (!copy.job.startsWith(ASKING)) return false;
+  stoppedAsks.add(copy.job); dismissCopy(copy.chat);
+  return true;
+}
 /** Take the strip away (after the finished line has been shown, or a stop / failure was read). */
 export function dismissCopy(chat: string): void { if (views.delete(chat)) emit(); }
 export function setSwitching(chat: string, s: CopyView['switching'] | undefined): void {
