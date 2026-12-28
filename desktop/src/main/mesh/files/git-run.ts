@@ -31,6 +31,8 @@ export const NEUTRALISED_KEYS: readonly string[] = [
 ];
 
 const DEFAULT_TIMEOUT_MS = 2 * 60 * 1000;
+// "No file" for git. WHY not os.devNull: on Windows it is `\\.\nul`, which Git for Windows cannot open, so every call failed. It translates `/dev/null` itself.
+const NO_FILE = '/dev/null';
 
 // WHY a switch here: a phone that cannot start a program (the iPhone) must never reach `spawn('git')`. Every carrier call funnels through CarrierGit.bytes, so one
 // check there covers project history, copies and the audit. Process-wide because the carrier is built in six places and the answer belongs to the device, not the call.
@@ -99,7 +101,7 @@ export class CarrierGit {
     return [
       ...SAFE_GIT_OVERRIDES,
       '-c', 'core.pager=cat', '-c', 'core.editor=true', '-c', 'core.askPass=',
-      '-c', `core.attributesFile=${os.devNull}`, '-c', `core.excludesFile=${os.devNull}`,
+      '-c', `core.attributesFile=${NO_FILE}`, '-c', `core.excludesFile=${NO_FILE}`,
       '-c', 'diff.external=', '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false',
       '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.untrackedCache=false',
       '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch', ...oldGitFlush(), ...longPaths(),
@@ -130,7 +132,7 @@ export class CarrierGit {
       TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP,
       ...CarrierGit.phoneRuntimeEnv(process.env),
       GIT_DIR: this.o.gitDir, GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
+      GIT_CONFIG_GLOBAL: NO_FILE, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
       LC_ALL: 'C', TZ: 'UTC',
       ...(o.env ?? {}),
     };
