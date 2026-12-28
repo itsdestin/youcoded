@@ -30,6 +30,7 @@ import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
 import { CarrierGit } from './git-run';
 import { ensureYoucodedExcluded } from './git-exclude';
+import { renameReplacing } from '../../artifacts/cas-write';
 
 const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
 const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
@@ -716,7 +717,8 @@ export class ProjectFetcher {
       await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, stage: 'placing' as const } : x)));   // WHY before the marker goes: the sweep can then tell a verified copy whose marker was removed from a stranger's folder
       await fs.promises.rm(path.join(temp, IN_PROGRESS_MARKER), { force: true });
       if (ctl.signal.aborted) { await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job); result = { reason: 'cancelled' }; throw new Stop(); }
-      try { await fs.promises.rename(temp, dest); }
+      // Windows: a virus scanner or indexer holds files that were just written for a moment
+      try { await renameReplacing(temp, dest); }
       catch (e) { const c = (e as NodeJS.ErrnoException).code; result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
       published = true;
       // the note about the downloaded file is of no use in the finished project (best effort: it lives in the hidden folder, which sync ignores)
