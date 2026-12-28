@@ -11,12 +11,13 @@ const OFFICE_QUIT = 'the computer asks its own document editors before it closes
 /** Sent to the computer's windows, never to the phone or browser page. */
 export const PUSHES_NOT_FOR_PHONE: Record<string, string> = {
   'buddy:attach-file': BUDDY, 'buddy:bar-state': BUDDY, 'buddy:chat-size': BUDDY, 'buddy:chat-state': BUDDY, 'buddy:mascot-state': BUDDY, 'buddy:status-changed': BUDDY,
-  'session:attention-summary': BUDDY, 'session:focus-request': BUDDY, 'session:seen-in-buddy': BUDDY,
+  'session:attention-summary': BUDDY, 'session:seen-in-buddy': BUDDY,
   'session:cross-window-cursor': WINDOWS, 'session:ownership-acquired': WINDOWS, 'session:ownership-lost': WINDOWS,
   'window:directory-updated': WINDOWS, 'window:leader-changed': WINDOWS,
   'window:close-request': FRAME, 'window:close-request-cancelled': FRAME, 'window:fullscreen-changed': FRAME,
   'update:install-progress': UPDATES, 'update:progress': UPDATES,
   'office:journal-request': OFFICE_QUIT, 'office:unsaved-prompt': OFFICE_QUIT,
+  'session:focus-request': 'sent by the buddy and by a clicked computer notification; the phone app handles its own taps (use-open-session-from-host.ts)',
   'first-run:state': 'only the phone\'s own app listens (it is delivered there); a browser never sets the computer up',
   'remote:status': 'a visiting page is itself the remote connection and reads its own state',
   'tts:chunk': 'the computer\'s speech sound goes to its own window; a phone speaks with its own voice',
