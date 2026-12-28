@@ -54,6 +54,7 @@ describe('a local save starts a round', () => {
     const root = fs.realpathSync(tmp('pw-')); fs.mkdirSync(path.join(root, '.youcoded', 'mesh-files'), { recursive: true });
     let n = 0; w = ProjectWatcher.start({ root, pump: async () => { n++; fs.writeFileSync(path.join(root, '.youcoded', 'mesh-files', `s${n}`), 'x'); fs.writeFileSync(path.join(root, '.youcoded', `t${n}`), 'x'); }, ...T });
     await new Promise((r) => setTimeout(r, 2_000));
+    // settle: nothing more must happen
     const settled = n; await new Promise((r) => setTimeout(r, 2_000));
     expect(n).toBe(settled);
   }, 20_000);

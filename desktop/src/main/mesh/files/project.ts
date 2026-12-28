@@ -1202,7 +1202,7 @@ export class MeshProject {
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
     const waiting: string[] = [];
     // (one that cannot be read just now cannot be seen to have changed: it stays out, or a momentary lock would bring the deleted file back)
-    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile() && await this.fileIs(rel, oid).catch(() => true)) waiting.push(rel);
+    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile() && await this.fileIs(rel, oid).catch(() => true /* benign: unreadable now, kept out until it can be compared */)) waiting.push(rel);
     return [...r, ...waiting, ...await this.unlistedToSave(), ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
   }
 
