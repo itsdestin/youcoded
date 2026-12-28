@@ -44,4 +44,18 @@ describe('names that differ only in capitals', () => {
     w.write('B', 'Notes.md', 'capital, edited on B\n'); await w.quiesce();
     expect(w.read('A', 'Notes.md')).toBe('capital, edited on B\n');
   }, 300_000);
+
+  it('a file saved under the freed name before the hidden one is back is kept too, never written over it', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { foldsNames: true });
+    w.write('A', 'notes.md', 'small\n'); w.write('A', 'keep.txt', 'k\n'); await w.quiesce();
+    w.write('A', 'Notes.md', 'capital\n'); await w.quiesce();
+    // another file still being written holds the bringing-back off, and the person saves the name again meanwhile
+    const B = w.devs.get('B')!.project; let busy = ['keep.txt']; B.setUnsettled(async () => busy);
+    w.rm('B', 'notes.md'); w.write('B', 'keep.txt', 'k, still being written\n'); await w.step(); await w.step();
+    w.write('B', 'Notes.md', 'saved again on B\n'); busy = []; await w.quiesce();
+    for (const n of ['A', 'B']) {
+      const texts = w.files(n).map((f) => w.read(n, f));
+      expect(texts, n).toContain('capital\n'); expect(texts, n).toContain('saved again on B\n');
+    }
+  }, 300_000);
 });

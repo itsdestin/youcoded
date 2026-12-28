@@ -1290,7 +1290,8 @@ export class MeshProject {
     const backAgain = (this.state.asideWas ?? []).filter((p) => !(this.state.aside ?? []).includes(p));
     for (const p of [...hiddenPrev, ...backAgain]) {
       if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
-      if (!(await this.lstatOrNull(path.join(this.root, p)).catch(() => null /* benign: put looks again */))) {
+      // WHY a set-aside one even when something is at the name: that is a file saved there meanwhile (the disk takes both spellings for one). put() keeps it under a copy name; skipped, the next save would record it AS the hidden file
+      if (backAgain.includes(p) || !(await this.lstatOrNull(path.join(this.root, p)).catch(() => null /* benign: put looks again */))) {
         const done = await this.put(p, (await this.hist.treeEntries(cur)).get(p)!, '', false, []);
         if (done !== 'written' && done !== 'kept') await this.saveHeld({ ...this.state.held, [p]: { base: '', why: done } });
       }
