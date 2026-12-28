@@ -7,7 +7,7 @@ import { keychainLaunchOptions, NoSecureStorageError } from '../src/main/provide
 
 const metadata = { packaged: true, appPath: '/app/app.asar', name: 'YouCoded Dev (test)', backend: 'kwallet6', scratch: '/tmp/private-keychain', env: { ELECTRON_RUN_AS_NODE: '1', DISPLAY: ':0', YOUCODED_PROFILE: 'dev' } };
 
-/** The parts of the app the startup file loads; the lock check and the compile cache are not the app. */
+/** The parts of the app the startup file loads; the lock check, the compile cache and the test-build setup are not the app. */
 function bootstrapLoads(root: string, helper: boolean, firstCopy: boolean): string[] {
   const source = fs.readFileSync(path.join(root, 'src/main/bootstrap.ts'), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
@@ -16,10 +16,11 @@ function bootstrapLoads(root: string, helper: boolean, firstCopy: boolean): stri
     process: { env: helper ? { YOUCODED_KEYCHAIN_HELPER: '1' } : {} },
     require: (name: string) => {
       loaded.push(name);
+      if (name === './test-copy') return { applyTestCopy: () => undefined };
       return name === './single-instance' ? { claimInstance: () => firstCopy, quitSecondCopy: () => undefined } : {};
     },
   });
-  return loaded.filter((n) => n !== 'module' && n !== './compile-cache-dir' && n !== './single-instance');
+  return loaded.filter((n) => n !== 'module' && n !== './compile-cache-dir' && n !== './single-instance' && n !== './test-copy');
 }
 
 describe('keychain helper launch isolation', () => {

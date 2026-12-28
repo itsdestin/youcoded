@@ -63,15 +63,19 @@ export function testCopyPlan({ realHome, appData, platform, env, exists }: TestC
     GIT_CONFIG_VALUE_0: '',
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: 'never',
+    // ssh finds the person's keys whatever HOME says, so git gets no ssh at all.
+    GIT_SSH_COMMAND: 'test-copy-has-no-ssh',
     DISABLE_AUTOUPDATER: '1',
   };
-  const unset = Object.keys(env).filter((k) => /^(GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_ASKPASS|SSH_ASKPASS|CLAUDE_CONFIG_DIR|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|OPENROUTER_API_KEY|YOUCODED_SUPERHOST_UPDATES)$/.test(k) || /^CLAUDE_CODE_.*(TOKEN|KEY|SECRET|OAUTH|AUTH)/.test(k));
+  const unset = Object.keys(env).filter((k) => /^(GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_SSH|GIT_ASKPASS|SSH_ASKPASS|CLAUDE_CONFIG_DIR|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|OPENROUTER_API_KEY|YOUCODED_SUPERHOST_UPDATES)$/.test(k) || /^CLAUDE_CODE_.*(TOKEN|KEY|SECRET|OAUTH|AUTH)/.test(k));
   if (platform === 'win32') {
     set.APPDATA = p.join(home, 'AppData', 'Roaming');
     set.LOCALAPPDATA = p.join(home, 'AppData', 'Local');
     set.HOMEDRIVE = home.slice(0, 2);
     set.HOMEPATH = home.slice(2);
   }
+  // The real app keeps a downloaded, waiting update in the temporary folder.
+  set.TMPDIR = set.TEMP = set.TMP = platform === 'win32' ? p.join(set.LOCALAPPDATA, 'Temp') : p.join(home, 'tmp');
   // A Mac names Claude Code's keychain entry after this folder; without it the copy would share the real one.
   if (platform === 'darwin') set.CLAUDE_CONFIG_DIR = p.join(home, '.claude');
 
@@ -85,6 +89,15 @@ export function testCopyPlan({ realHome, appData, platform, env, exists }: TestC
   const bash = p.join(realHome, '.youcoded', 'git', 'bin', 'bash.exe');
   if (platform === 'win32' && !env.CLAUDE_CODE_GIT_BASH_PATH && exists(bash)) set.CLAUDE_CODE_GIT_BASH_PATH = bash;
   return { home, userData, set, unset };
+}
+
+/** A real folder may hold the installed app's own history, which sharing it would move aside. */
+export function testCopyFolderRefusal(root: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!isTestCopy(env) || !env.HOME) return null;
+  const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const rel = path.relative(real(env.HOME), real(root));
+  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  return inside ? null : `This is a test copy of YouCoded, so it only shares folders inside ${env.HOME}.`;
 }
 
 interface AppLike {
@@ -117,7 +130,7 @@ export function applyTestCopy(app?: AppLike): void {
     env,
     exists: fs.existsSync,
   });
-  for (const dir of [plan.home, plan.userData, plan.set.APPDATA, plan.set.LOCALAPPDATA, plan.set.CLAUDE_CONFIG_DIR]) {
+  for (const dir of [plan.home, plan.userData, plan.set.APPDATA, plan.set.LOCALAPPDATA, plan.set.CLAUDE_CONFIG_DIR, plan.set.TMPDIR]) {
     if (dir) fs.mkdirSync(dir, { recursive: true });
   }
   // A Mac finds its keychain through the home folder; unlinked, it offers to reset the keychain. The copy's

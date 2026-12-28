@@ -63,7 +63,7 @@ export function problems(releaseDir) {
     const boot = read('dist/main/bootstrap.js');
     const applied = boot.indexOf('applyTestCopy()');
     if (applied < 0 || applied > boot.indexOf('./single-instance')) bad.push(`${archive}: the test copy is not set up before the app starts`);
-    if (!read('dist/main/update-service.js').includes('isTestCopy')) bad.push(`${archive}: the updater is still the real app's`);
+    if ((read('dist/main/update-service.js').match(/isTestCopy\)\(\)/g) ?? []).length < 5) bad.push(`${archive}: the updater is still the real app's`);
   }
   return bad;
 }

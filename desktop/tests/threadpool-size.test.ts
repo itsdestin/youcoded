@@ -11,7 +11,7 @@ function runBootstrap(env: Record<string, string>) {
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const proc = { env };
   let sizeWhenAppLoaded: string | undefined;
-  vm.runInNewContext(compiled, { process: proc, require: () => { sizeWhenAppLoaded ??= proc.env.UV_THREADPOOL_SIZE; return { claimInstance: () => true }; } });
+  vm.runInNewContext(compiled, { process: proc, require: () => { sizeWhenAppLoaded ??= proc.env.UV_THREADPOOL_SIZE; return { claimInstance: () => true, applyTestCopy: () => undefined }; } });
   return { sizeWhenAppLoaded, env: proc.env };
 }
 

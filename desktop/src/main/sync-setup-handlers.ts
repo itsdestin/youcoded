@@ -3,6 +3,7 @@
  * each runs one predetermined command with input validation and a timeout.
  */
 
+import { isTestCopy, REFUSED_INSTALL } from './test-copy';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
@@ -154,6 +155,7 @@ export async function checkSyncPrereqs(backend: 'drive' | 'github' | 'icloud'): 
 export async function installRclone(): Promise<{ success: boolean; error?: string; details?: string }> {
   // Google Drive backup does not exist on a phone; refuse before anything runs.
   if (isRunningOnPhone()) return { success: false, error: "Google Drive backup isn't available on this phone." };
+  if (isTestCopy()) return { success: false, error: REFUSED_INSTALL };
   const installer = await import('./prerequisite-installer');
 
   // Not the distro script (needs sudo, and there is no terminal for its password) or Homebrew (a stock Mac has none).

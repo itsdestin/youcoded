@@ -63,6 +63,7 @@ function createUpdateService() {
   }
 
   function fetchLatestRelease(): Promise<void> {
+    if (isTestCopy()) return Promise.resolve();
     const { url, listing } = releaseEndpoint();
     return new Promise((resolve) => {
       const req = https.get(url, {
@@ -608,7 +609,8 @@ function createUpdateService() {
         });
       } catch (e) { console.warn('[update] could not work out install facts:', e); }
       // Before any helper starts: a dead one's go file must not count as this quit's.
-      await removeStaleGoFiles(stagingContext()).catch(() => {});
+      // Not in a test copy: these folders can hold the real app's waiting update.
+      if (!isTestCopy()) await removeStaleGoFiles(stagingContext()).catch(() => {});
       if (autoInstallSupported) void loadAutoInstall();
       await loadPending().catch(() => {});
       await processAttempt().catch(() => {});
@@ -832,7 +834,7 @@ function createUpdateService() {
     if (pending) keep.add(pending.assetName);
     try { if (cachedUpdateStatus?.download_url) keep.add(deriveDownloadFilename(cachedUpdateStatus.download_url, process.platform)); } catch { /* not an installer url */ }
     await cleanupStaleDownloads(updateCacheDir, keep).catch(() => {});
-    await sweepStaging(stagingContext(), new Set(pending?.stagedName ? [pending.stagedName] : [])).catch(() => {});
+    if (!isTestCopy()) await sweepStaging(stagingContext(), new Set(pending?.stagedName ? [pending.stagedName] : [])).catch(() => {});
   }
 
   /** Everything that follows a SUCCESSFUL release check. */

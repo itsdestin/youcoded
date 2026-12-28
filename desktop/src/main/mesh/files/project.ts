@@ -55,6 +55,7 @@ import { Keeping, type Away, type KeepLink, type Kept } from './keep';
 import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
+import { testCopyFolderRefusal } from '../../test-copy';
 import { GITHUB_PROJECT_PREFIX, githubProjectId, olderGitHubHistory, removeCoveredOldHistories } from './github-history';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
@@ -387,6 +388,8 @@ export class MeshProject {
 
   private initOnce(): Promise<void> {
     return this.serial(async () => {
+      const outside = testCopyFolderRefusal(this.root); // before anything is written there
+      if (outside) throw new Error(outside);
       const v = await installedGitVersion();
       // WHY refuse: an older git lacks options the carrier depends on (git-run.ts)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);

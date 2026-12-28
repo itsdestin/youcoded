@@ -74,10 +74,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Master betas sign like a release, proving the setup early; other branches build unsigned, and the
     # signing environments refuse them.
-    environment: ${{ (!inputs.mesh_test && matrix.name == 'windows' && github.ref == 'refs/heads/master') && 'windows-signing' || (!inputs.mesh_test && matrix.name == 'macos' && github.ref == 'refs/heads/master') && 'macos-signing' || '' }}
+    environment: ${{ (matrix.name == 'windows' && github.ref == 'refs/heads/master') && 'windows-signing' || (matrix.name == 'macos' && github.ref == 'refs/heads/master') && 'macos-signing' || '' }}
     env:
-      SIGN_WINDOWS: ${{ !inputs.mesh_test && matrix.name == 'windows' && github.ref == 'refs/heads/master' }}
-      SIGN_MACOS: ${{ !inputs.mesh_test && matrix.name == 'macos' && github.ref == 'refs/heads/master' }}
+      SIGN_WINDOWS: ${{ matrix.name == 'windows' && github.ref == 'refs/heads/master' }}
+      SIGN_MACOS: ${{ matrix.name == 'macos' && github.ref == 'refs/heads/master' }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     permissions:
       contents: read
@@ -94,6 +94,14 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+
+      # Master builds sign like a release; the test copy is unsigned and built from a branch only.
+      - name: Refuse a Mesh test copy from master
+        if: inputs.mesh_test && github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          echo "::error::Build the Mesh test copy from its own branch."
+          exit 1
 
       # Stamp the version, or a test build reports itself as the last release in About, analytics and bug reports.
       - name: Stamp beta version
@@ -211,23 +219,18 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
 
-      - name: Build the Mesh test copy
-        if: inputs.mesh_test
-        env:
-          YOUCODED_BUILD_CHANNEL: BETA
-        shell: bash
-        run: |
-          npm run build -- --config electron-builder.mesh-test.yml --publish never
-          node scripts/check-test-copy.mjs release
-
       - name: Build
-        if: env.SIGN_MACOS != 'true' && !inputs.mesh_test
+        if: env.SIGN_MACOS != 'true'
         # Shows "(BETA)" in Settings → About.
         env:
           YOUCODED_BUILD_CHANNEL: BETA
+          MESH_TEST: ${{ inputs.mesh_test }}
         shell: bash
         run: |
-          if [ "$SIGN_WINDOWS" = "true" ]; then
+          if [ "$MESH_TEST" = "true" ]; then
+            npm run build -- --config electron-builder.mesh-test.yml --publish never
+            node scripts/check-test-copy.mjs release
+          elif [ "$SIGN_WINDOWS" = "true" ]; then
             # The second config is electron-builder.win-sign.yml.
             npm run build -- --config electron-builder.win-sign.yml
           else

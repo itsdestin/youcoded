@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { isTestCopy, isTestCopyPackage, testCopyPlan, askForRelayFile, TEST_COPY_APP_ID, TEST_COPY_NAME } from '../src/main/test-copy';
+import { isTestCopy, isTestCopyPackage, testCopyPlan, askForRelayFile, testCopyFolderRefusal, TEST_COPY_APP_ID, TEST_COPY_NAME } from '../src/main/test-copy';
 
 const desktop = path.join(__dirname, '..');
 const read = (p: string) => fs.readFileSync(path.join(desktop, p), 'utf8');
@@ -31,6 +31,15 @@ describe('the test copy', () => {
     expect(plan.unset.sort()).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'GITHUB_TOKEN']);
     const mac = testCopyPlan({ realHome: '/Users/a', appData: '/Users/a/Library/Application Support', platform: 'darwin', env: {}, exists: () => false });
     expect(mac.set.CLAUDE_CONFIG_DIR).toBe('/Users/a/YouCodedMeshTest/.claude');
+  });
+
+  it('shares nothing outside its own home, and keeps its own temporary folder', () => {
+    const env = { YOUCODED_TEST_COPY: '1', HOME: path.join(desktop, 'tests') };
+    expect(testCopyFolderRefusal(path.join(env.HOME, 'a'), env)).toBeNull();
+    for (const outside of [desktop, env.HOME, path.join(desktop, 'src')]) expect(testCopyFolderRefusal(outside, env)).toContain('test copy');
+    expect(testCopyFolderRefusal(desktop, {})).toBeNull();
+    for (const k of ['TEMP', 'TMP', 'TMPDIR']) expect(plan.set[k].startsWith(plan.home)).toBe(true);
+    expect(plan.set.GIT_SSH_COMMAND).toBeTruthy();
   });
 
   it('keeps the computer\'s own PATH first', () => {
