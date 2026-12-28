@@ -38,10 +38,11 @@ describe('what belongs to a chat', () => {
   it('names with spaces and in any language travel; what cannot travel is counted', async () => {
     const h = home(); claudeChat(h); const side = `${PROJECT}/${CC_ID}/tool-results`;
     put(h.projects, `${side}/réponse très longue 日本語.txt`, 'x');
-    put(h.projects, `${side}/what?.txt`, 'x'); put(h.projects, `${side}/trailing.`, 'x');
+    // (Windows cannot make either of these two: "?" is refused and a final dot is dropped)
+    const odd = process.platform === 'win32' ? [] : ['what?.txt', 'trailing.']; for (const n of odd) put(h.projects, `${side}/${n}`, 'x');
     put(h.projects, `${PROJECT}/${CC_ID}/a/b/c/d/e/f/deep.txt`, 'x');
     const r = await listSide({ chat: CC_CHAT, roots: h.roots, file: null });
     expect(r.list.has('side/tool-results/réponse très longue 日本語.txt')).toBe(true);
-    expect(r.skipped).toBe(3);
+    expect(r.skipped).toBe(1 + odd.length);
   });
 });
