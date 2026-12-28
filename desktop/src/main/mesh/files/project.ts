@@ -535,12 +535,13 @@ export class MeshProject {
     }
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     await this.loadState();
-    await this.saveLeft(this.inner.lastLeftOut, this.state.held ?? {});
+    await this.saveLeft([...this.inner.lastLeftOut, ...[...this.large.unread].filter((p) => !this.inner.lastLeftOut.some((l) => l.path === p)).map((p) => ({ path: p, why: 'unreadable' as const }))], this.state.held ?? {});
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
     await this.observeHere(after);
     await this.noteOverLimit(r.oversize);
-    return { commit: r.commit, oversize: r.oversize, held: this.heldPaths.size };
+    // WHY not the unreadable ones: they are tried again after pauses (retryLocked), not every second
+    return { commit: r.commit, oversize: r.oversize, held: [...this.heldPaths].filter((p) => !this.large.unread.has(p)).length };
   }
 
   /** What of `head` is on disk now, remembered: the only evidence a later deletion can rest on (files/here.ts). */
@@ -1083,6 +1084,8 @@ export class MeshProject {
     this.lockedTimer.unref?.();
   }
   private async isFree(f: { rel: string; why: 'unreadable' | 'unwritable' }): Promise<boolean> {
+    // (one locked only part-way opens fine: it is left until its own pause is over, not read again each time)
+    if (this.large.paused(f.rel)) return false;
     const full = path.join(this.root, f.rel);
     try {
       if (f.why === 'unwritable') await fs.promises.access(path.dirname(full), fs.constants.W_OK);

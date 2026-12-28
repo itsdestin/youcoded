@@ -5,6 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
+import { CANNOT_HERE, isUnreadable } from '../../sync-spaces/git-transport';
 import type { CarrierGit } from './git-run';
 
 
@@ -117,6 +118,25 @@ export class LargeStage {
   private inHead: { commit: string; notes: Awaited<ReturnType<Notes['in']>> } | null = null;
   /** Large files left out of this save altogether (still being written). */
   notYet = new Set<string>();
+  /** Those that cannot be read just now (held by another program). */
+  unread = new Set<string>();
+  /** When a file that could not be read is tried again, the pause doubling: reading it up to the locked part costs as much as the file is long. */
+  private readonly shut = new Map<string, { until: number; wait: number }>();
+  paused(rel: string): boolean { return (this.shut.get(rel)?.until ?? 0) > Date.now(); }
+  /** The fingerprint; null = changed while read; undefined = cannot be read just now (listed, never a failed save). */
+  private async readNow(rel: string, st: fs.Stats): Promise<string | null | undefined> {
+    const had = this.shut.get(rel);
+    if (!this.paused(rel)) {
+      try { const sha = await this.fingerprintOf(rel, st); this.shut.delete(rel); return sha; } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? '';
+        if (!CANNOT_HERE.has(code) && code !== 'EIO') throw e;
+        const wait = Math.min(had ? had.wait * 2 : 60_000, 600_000);
+        this.shut.set(rel, { wait, until: Date.now() + wait });
+      }
+    }
+    this.unread.add(rel);
+    return undefined;
+  }
   /** Paths whose note was recorded by this save (the size limit of the save does not apply to them). */
   noted = new Set<string>();
   constructor(private readonly h: LargeHost) {}
@@ -133,7 +153,7 @@ export class LargeStage {
   /** Is the file at `rel` still `sha`, for sending it? WHY remembered: one that keeps changing would be read whole again for every piece asked for. */
   async holds(rel: string, st: fs.Stats, sha: string): Promise<boolean> {
     if ((this.changing.get(rel) ?? 0) > Date.now()) return false;
-    const got = await this.fingerprintOf(rel, st);
+    const got = await this.fingerprintOf(rel, st).catch((e: NodeJS.ErrnoException) => { if (CANNOT_HERE.has(e.code ?? '') || e.code === 'EIO') return null; throw e; });
     if (got === null) this.changing.set(rel, Date.now() + 30_000); else this.changing.delete(rel);
     return got === sha;
   }
@@ -156,7 +176,7 @@ export class LargeStage {
     if (paths.length) await this.h.git.run(['update-index', ...args, '-z', '--stdin'], { input: paths.join('\0') + '\0' });
   }
   private async record(rel: string, mode: string, st: fs.Stats): Promise<void> {
-    const sha = await this.fingerprintOf(rel, st);
+    const sha = await this.readNow(rel, st);
     // WHY the size from the same reading as the fingerprint: the file may have changed since `st`, and a note that pairs one with the other names a file nobody has
     const size = (await this.remembered()).get(rel)?.size ?? 0;
     if (!sha || size <= this.h.limit) { this.notYet.add(rel); return; }
@@ -169,17 +189,20 @@ export class LargeStage {
   }
 
   async prepare(head: string | null, waiting: ReadonlySet<string>, unsettled: ReadonlySet<string>): Promise<void> {
-    this.notYet = new Set(); this.noted = new Set();
+    this.notYet = new Set(); this.unread = new Set(); this.noted = new Set();
     const notes = head ? await this.notesOf(head) : new Map<string, { oid: string; mode: string; note: Note }>();
     const tracked = new Set((await this.h.git.run(['ls-files', '-z'])).out.split('\0').filter(Boolean));
     // WHY marked again every time: anything that rewrites the index forgets the mark, and an unmarked note's file would be added whole
     await this.index(['--skip-worktree'], [...notes.keys()].filter((p) => tracked.has(p)));
     for (const [rel, n] of notes) {
-      if (waiting.has(rel) || unsettled.has(rel) || await this.h.keptOut(rel)) continue;
+      if (waiting.has(rel) || unsettled.has(rel)) continue;
       const st = await this.lstat(rel);
+      // (git never looks at a noted file, so one held by another program and changed is listed from here)
+      if (st?.isFile() && await isUnreadable(`${this.h.root}/${rel}`)) { const had = (await this.remembered()).get(rel); if (!had || !sameStat(had, st)) this.unread.add(rel); }
+      if (await this.h.keptOut(rel)) continue;
       if (!st?.isFile()) await this.index(['--force-remove'], [rel]);                 // really deleted (or no longer a file): the save records it
       else if (st.size <= this.h.limit) await this.index(['--no-skip-worktree'], [rel]);   // small now: an ordinary file again
-      else if (await this.fingerprintOf(rel, st) !== n.note.sha) await this.record(rel, n.mode, st);
+      else { const sha = await this.readNow(rel, st); if (sha !== undefined && sha !== n.note.sha) await this.record(rel, n.mode, st); }
     }
     const changed = (await this.h.git.run(['ls-files', '--others', '--modified', '--exclude-standard', '-z'], { workTree: this.h.root })).out.split('\0');
     const made = await this.h.madeByProgram(changed.filter(Boolean));
