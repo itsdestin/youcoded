@@ -64,6 +64,8 @@ export interface RouterOptions {
   beatMs?: number;
   bootId?: string;
   log?: (event: string, fields?: Record<string, string | number>) => void;
+  /** Which ways lead to that device right now (ClientOptions.way). */
+  way?: (device: string) => string;
 }
 
 /** A call may name a heartbeat at most this many beats old (design: "more than a few beats old"). */
@@ -167,6 +169,20 @@ export class SessionRouter {
   /** Every version that has at least one device watching it. */
   watchedVersions(): string[] { return [...this.#watchers].filter(([, set]) => set.size > 0).map(([v]) => v); }
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
+  /** version -> the number of the chat's latest line. */
+  readonly #at = new Map<string, number>();
+  readonly #ways = new Map<string, string>();
+  /** The other half of the watcher's rule (proxy.ts wayChanged): a line sent from HERE into a connection that was gone is not repeated, and the watcher may
+   *  never know it lost anything. So each affected watcher is told where the chat stands, and one that is behind asks again. */
+  wayChanged(all = false): void {
+    for (const [version, set] of this.#watchers) {
+      const hostEntry = this.#o.port.hostEntryOf(version); const n = this.#at.get(version);
+      if (hostEntry === null || n === undefined) continue;
+      // (type '' is that note and no event)
+      for (const d of set) if (all || this.#o.way?.(d) !== this.#ways.get(d)) this.send(d, K.live, { version, hostEntry, n, type: '', json: '' });
+    }
+    for (const set of this.#watchers.values()) for (const d of set) this.#ways.set(d, this.#o.way?.(d) ?? '');
+  }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
   dropDevice(deviceHex: string): void { this.#terms.forgetDevice(deviceHex); for (const set of [...this.#watchers.values(), ...this.#waiting.values()]) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
   private dropUpload(key: string): void { this.#uploads.get(key)?.timer?.cancel(); this.#uploads.delete(key); }
@@ -213,6 +229,7 @@ export class SessionRouter {
   /** The chat produced a live event (`seq` is the session record's own number for it). Goes to each watching device, nobody else. An event too big for a live frame is
    *  not sent: the next one shows the watcher a gap and it asks for a fresh snapshot, which is the design's rule for any gap. */
   publish(version: string, seq: number, push: { type: string; payload: unknown }): void {
+    this.#at.set(version, seq);
     const set = this.#watchers.get(version);
     const hostEntry = this.#o.port.hostEntryOf(version);
     // (an event of a session the watchers were not filled from: they get a fresh fill, which holds it)
@@ -283,6 +300,7 @@ export class SessionRouter {
     let set = this.#watchers.get(a.version);
     if (!set) this.#watchers.set(a.version, (set = new Set()));
     set.add(from);
+    if (this.#o.way) this.#ways.set(from, this.#o.way(from));
     if (a.proto < 3) this.#old.add(from); else this.#old.delete(from);
     await this.fill(a.version, [from], a.wake, a.send);
   }

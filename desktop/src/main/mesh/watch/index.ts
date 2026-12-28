@@ -20,12 +20,13 @@ export { SessionRouter, type HostSessionPort, type RouterOptions } from './route
 export { WatchClient, type ProxyState, type ClientOptions } from './proxy';
 export { type WatchClock } from './clock';
 
-export function startWatching(o: RouterOptions & { appVersion: string; client?: Partial<ClientOptions> }): { router: SessionRouter; client: WatchClient; onFrame(f: LinkFrame): Promise<boolean>; stop(): void } {
+export function startWatching(o: RouterOptions & { appVersion: string; client?: Partial<ClientOptions> }): { router: SessionRouter; client: WatchClient; /** A connection came or went (`all`: our own server connection is new). */ wayChanged(all?: boolean): void; onFrame(f: LinkFrame): Promise<boolean>; stop(): void } {
   const router = new SessionRouter(o);
-  const client = new WatchClient({ link: o.link, appVersion: o.appVersion, clock: o.clock, log: o.log, ...o.client });
+  const client = new WatchClient({ link: o.link, appVersion: o.appVersion, clock: o.clock, log: o.log, way: o.way, ...o.client });
   router.start();
   return {
     router, client,
+    wayChanged(all = false): void { router.wayChanged(all); client.wayChanged(all); },
     // one frame goes to whichever side owns its kind; a kind that is not a watching kind is left to the caller
     async onFrame(f: LinkFrame): Promise<boolean> {
       if (!isWatchKind(f.header.kind)) return false;
