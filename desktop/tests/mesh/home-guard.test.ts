@@ -8,17 +8,19 @@ import { logFilePath } from '../../src/main/logger';
 
 const realHome = os.userInfo().homedir;                       // asked of the operating system on purpose: not process.env.HOME, which a test config redirects
 const inside = (p: string, dir: string): boolean => p === dir || p.startsWith(dir + nodePath.sep);
+// the person's own files: everything in the real home except the temp folder, which on Windows lies inside it
+const isLive = (p: string): boolean => inside(p, realHome) && !inside(p, os.tmpdir());
 
 describe('no mesh test can write to the real home folder', () => {
   it('the log a test run writes to is not under the real home, with the project config', () => {
-    expect(inside(logFilePath(), realHome), `log path ${logFilePath()}`).toBe(false);
+    expect(isLive(logFilePath()), `log path ${logFilePath()}`).toBe(false);
   });
   it('and not under it either when the caller\'s config did not move HOME at all (every reviewer\'s config, and some scratch ones, did not)', () => {
     const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
     try {
       process.env.HOME = realHome; process.env.USERPROFILE = realHome;                 // the state a config without a HOME redirect leaves
       const p = logFilePath();
-      expect(inside(p, realHome), `log path ${p}`).toBe(false);
+      expect(isLive(p), `log path ${p}`).toBe(false);
       expect(inside(p, os.tmpdir()), `log path ${p} is in the temp folder`).toBe(true);
     } finally {
       if (saved.HOME === undefined) delete process.env.HOME; else process.env.HOME = saved.HOME;
