@@ -25,6 +25,7 @@ import { encode } from './crypto/cbor';
 import type { DeviceIdentity } from './crypto/identity';
 import type { SignedEntry } from './crypto/roster';
 import type { RosterStore } from './roster-store';
+import { reportFailure } from '../report-failure';
 
 export interface PendingPrompt { conn: string; info: AddPromptInfo }
 
@@ -120,7 +121,9 @@ export class PairingHost {
       await this.#o.admitAtRelay?.(Buffer.from(key).toString('hex'), add); // relay first: a refusal leaves nothing to undo
       await this.#o.roster.append(add); // verified + fsynced
       await this.#o.afterAdded?.(add);
-    } catch {
+    } catch (cause) {
+      // WHY reported: the person only sees that pairing failed; without this nothing anywhere says which step did
+      reportFailure({ what: 'record the device being added (the pairing ends; it can be started again)', cause, where: 'mesh.pairing' });
       // The new device must not hold a welcome for a membership this device could not record.
       return [encode({ t: 'closed' })]; // the joiner reads 'closed' as a failed pairing and can start over
     }
