@@ -167,7 +167,8 @@ interface DialogLike {
 /** Ask for the address file when none was found: a Mac runs a downloaded app from a hidden folder, where
  *  nothing sits beside it. Kept in the copy's home, so it is asked once. */
 export async function askForRelayFile(dialog: DialogLike, env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  if (!isTestCopy(env) || env.YOUCODED_MESH_TRIAL_RELAY) return;
+  // The build's launch check has nobody to answer a dialog, and the dialog stopped it ever seeing the window.
+  if (!isTestCopy(env) || env.YOUCODED_MESH_TRIAL_RELAY || env.YOUCODED_SMOKE_TEST === '1') return;
   const picked = await dialog.showOpenDialog({
     title: `Choose ${RELAY_FILE}`,
     message: `Choose the ${RELAY_FILE} file that came with this test copy.`,
