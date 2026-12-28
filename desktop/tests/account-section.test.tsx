@@ -309,6 +309,20 @@ describe("AccountSection", () => {
     expect(mock.account.setHandle).toHaveBeenCalledWith("fresh");
   });
 
+  it("a refused handle shows the server's reason starting with a capital", async () => {
+    const setHandle = vi.fn().mockRejectedValue(new Error("that handle is taken"));
+    (globalThis as any).window.claude = signedInMock(null, { account: { setHandle } });
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils, true);
+
+    fireEvent.change(utils.getByLabelText("Handle"), { target: { value: "taken" } });
+    fireEvent.click(utils.getByRole("button", { name: "Save handle" }));
+    await flush();
+
+    expect(utils.getByText("That handle is taken")).toBeTruthy();
+  });
+
   it("delete requires typing the confirmation word before the button enables", async () => {
     (globalThis as any).window.claude = signedInMock();
     const utils = renderSection();
