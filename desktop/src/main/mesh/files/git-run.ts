@@ -84,6 +84,8 @@ export function versionAtLeast(v: readonly number[], min: readonly number[]): bo
 let flushByOldName = false;
 /** What an older git needs so that a new object is on the disk before anything names it, as `core.fsync` does from 2.36 on. Empty on newer ones, which warn about the old name. */
 export const oldGitFlush = (): string[] => (flushByOldName ? ['-c', 'core.fsyncObjectFiles=true'] : []);
+/** Windows stops at 260 characters of path unless git is told otherwise, and a file that deep would not sync. Every git call that reads or writes a project's files takes it. */
+export const longPaths = (): string[] => (process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []);
 export function noteGitVersion(v: readonly number[] | null): void { flushByOldName = v !== null && !versionAtLeast(v, [2, 36, 0]); }
 
 export class CarrierGit {
@@ -100,7 +102,7 @@ export class CarrierGit {
       '-c', `core.attributesFile=${os.devNull}`, '-c', `core.excludesFile=${os.devNull}`,
       '-c', 'diff.external=', '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false',
       '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.untrackedCache=false',
-      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch', ...oldGitFlush(),
+      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch', ...oldGitFlush(), ...longPaths(),
       // WHY off on Windows only: git there refuses to put a name Windows cannot write into the index at all, which would refuse the whole update again. The files are still
       // never written (skip-worktree), and the names this guard exists for (.git look-alikes) are refused by inbound.ts before git sees them.
       ...(process.platform === 'win32' ? ['-c', 'core.protectNTFS=false'] : []),
