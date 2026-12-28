@@ -228,7 +228,7 @@ export function seed(scenario: ScenarioId): MockState {
   };
   switch (scenario) {
     case 'empty':
-      return { ...base, sessions: [], past: [], tags: [], permissions: [] };
+      return { ...base, sessions: [], past: meshChatsVariant() === 'chats-elsewhere' ? base.past : [], tags: [], permissions: [] };
     case 'no-providers':
       return { ...base, providers: base.providers.map((p) => ({ ...p, ready: false })), catalog: [] };
     case 'stress':
