@@ -140,7 +140,8 @@ describe('a holder that stays busy', () => {
 });
 
 describe('a cleanup that is cut short is finished by the next sweep', () => {
-  it('the marker is the last thing to go, and the next sweep removes what is left', async () => {
+  // skipped on Windows: the file that cannot be removed is made with a read-only folder, which Windows ignores
+  it.skipIf(process.platform === 'win32')('the marker is the last thing to go, and the next sweep removes what is left', async () => {
     const r = await jobRig(SLOW); big(r); cutter(r, 2);
     const s = await r.fetcher.start(CHAT); if (!s.ok) throw new Error('start'); await until(() => waiting(r.events as Ev[]));
     const temp = tempIn(parentOf(r)); const locked = path.join(temp, 'locked'); fs.mkdirSync(locked); fs.writeFileSync(path.join(locked, 'f.txt'), 'x'); fs.chmodSync(locked, 0o500);   // a file that refuses to go

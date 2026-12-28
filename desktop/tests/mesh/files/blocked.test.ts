@@ -71,7 +71,7 @@ describe('something in the way of an incoming file', () => {
     vi.spyOn(fs.promises, 'lstat').mockImplementation(((p: string) => real(p.replace(`${root(w, 'A')}/notes`, `${root(w, 'A')}/Notes`))) as typeof fs.promises.lstat);
     w.write('B', 'notes/n.txt', 'from B\n'); await settle(w);
     await othersTravel(w, '3');
-    expect(fs.existsSync(path.join(root(w, 'A'), 'notes'))).toBe(false); expect(w.read('B', 'notes/n.txt')).toBe('from B\n');
+    expect(fs.readdirSync(root(w, 'A'))).not.toContain('notes');   // by its listed name: Windows finds 'Notes' under 'notes' too expect(w.read('B', 'notes/n.txt')).toBe('from B\n');
   }, 120_000);
 
   it('a folder made where an incoming file belongs', async () => {
