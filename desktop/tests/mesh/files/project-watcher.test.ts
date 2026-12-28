@@ -38,9 +38,30 @@ describe('a local save starts a round', () => {
     expect(rounds.n - base).toBe(1);                                // settle: only the real save counted
   });
 
+  // both ways of watching, whatever system this runs on: the single watch is what Windows and Mac use, the per-folder one Linux
+  it.each([true, false])('a change deep down, and one in a new subfolder, are noticed (one watch for everything: %s)', async (recursive) => {
+    const root = fs.realpathSync(tmp('pw-')); const deep = path.join(root, 'a', 'b', 'c'); fs.mkdirSync(deep, { recursive: true }); fs.writeFileSync(path.join(deep, 'f.txt'), 'x');
+    let n = 0; w = ProjectWatcher.start({ root, pump: async () => { n++; }, ...T, recursive });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    const noticed = async (act: () => void): Promise<void> => { await new Promise((r) => setTimeout(r, 500)); const before = n; act(); await vi.waitFor(() => { expect(n).toBeGreaterThan(before); }, { timeout: 5_000 }); };
+    await noticed(() => fs.appendFileSync(path.join(deep, 'f.txt'), 'y'));
+    await noticed(() => fs.mkdirSync(path.join(deep, 'new')));
+    await noticed(() => fs.writeFileSync(path.join(deep, 'new', 'g.txt'), 'g'));
+    await noticed(() => fs.rmSync(path.join(deep, 'f.txt')));
+  }, 30_000);
+
+  // Windows refuses this when the watch holds the folders inside (which is why it watches once, over the whole folder)
+  it('a watched project folder with folders inside can still be renamed', async () => {
+    const root = fs.realpathSync(tmp('pw-')); fs.mkdirSync(path.join(root, 'sub'));
+    let n = 0; w = ProjectWatcher.start({ root, pump: async () => { n++; }, ...T });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    fs.renameSync(root, `${root}-moved`);
+    fs.renameSync(`${root}-moved`, root);
+  });
+
   it('a folder over the watch budget is polled instead (and still sends)', async () => {
     const root = fs.realpathSync(tmp('pw-')); for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(root, `f${i}`), 'x');
-    const { rounds } = (() => { const r = { n: 0 }; const pump = async (): Promise<void> => { r.n++; }; w = ProjectWatcher.start({ root, pump, ...T, budget: 2, pollMs: 80 }); return { rounds: r }; })();
+    const { rounds } = (() => { const r = { n: 0 }; const pump = async (): Promise<void> => { r.n++; }; w = ProjectWatcher.start({ root, pump, ...T, recursive: false, budget: 2, pollMs: 80 }); return { rounds: r }; })();
     await vi.waitFor(() => { expect(rounds.n).toBeGreaterThanOrEqual(3); });   // the poll keeps asking
   });
 
