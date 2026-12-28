@@ -162,9 +162,13 @@ export class MeshProjects {
   }
   async stop(): Promise<void> {
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
+    // WHY first: a registration still under way would otherwise put up its watch after the others were closed, and go on writing into a stopped set
+    this.#closed = true;
+    const soon = <T>(work: Promise<T>): Promise<unknown> => (this.mesh.quitting ? Promise.race([work, new Promise<void>((r) => { setTimeout(r, QUIT_ROUND_MS).unref?.(); })]) : work);
+    await soon(Promise.allSettled([...this.#starting]));
     // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
     const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
-    await (this.mesh.quitting ? Promise.race([rounds, new Promise<void>((r) => { setTimeout(r, QUIT_ROUND_MS).unref?.(); })]) : rounds);
+    await soon(rounds);
     this.#superProjects?.stop(); this.#superProjects = null; this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
   }
   stopFiles(): void {
@@ -175,6 +179,7 @@ export class MeshProjects {
     for (const folder of this.#sharedFolders) setMeshRoot(folder, false);
   }
   reset(): void {
+    this.#closed = false;
     this.#offNames?.(); this.#offNames = null;
     this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null;
     this.#sharedProjects.clear(); this.#unsynced.clear(); this.#addedByRequest.clear(); this.#registering.clear(); this.#sharedFolders.clear();
@@ -633,7 +638,18 @@ export class MeshProjects {
   }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.
    *  Registering a folder again returns the project it already has (WHY: the startup restore and a request can arrive together; two registrations of one folder would be two competing histories). */
-  async registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean; seedRoot?: boolean; chosen?: boolean } = {}): Promise<MeshProject> {
+  registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean; seedRoot?: boolean; chosen?: boolean } = {}): Promise<MeshProject> {
+    if (this.#closed) return Promise.reject(new Error('project files are stopped'));
+    const run = this.register(space, projectId, opt);
+    this.#starting.add(run);
+    const done = (): void => { this.#starting.delete(run); };
+    void run.then(done, done);
+    return run;
+  }
+  /** Set from stop() until the next start: nothing is registered or watched in between. */
+  #closed = false;
+  readonly #starting = new Set<Promise<unknown>>();
+  private async register(space: SyncSpace, projectId: string, opt: { watch?: boolean; seedRoot?: boolean; chosen?: boolean }): Promise<MeshProject> {
     if (!this.#files || !this.mesh.link) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     // WHY the real folder: a link or a different spelling of the same folder must be one project, and the history is written where the folder REALLY is
     const real = await realOrResolved(space.root); const key = this.foldKey(real);
@@ -841,7 +857,7 @@ export class MeshProjects {
   /** Start the folder watcher of a shared folder (once). */
   private startWatcher(folder: string): void {
     const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
-    if (!held || this.#projectWatchers.has(key)) return;
+    if (this.#closed || !held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
     if (held.id === PERSONAL_FILES_ID) for (const d of UNWATCHED_PERSONAL) held.project.unwatched.add(d);
     const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), failingChanged: () => this.onFailingSaves?.(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.mesh.o.log('files', { note: n.slice(0, 80) }), ...this.mesh.o.projectWatch });
