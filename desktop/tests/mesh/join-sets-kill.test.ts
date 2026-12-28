@@ -83,6 +83,7 @@ async function scenario(role: Role, killAt: number): Promise<{ killed: boolean }
   if (!decided && role === 'joiner') {
     expect(await W.setIdOf(victim)).not.toBe(aSet);
     why.push('--- joining again ---');
+    console.log('DIAG redo kill=' + killAt + ' at ' + atKill + ' hostHasB=' + W.get('A').status().activeDevices.includes(W.deviceId('B')) + ' B=' + W.deviceId('B').slice(0, 8) + ' Bset=' + (await W.setIdOf('B')).slice(0, 8) + ' Aset=' + aSet.slice(0, 8));
     try { await W.pair('A', 'B'); } // the join can simply be done again
     catch (e) { console.log(`DIAG ${role} kill=${killAt} at ${atKill}\n  ${(e as Error).message}\n  ${why.join('\n  ')}\n  host events now: ${W.get('A').pairingState().events.join(',')}\n  ${W.logs.filter((l) => /pair|join|meeting|closed|refus/i.test(l)).slice(-30).join('\n  ')}`); throw e; }
   }

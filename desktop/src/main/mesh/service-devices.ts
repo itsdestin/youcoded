@@ -914,10 +914,11 @@ export class MeshDevices {
         // (finish the add, then roll it back by a removal if the new device never shows up).
         await this.#sync.addJoin({ dev, entry: Buffer.from(encodeEntry(entry)).toString('base64'), at: this.mesh.now() });
         let r: string;
-        try { r = await this.putAtRelay(entry); } catch { r = 'network'; }
+        try { r = await this.putAtRelay(entry); } catch (e) { r = 'network'; console.log('DIAG put threw', (e as Error).message); }
+        console.log('DIAG relay add', r, 'host knows dev:', this.mesh.roster.entries.some((x) => x.kind === 'add' && toHex(deviceIdFor((x.body as { signKey: Uint8Array }).signKey)) === dev), 'dev', dev.slice(0, 8));
         if (r !== 'ok') {
           await this.#sync.removeJoin(dev); // the relay did not take it: there is nothing to confirm or roll back
-          throw new Error('relay refused the new device');
+          throw new Error(`relay refused the new device: ${r} dev=${dev.slice(0, 8)} listKnows=${this.mesh.roster.entries.filter((x) => (x.kind === 'add' && toHex(deviceIdFor((x.body as { signKey: Uint8Array }).signKey)) === dev)).length} removed=${this.mesh.roster.isRemoved(Buffer.from(dev, 'hex'))} entries=${this.mesh.roster.entries.length}`);
         }
         await this.#sync.noteAccepted(toHex(entry.id));
       },
