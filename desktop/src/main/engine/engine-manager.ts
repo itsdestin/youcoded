@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 // The composition root ipc-handlers talks to: one EngineAcquisition and a lazy EngineSupervisor, engine config
 // from ~/.youcoded/config.json, the engine:* surface, registryHook() for ProviderRegistry and
 // catalogModels() for the model picker.
+import { testCopyFolderRefusal } from '../test-copy';
 import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -386,6 +387,8 @@ export class EngineManager extends EventEmitter {
 
   /** Add a folder to the list. Lists, copies and moves nothing; the models in it simply start appearing. */
   async addModelFolder(requested: string): Promise<ModelFolderInfo[]> {
+    const outside = testCopyFolderRefusal(requested);
+    if (outside) throw new Error(outside);
     const cfg = readEngineConfig(this.home);
     const refusal = await folderRefusal(requested, cfg.cacheDir, cfg.modelFolders.map((f) => f.path), os.homedir());
     if (refusal) throw new Error(refusal);

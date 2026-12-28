@@ -32,6 +32,7 @@
 // Rules of the road (plan-b#E-tos): the person signs in inside Claude Code; YouCoded never touches the
 // login, never modifies the program and never resells usage. Runs count toward their plan's normal limits.
 // A flag that this Claude Code does not know fails the run with the reason; it never runs unprotected.
+import { testCopyFolderRefusal } from '../test-copy';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -103,7 +104,7 @@ function addDirsFor(job: EngineRun['job'], home: string): string[] {
   for (const t of job.tools) {
     if (t.kind !== 'folder' || !t.exact) continue;
     const p = t.exact === '~' ? home : t.exact.startsWith('~/') ? path.join(home, t.exact.slice(2)) : t.exact;
-    if (path.isAbsolute(p)) out.add(path.resolve(p));
+    if (path.isAbsolute(p) && !testCopyFolderRefusal(p)) out.add(path.resolve(p));
   }
   return [...out];
 }

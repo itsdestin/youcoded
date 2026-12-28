@@ -1,5 +1,6 @@
 // The one owner of every live Antigravity chat: resolves `agy` once and turns each host's callbacks into the app's existing
 // publishes. No IPC, Electron or PTY worker: publishers are injected.
+import { testCopyFolderRefusal } from '../test-copy';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -374,6 +375,8 @@ export class AgyManager {
     const saved = here ?? (store ? await store.locate(sessionId) : null);
     const cwd = here ? opts.cwd! : saved?.cwd ?? '';
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
+    const outside = testCopyFolderRefusal(cwd);
+    if (outside) throw new Error(outside);
     await this.resolveAgy();
     await this.syncSkills();
     const modelId = opts.modelId ?? saved.model;
