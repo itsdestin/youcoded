@@ -529,6 +529,7 @@ export class MeshProject {
     await this.retryTrash();
     if (this.o.largeFileBytes !== undefined) {
       await this.followMoves(before);
+      await this.inner.unhideFiles?.(this.o.space);
       await this.large.prepare(before, new Set(Object.keys(this.state.held ?? {})), new Set(this.unsettledFn ? await this.unsettledFn() : []));
       if (this.large.noted.size) await this.markNotes();
     }
@@ -1196,7 +1197,9 @@ export class MeshProject {
     for (const p of staged) if (await this.unlisted(p)) out.push(p);
     return out;
   }
-  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldPaths = new Set(r);
+  private async holdBack(): Promise<string[]> {
+    // WHY also what the large-file look left out: it asked before the add, and a big add outlasts the settle wait, so the answer now would let that file into history whole
+    const r = [...new Set([...(this.unsettledFn ? await this.unsettledFn() : []), ...this.large.notYet])]; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
