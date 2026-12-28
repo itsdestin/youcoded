@@ -145,12 +145,15 @@ export class MeshRuns {
   private readonly sending = new Map<string, { key: string; data: string }>();
   private queue: Promise<unknown> = Promise.resolve();
   private pressSeq = 0;
-  private readonly zone: string;
 
   constructor(private readonly d: MeshRunsDeps) {
-    // (without `Intl` the iPhone app names its zone in TZ, ios/YouCoded/BackendRunner.swift)
-    this.zone = d.zone ?? (canReadOtherZones() ? Intl.DateTimeFormat().resolvedOptions().timeZone : process.env.TZ ?? '');
     d.mesh.answerWith((from, body) => this.answer(from, body));
+  }
+
+  /** This device's time zone now: a phone's changes while running (headless/time-zone.ts). */
+  private get zone(): string {
+    // (without `Intl` the iPhone app names its zone in TZ, ios/YouCoded/BackendRunner.swift)
+    return this.d.zone ?? (canReadOtherZones() ? Intl.DateTimeFormat().resolvedOptions().timeZone : process.env.TZ ?? '');
   }
 
   // ---- the shared list ---------------------------------------------------------------------------------------
