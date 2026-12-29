@@ -294,6 +294,7 @@ export class MeshProjects {
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
       online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true,
       mayKeep: async () => (await this.mesh.deviceOwner.cloudCaching()) && !this.mesh.deviceOwner.keepers().some((h) => h === selfHex || (this.mesh.deviceOwner.onNow()?.includes(h) ?? false)),
+      holding: async () => ({ server: await this.mesh.deviceOwner.cloudCaching(), superHosts: this.mesh.deviceOwner.keepers() }),
       onEvent: (e) => this.mesh.o.log(`files-${e.type}`),
       log: (m) => this.mesh.o.log('files', { note: m.slice(0, 80) }),
     });
@@ -898,7 +899,7 @@ export class MeshProjects {
   /** Tell the screens to read the project chips again when what they say has changed (shared, stopped or waiting). No event says so otherwise: not a device going off, nor a project taken up after a restart. */
   lookAtProjects(): void {
     if (!this.onFailingSaves) return;   // nobody to tell yet: the first call after there is tells them
-    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.mesh.deviceOwner.noOtherDevice(), this.waitingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
+    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.mesh.deviceOwner.noOtherDevice(), this.waitingProjects(), this.stillMissingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
     if (now !== this.#shown) { this.#shown = now; this.onFailingSaves(); }
   }
   #shown = '';
@@ -919,6 +920,15 @@ export class MeshProjects {
       const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
       const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
       return joining.length || !(missing(h.id) || h.project.anyLocked) ? joining : [{ folder: h.folder, device: holder }];
+    });
+  }
+  /** Projects that read "Synced" although a device that is off has yet to get the latest (it is held for it). */
+  stillMissingProjects(): Array<{ folder: string; devices: string[] }> {
+    if (this.mesh.whoIsOn() !== 'known') return [];   // nothing may call a device off
+    const names = new Map(this.mesh.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
+    return [...this.#sharedProjects.values()].flatMap((h) => {
+      const devices = h.project.missingIt.flatMap((d) => (this.mesh.direct?.peerIds().includes(d) ? [] : names.get(d) ?? []));
+      return devices.length ? [{ folder: h.folder, devices }] : [];
     });
   }
   async retryProject(folder: string): Promise<void> {

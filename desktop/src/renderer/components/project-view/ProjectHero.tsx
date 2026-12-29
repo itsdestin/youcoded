@@ -52,6 +52,8 @@ interface HeroSync {
   errorMessage: string | null;
   /** The device this project is waiting for; '' when nothing may be said about it. */
   waitingFor?: string | null;
+  /** Who does not have the latest yet, as a sentence for the "Synced" box. */
+  stillMissing?: string | null;
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
   // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
@@ -271,7 +273,7 @@ export function ProjectHero({
     : sync.dot.home ? { short: ONLY_HERE, tone: 'text-fg-2', box: null }
     : sync.dot.color === 'green'
       // The dot carries the colour; the words stay text colour.
-      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop } }
+      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop, detail: sync.stillMissing ?? null } }
     : sync.dot.color === 'red'
       ? {
           short: 'Sync problem', tone: 'text-fg-2',

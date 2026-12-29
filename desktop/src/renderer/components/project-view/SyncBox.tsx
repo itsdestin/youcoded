@@ -3,7 +3,7 @@
 import { Button, Callout, ErrorState } from '../ui';
 
 export type SyncBoxState =
-  | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null }
+  | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null; detail?: string | null }
   | { kind: 'failed'; detail: string | null; again: boolean; onRetry: (() => void) | null; onStop: (() => void) | null; onReport: () => void; onDiagnose: () => void }
   | { kind: 'off'; onOpenSettings: () => void }
   | { kind: 'not-synced'; onTurnOn: () => void }
@@ -50,9 +50,12 @@ export function SyncBox({ state }: { state: SyncBoxState }) {
   }
   if (state.kind === 'synced') {
     return (
-      <div className="flex justify-end gap-2">
-        {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
-        {state.onSyncNow && <Button variant="primary" size="sm" onClick={state.onSyncNow}>Sync now</Button>}
+      <div className="flex flex-col gap-2">
+        {state.detail && <span className="text-xs text-fg-2">{state.detail}</span>}
+        <div className="flex justify-end gap-2">
+          {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
+          {state.onSyncNow && <Button variant="primary" size="sm" onClick={state.onSyncNow}>Sync now</Button>}
+        </div>
       </div>
     );
   }

@@ -252,6 +252,8 @@ export const copyWords = {
   // the strip above the message box (V-1, Q-2 "two", Q-3 "two")
   copying: 'Copying the project',
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
+  // DRAFT, the owner has not decided it
+  stillMissing: (names: string[]) => (names.length === 1 ? `${names[0]} gets the latest changes when it’s back on.` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} get the latest changes when they’re back on.`),
   waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
   // DRAFT: a copy that is queued behind another one, or picked up again after the app restarted (no device is named yet)
   queued: 'Waiting for its turn',
