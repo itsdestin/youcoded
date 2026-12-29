@@ -5,7 +5,8 @@ import fs from 'node:fs';
 
 /** Asked before every operation that changes a file, with its path. `true` = the operation is silently not done: a device killed just before that write keeps running in memory for the rest of the step (the
  *  simulator then restarts it from the disk), so the disk holds exactly what was written before the kill. */
-export const hooks: { dropped: ((file: string) => boolean) | null } = { dropped: null };
+export const hooks: { dropped: ((file: string) => boolean) | null; /** asked before a file is made or swapped in: `true` = that one write is refused and the app runs on */ fails: ((file: string) => boolean) | null } = { dropped: null, fails: null };
+const refuse = (file: unknown): void => { if (hooks.fails && typeof file === 'string' && hooks.fails(file)) throw Object.assign(new Error('EPERM: operation not permitted (simulated)'), { code: 'EPERM' }); };
 const WRITES = new Set(['appendFile', 'copyFile', 'cp', 'link', 'mkdir', 'rename', 'rm', 'rmdir', 'symlink', 'truncate', 'unlink', 'utimes', 'writeFile', 'chmod']);
 const gone = (file: unknown): boolean => !!hooks.dropped && typeof file === 'string' && hooks.dropped(file);
 
@@ -41,7 +42,7 @@ export const promises: Record<string, unknown> = { ...fs.promises };
 for (const name of Object.keys(fs.promises)) {
   const sync = (fs as unknown as Record<string, unknown>)[`${name}Sync`] as ((...a: unknown[]) => unknown) | undefined;
   if (name === 'open' || typeof sync !== 'function') continue;
-  promises[name] = async (...a: unknown[]) => { if (WRITES.has(name) && gone(name === 'rename' || name === 'copyFile' || name === 'link' ? a[1] : a[0])) return undefined; return sync(...a); };
+  promises[name] = async (...a: unknown[]) => { if (name === 'rename' || name === 'writeFile' || name === 'appendFile') refuse(name === 'rename' ? a[1] : a[0]); if (WRITES.has(name) && gone(name === 'rename' || name === 'copyFile' || name === 'link' ? a[1] : a[0])) return undefined; return sync(...a); };
 }
 // (a killed device's new file is never made: the handle writes nowhere)
-promises.open = async (file: string, flags: string | number = 'r', mode?: number) => (flags !== 'r' && gone(file) ? new Handle(fs.openSync('/dev/null', 'r+'), file, true) : new Handle(fs.openSync(file, flags, mode), file));
+promises.open = async (file: string, flags: string | number = 'r', mode?: number) => { if (typeof flags === 'string' ? /[wa]/.test(flags) : flags & fs.constants.O_CREAT) refuse(file);   /* (a read opens too: only one that makes or rewrites a file is a write) */ return flags !== 'r' && gone(file) ? new Handle(fs.openSync('/dev/null', 'r+'), file, true) : new Handle(fs.openSync(file, flags, mode), file); };

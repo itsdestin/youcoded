@@ -402,6 +402,19 @@ describe('Continue here: the app\'s own chat file is replaced only when it is ce
     } finally { bindMeshHost(null); }
   }, 300_000);
 
+  it('while the chat cannot be written into its file, the app\'s own resume is refused; once it can, the resume goes ahead on the whole text', async () => {
+    let target = ''; let refuse = true;
+    const door = { ...realFs, async rename(a: string, b: string) { if (refuse && target && path.dirname(b) === path.dirname(target)) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); return realFs.rename(a, b); } };
+    const { B } = await olderCopy({ chatFs: door, chatInUse: () => false });
+    target = fileOf(B);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await expect(B.svc.restoreBeforeStart(CHAT)).rejects.toThrow('mesh-chat-arriving');
+    expect(fs.readFileSync(target).equals(cat(done(1))), 'the older file is untouched').toBe(true);
+    refuse = false;
+    await B.svc.restoreBeforeStart(CHAT);
+    expect(fs.readFileSync(target).length, 'the whole text is there when the program starts').toBeGreaterThan(cat(done(1)).length);
+  }, 300_000);
+
   it('a file that GREW between the check and the swap is not replaced (the proof is taken again right before the rename), and nothing the app wrote is lost', async () => {
     let target = ''; let grown = false; const extra = cat(done(7));
     // the file door appends to the old file while the new one is being finished (after the first check, before the last)
