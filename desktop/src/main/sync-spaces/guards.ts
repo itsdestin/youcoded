@@ -111,7 +111,8 @@ export function conflictCopyName(relPath: string, deviceName: string, when: Date
   const date = when.toISOString().slice(0, 10);
   const dot = relPath.lastIndexOf('.');
   const slash = Math.max(relPath.lastIndexOf('/'), relPath.lastIndexOf('\\'));
-  const suffix = ` (from ${deviceName}, ${date})`;
+  // WHY: a device name is free text ("Sam/Max: \"iMac\""), and a file name must be one every system can save
+  const suffix = ` (from ${deviceName.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-')}, ${date})`;
   if (dot > slash + 1) return `${relPath.slice(0, dot)}${suffix}${relPath.slice(dot)}`;
   return `${relPath}${suffix}`;
 }

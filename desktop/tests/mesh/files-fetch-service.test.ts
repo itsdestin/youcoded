@@ -225,12 +225,17 @@ describe('copy a chat\'s project through two real services', () => {
     await live(() => read(onC.dest) === 'new\n', 'C has the newer file');
     await W.stop('A');
     fs.rmSync(onC.dest, { recursive: true, force: true });
+    // as a person: the button is pressed only once the app says "Folder missing"
+    await W.elapse(150_000, 10_000);
+    expect((await settle(C.svc.projectAttention(), 'the problems')).flatMap((p) => p.attention.map((x) => x.reason))).toContain('project-root-gone:missing');
     C.carrier.passFilter = (g) => (project(g) ? 'drop' : 'deliver');
     const B2 = await W.boot('B', { homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
     sees(B2, [C]); sees(C, [B2]);
     W.clock.jump(5_000);
     const events: FetchEvent[] = []; C.svc.onFetchEvent((e) => events.push(e));
-    await live(async () => (await settle(C.svc.fetchProject(onB.row.chatId), 'restore')).ok, 'the restore starts once B is back on the relay');
+    let answer: unknown;
+    await live(async () => { const r = await settle(C.svc.fetchProject(onB.row.chatId), 'restore'); answer = r; return r.ok; }, 'the restore starts once B is back on the relay')
+      .catch((e: Error) => { throw new Error(`${e.message}; last answer ${JSON.stringify(answer)}`); });
     await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the restore ends', 120_000);
     expect(read(onC.dest)).toBe('old\n');
     W.hub.holdFilter = null; C.carrier.passFilter = null;
