@@ -4,12 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { windowsCannotWrite } from '../src/main/mesh/files/inbound';
 import { conflictCopyName } from '../src/main/sync-spaces/guards';
 
-const scutil = vi.fn<() => string>();
-vi.mock('child_process', async (real) => ({ ...(await real<typeof import('child_process')>()), execFileSync: () => scutil() }));
+const scutil = vi.fn<() => string>();   // throws: the Mac did not answer
+vi.mock('child_process', async (real) => ({ ...(await real<typeof import('child_process')>()), execFile: (_f: string, _a: string[], _o: unknown, done: (e: Error | null, out: string) => void) => { try { done(null, scutil()); } catch (e) { done(e as Error, ''); } } }));
 
 const platform = process.platform;
 const on = (p: NodeJS.Platform, host: string) => { Object.defineProperty(process, 'platform', { value: p }); vi.spyOn(os, 'hostname').mockReturnValue(host); };
-const name = async () => { vi.resetModules(); return (await import('../src/main/sync-spaces/device-registry')).selfDeviceName(); };
+const name = async () => (await import('../src/main/sync-spaces/device-registry')).firstDeviceName();
 
 afterEach(() => { Object.defineProperty(process, 'platform', { value: platform }); vi.restoreAllMocks(); vi.unstubAllEnvs(); scutil.mockReset(); });
 
