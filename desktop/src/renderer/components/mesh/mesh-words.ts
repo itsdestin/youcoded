@@ -315,6 +315,8 @@ export const problemWords = {
   windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
   // his picture (Q-79); "Rename" for one file
   windowsNames: (n: number) => `Windows can’t save ${n} files.`,
+  // DRAFT
+  capitalsName: (a: string, b: string) => `Windows and Mac can’t keep both “${a}” and “${b}”.`,
   // (on the Windows device itself, which has no such file to rename; the second line is a DRAFT)
   windowsNameHere: (name: string) => `Windows can’t save “${name}”.`,
   renameThere: (n: number, device: string) => `You can rename ${n > 1 ? 'them' : 'it'} on ${device}.`,
@@ -338,6 +340,7 @@ export const QUIET_PROBLEMS: ReadonlySet<string> = new Set(['repair-postponed', 
 export function problemLine(reason: string, deviceName?: string, file?: { path?: string; to?: string }): string {
   const P = problemWords;
   if (reason === 'windows-name' && file?.path) return file.to ? P.windowsName(file.path, file.to) : P.windowsNameHere(file.path);
+  if (reason === 'capitals-name' && file?.path && file.to) return P.capitalsName(file.to, file.path);
   if (reason === 'diverged') return sameProjectWords.diverged;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;
