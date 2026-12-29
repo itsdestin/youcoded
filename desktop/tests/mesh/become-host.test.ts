@@ -415,6 +415,29 @@ describe('Continue here: the app\'s own chat file is replaced only when it is ce
     expect(fs.readFileSync(target).length, 'the whole text is there when the program starts').toBeGreaterThan(cat(done(1)).length);
   }, 300_000);
 
+  it('on a full disk the resume says so instead', async () => {
+    let target = '';
+    const door = { ...realFs, async rename(a: string, b: string) { if (target && path.dirname(b) === path.dirname(target)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return realFs.rename(a, b); } };
+    const { B } = await olderCopy({ chatFs: door, chatInUse: () => false });
+    target = fileOf(B);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await expect(B.svc.restoreBeforeStart(CHAT)).rejects.toThrow('Not enough room.');
+  }, 300_000);
+
+  it('a device removed while its chat could not be written is not held back: it goes on alone', async () => {
+    let target = '';
+    const door = { ...realFs, async rename(a: string, b: string) { if (target && path.dirname(b) === path.dirname(target)) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); return realFs.rename(a, b); } };
+    const { A, B } = await olderCopy({ chatFs: door, chatInUse: () => false });
+    target = fileOf(B); A.carrier.setOnline(true);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await expect(B.svc.restoreBeforeStart(CHAT)).rejects.toThrow('mesh-chat-arriving');
+    await A.svc.removeDevice(hexOf(B));
+    await W.until(() => B.svc.removedHere(), 'B hears it was removed', 60_000, 250);
+    // it leaves that group (pairing again starts with this): nothing is remembered from it
+    await B.svc.forgetRemovedSet();
+    await B.svc.restoreBeforeStart(CHAT);
+  }, 300_000);
+
   it('a file that GREW between the check and the swap is not replaced (the proof is taken again right before the rename), and nothing the app wrote is lost', async () => {
     let target = ''; let grown = false; const extra = cat(done(7));
     // the file door appends to the old file while the new one is being finished (after the first check, before the last)
