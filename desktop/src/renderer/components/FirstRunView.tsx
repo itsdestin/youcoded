@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { guideOffHere } from './guide/guide-state';
 import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
@@ -22,6 +22,7 @@ import { retryPhoneBackend, showStartFailure } from '../android-local-bridge';
 import { startsOnSetup, usePhoneBackend } from '../phone-backend';
 import { inPhoneApp } from '../device';
 import { useEasedProgress } from '../hooks/use-eased-progress';
+import { useMeshOn } from './mesh/mesh-gate';
 import { WindowStrip } from './WindowStrip';
 
 // Hidden when main reports ChatGPT unsupported (YOUCODED_CHATGPT=0; missing = unsupported).
@@ -100,6 +101,9 @@ function GettingReadyCard({ browser, onCancel }: { /** The way pressed opens the
   );
 }
 
+/** The pairing popup, loaded only when pressed: setup carries none of it otherwise. */
+const SetupJoinDialog = lazy(() => import('./mesh/DevicesFlow').then((m) => ({ default: m.SetupJoinDialog })));
+
 function AuthScreen({
   authMode,
   claudeInstalling,
@@ -112,7 +116,9 @@ function AuthScreen({
   onCancel,
   offline,
   failed,
+  onJoin,
 }: {
+  onJoin?: () => void;
   /** The last sign-in ended in a problem, which shows above the choices. */
   failed: boolean;
   authMode: FirstRunState['authMode'];
@@ -244,7 +250,7 @@ function AuthScreen({
     <div className="w-full flex flex-col gap-3">
       {/* Above the choices: under them the reason is off the window, and the press looks like it did nothing. */}
       {agyInstall.error !== null && !agyWaitLeft && <ErrorState mode="recoverable" variant="inline" message={`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()} onRetry={() => pick('antigravity')} />}
-      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} onJoin={onJoin} />
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
   );
@@ -408,6 +414,12 @@ export default function FirstRunView({ onComplete, beforeBackend = false }: Firs
   const { heading, line } = state ? describeStep(state) : { heading: '', line: null };
   const installing = state?.currentStep === 'DETECT_PREREQUISITES' || state?.currentStep === 'INSTALL_PREREQUISITES';
 
+  // (the Mesh starts after the window: the gate's own hook keeps asking until it is up)
+  const canPair = useMeshOn(!beforeBackend && !waiting && state?.currentStep === 'AUTHENTICATE');
+  const [pairing, setPairing] = useState(false);
+  // Paired: into the app with no assistant here; its chats on the other device can be watched.
+  const paired = useCallback(() => { setPairing(false); void window.claude.firstRun.skip(); }, []);
+
   return (
     // Setup has no theme yet, so .brand-surface supplies the brand palette.
     <div className="brand-surface absolute inset-0">
@@ -476,6 +488,7 @@ export default function FirstRunView({ onComplete, beforeBackend = false }: Firs
                 failed={!!state.lastError}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
                 claudeInstall={state.claudeInstall}
+                onJoin={canPair ? () => setPairing(true) : undefined}
               />
             )}
           </div>
@@ -484,6 +497,7 @@ export default function FirstRunView({ onComplete, beforeBackend = false }: Firs
 
       {/* Its own copy: App shows this screen instead of itself. brand-tokens: keeps it light. */}
       {!beforeBackend && <AgyNoticeDialog className="brand-tokens" />}
+      {pairing && <Suspense fallback={null}><SetupJoinDialog onClose={() => setPairing(false)} onPaired={paired} /></Suspense>}
 
     </div>
     <WindowStrip />

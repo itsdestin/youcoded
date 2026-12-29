@@ -151,6 +151,8 @@ export async function setupIsUsable(io: {
   hasUsableProvider: () => Promise<boolean>;
   /** As last heard, from our own file: agy is never started to decide a launch. */
   antigravitySignedInLastTime: () => Promise<boolean>;
+  /** Paired with the person's other devices: a use of the app with no assistant here. Asked last; it waits for the Mesh to load. */
+  pairedWithDevices?: () => Promise<boolean>;
   /** Setup finished on a local model that is still arriving: not a reason to ask for a sign-in again. */
   setupDownloadPending?: () => boolean;
   /** `claude auth status`. Reports not-installed on any throw. */
@@ -160,7 +162,8 @@ export async function setupIsUsable(io: {
   if (await io.hasUsableProvider()) return true;
   if (io.setupDownloadPending?.()) return true;
   if (await io.antigravitySignedInLastTime()) return true;
-  return (await io.detectAuth()).installed;
+  if ((await io.detectAuth()).installed) return true;
+  return (await io.pairedWithDevices?.()) ?? false;
 }
 
 
@@ -909,8 +912,11 @@ export class FirstRunManager extends EventEmitter {
     this.emitState();
   }
 
-  /** Mark first-run as complete (the first-run:skip channel). */
+  /** Setup ends without a sign-in (the first-run:skip channel): this device was paired with the person's others. */
   skip(): void {
+    // (no tour: there may be no assistant here to give it)
+    this.state.reopened = true;
+    this.emit('launch-wizard');
     this.advanceTo('COMPLETE');
   }
 

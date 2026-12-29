@@ -166,9 +166,14 @@ function deviceCog(s: MeshState | null, on: { rename: (current: string) => void;
 }
 
 const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
-function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; onClose: () => void; startJoin?: boolean }) {
+/** The first setup screen's way into pairing: the same popup, opened on joining, with no list of devices behind it. `onPaired` once this device is in. */
+export function SetupJoinDialog({ onClose, onPaired }: { onClose: () => void; onPaired: () => void }) {
+  return <DevicesDialog open onClose={onClose} startJoin onPaired={onPaired} />;
+}
+
+function DevicesDialog({ open, onClose, startJoin = false, onPaired }: { open: boolean; onClose: () => void; startJoin?: boolean; /** Set on the setup screen only. */ onPaired?: () => void }) {
   const { state: s, refresh } = useMeshState(open);
-  const [view, setView] = useState<View>('list');
+  const [view, setView] = useState<View>(() => (onPaired ? (canScan() ? 'join-scan' : 'join-type') : 'list'));
   const [hostStep, setHostStep] = useState<'number' | 'counts'>('number');
   // the joining device's own two steps: compare the number, then (only when there is something to combine) the counts
   const [joinStep, setJoinStep] = useState<'number' | 'counts'>('number');
@@ -202,9 +207,11 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     // WHY not while "Finishing": the other device may already have added this one, so a cancel would drop only our half
     if (s?.joining && s.joining.stage !== 'adding') void b?.joinCancel();
     setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
-    onClose();
+    // (closed after it worked, by the ✕ as much as by Done: this device is in)
+    if (onPaired && s?.joining?.stage === 'done') onPaired(); else onClose();
   };
   const toList = async () => {
+    if (onPaired) return close();
     if (s?.hosting) await b?.addClose();
     if (s?.joining) await b?.joinCancel();
     setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set());
@@ -289,7 +296,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
       onYes: () => void doCombine(),
       onNo: () => void run(() => Promise.resolve(b!.joinDecide(false))),
       onRetry: () => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); },
-      onDone: () => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); },
+      onDone: () => { void b?.joinCancel().then(() => { if (onPaired) { onPaired(); return null; } setNote(W.joinedNote); setView('list'); return refresh(); }); },
       onCancel: () => void toList(),
     });
   } else if (hosting && ENGINE_STAGES.includes(hosting.stage)) {
@@ -313,10 +320,10 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
         : <AddDeviceBody hosting={hosting} now={now} />)
       : failure ? <FailureNotice failure={failure} onReport={report_} onRetry={() => void openAdd()} /> : <OneJobText><p>{W.addOpening}…</p></OneJobText> };
   } else if (view === 'join-scan') {
-    screen = { title: W.joinTitle, size: 'panel', onBack: () => setView('list'),
+    screen = { title: W.joinTitle, size: 'panel', onBack: onPaired ? close : () => setView('list'),
       body: <JoinScanBody onType={() => setView('join-type')} camera={<CameraScan onCode={(raw) => void join(codeFromScan(raw))} onUnavailable={() => { setCameraOk(false); setView('join-type'); }} />} /> };
   } else if (view === 'join-type') {
-    screen = { title: W.joinTypeTitle, size: 'panel', onBack: () => setView(cameraOk ? 'join-scan' : 'list'),
+    screen = { title: W.joinTypeTitle, size: 'panel', onBack: onPaired && !cameraOk ? close : () => setView(cameraOk ? 'join-scan' : 'list'),
       body: <JoinTypeBody value={typed} onChange={setTyped} busy={busy} failure={failure} onReport={report_} onJoin={() => void join(codeFromScan(typed))} /> };
   } else {
     onList = true;
