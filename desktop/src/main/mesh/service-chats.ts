@@ -258,7 +258,7 @@ export class MeshChats {
   reset(): void {
     this.#watching = null; this.#unsubPublish = null; this.#unsubAfterExit = null; this.#chatOfRun.clear(); this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#newest = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
     this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
-    this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
+    this.#hostEntries.clear(); this.#hostWaiting.clear(); this.#hostResult.clear(); this.#noRoom.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
   }
   /** Open the chat store and start the replicator. Loaded lazily so a process without the flag never even imports them. */
   async start(setId: Buffer, link: Link): Promise<void> {
@@ -1493,7 +1493,8 @@ export class MeshChats {
     if (!(await this.#restoredOrThere(chat))) return 'no-file';
     await this.placeIfHost(chat).catch((cause) => { reportFailure({ what: 'put a chat’s lines into its file before starting it', cause, where: 'mesh.service' }); });
     const running = moveHost()?.hasSession(chat) === true && !this.isOld(chat);
-    return this.#hostWaiting.has(chat) && !running ? 'arriving' : 'ready';
+    // (a Mesh that is stopped, or a removed device, has no more lines coming: nothing to wait for)
+    return this.#hostWaiting.has(chat) && !running && !this.mesh.stopped && !this.mesh.removedHere() ? 'arriving' : 'ready';
   }
   #knownFile(chat: string): string | null { return this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null; }
   async #fileHere(chat: string): Promise<boolean> {
