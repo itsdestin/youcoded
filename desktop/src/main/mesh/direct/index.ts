@@ -12,6 +12,7 @@
 import type { MeshSwitch } from '../config';
 import { DirectCarrier, type DirectOptions } from './peers';
 import { ManualPeers, UdpDiscovery, parsePeerList, privateInterfaceAddresses, type Discovery } from './discovery';
+export { systemKnock } from './knock';
 
 const DIRECT_ENV = 'YOUCODED_MESH_DIRECT';
 
