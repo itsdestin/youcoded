@@ -97,11 +97,12 @@ describe('a second press while a project is copying', () => {
   }, 90_000);
 
   it('a screenless super-host does not queue: it looks again itself', async () => {
-    const { r, go } = await twoPresses();
+    const { r, a, b, go } = await twoPresses();
     r.chats.set('native:chat-three', r.chats.get(B)!);
     expect(await r.fetcher.start('native:chat-three', 'beside')).toEqual({ ok: false, failure: { reason: 'busy' } });
-    go(); await r.fetcher.idle();
-  }, 60_000);
+    // WHY the queued copy is waited out too: left running, it writes into its folder while the test's folders are removed (Windows: EBUSY)
+    go(); await until(() => !!end(r, a) && !!end(r, b), 60_000); await r.fetcher.idle();
+  }, 90_000);
 });
 
 describe('"Is this the same project?" answered yes while another project is copying', () => {

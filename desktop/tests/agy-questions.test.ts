@@ -260,13 +260,17 @@ describe('a question in a chat', () => {
     const r = await asked(file);
     await vi.waitFor(() => expect(r.hooks.filter((h) => h.type === 'PermissionRequest')).toHaveLength(2));
     const question = r.tools('tool-use').find((t) => t.toolName === 'AskUserQuestion')!.toolUseId;
+    // by what each asks, never by arrival: the approval is published after its saved rules are read, so either can come first
+    const asks = r.hooks.filter((h) => h.type === 'PermissionRequest');
+    const idFor = (isQuestion: boolean): string => asks.find((h) => (h.payload.tool_name === 'AskUserQuestion') === isQuestion)!.payload._requestId as string;
+    const [questionAsk, commandAsk] = [idFor(true), idFor(false)];
     expect(r.cards()).toEqual([
-      { id: question, status: 'awaiting-approval', requestId: askIds(r)[0] },
-      { id: command, status: 'awaiting-approval', requestId: askIds(r)[1] },
+      { id: question, status: 'awaiting-approval', requestId: questionAsk },
+      { id: command, status: 'awaiting-approval', requestId: commandAsk },
     ]);
-    r.manager.respondPermission(askIds(r)[0], allow({ orderedAnswers: [{ answer: 'Red', picked: ['Red'] }] }));
+    r.manager.respondPermission(questionAsk, allow({ orderedAnswers: [{ answer: 'Red', picked: ['Red'] }] }));
     expect(r.cards().map((c) => c.status)).toEqual(['complete', 'awaiting-approval']);
-    r.manager.respondPermission(askIds(r)[1], { decision: { behavior: 'allow' } });
+    r.manager.respondPermission(commandAsk, { decision: { behavior: 'allow' } });
     await vi.waitFor(() => expect(r.reply('2')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } }));
     expect(r.reply()?.result).toEqual({ action: 'accept', content: { q1: '1' } });
   });
