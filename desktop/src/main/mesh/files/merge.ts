@@ -198,6 +198,15 @@ export class HistoryRepo {
     return out === null ? null : (await this.git.run(['hash-object', '-w', '--stdin'], { input: Buffer.from(out) })).out.trim();
   }
 
+  /** `commit` with these files under new names. Fixed author and the commit's own date: two computers doing this write the same commit. */
+  async renamed(commit: string, names: ReadonlyMap<string, string>): Promise<string> {
+    const k = await this.meta(commit); const entries = await this.treeEntries(commit);
+    const lines = [...names].flatMap(([p, to]) => [`0 ${'0'.repeat(40)}\t${p}`, `${entries.get(p)!.mode} ${entries.get(p)!.oid}\t${to}`]);
+    const tree = await this.buildTree(k.tree, [...lines.filter((l) => l.startsWith('0 ')), ...lines.filter((l) => !l.startsWith('0 '))], true);
+    const env = { ...MESH_AUTHOR, GIT_AUTHOR_DATE: `${k.at} +0000`, GIT_COMMITTER_DATE: `${k.at} +0000` };
+    return (await this.git.out(['commit-tree', tree, '-p', commit, '-m', 'mesh rename'], { env })).trim();
+  }
+
   /** Build a tree from `t1` with `lines` applied ("mode oid\tpath", mode 0 removes), through a throwaway index. */
   private async buildTree(t1: string, lines: string[], missingOk = false): Promise<string> {
     const dir = await this.tmp('ix-');
