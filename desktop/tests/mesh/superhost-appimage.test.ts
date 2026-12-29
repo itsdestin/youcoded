@@ -1,5 +1,5 @@
 // The super-host's own AppImage: the download, signature and hash chain against a fake release, the copy, the re-extract script, the unit, and the replacement by an update.
-import { itNotOnWindows, onWindows } from '../platform-marks';   // an AppImage and its start script are Linux only
+import { itNotOnWindows } from '../platform-marks';   // an AppImage and its start script are Linux only
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -16,6 +16,8 @@ import { unitText } from '../../src/main/headless/superhost-unit';
 import { prepareAppImage, runCli, selfUpdateLines, type CliEnv } from '../../src/main/headless/superhost-cli';
 import { tmp } from './helpers';
 
+// The failed-start tests read the computer's running time from /proc/uptime, as the start script does: Linux only.
+const itOnLinux = it.skipIf(process.platform !== 'linux');
 const BASE = 'https://github.com/itsdestin/youcoded/releases/download';
 /** A tiny stand-in AppImage: a shell script that, like the real one, unpacks itself into ./squashfs-root when asked. The word inside says which version it is. */
 const fakeAppImage = (version: string): Buffer => Buffer.from(`#!/bin/sh
@@ -246,7 +248,7 @@ describe('setup puts the super-host copy in place', () => {
     return { c, l, start, stop, up, healthy, startedLongAgo, update, runs };
   };
 
-  itNotOnWindows('deliberate stops, reboots, setup unpacking and an outside kill of a running super-host never count as a failed start', async () => {
+  itOnLinux('deliberate stops, reboots, setup unpacking and an outside kill of a running super-host never count as a failed start', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
@@ -266,7 +268,7 @@ describe('setup puts the super-host copy in place', () => {
   });
 
   // Review F1: "good" used to be measured from BEFORE unpacking, so a broken build that was slow to unpack, or hung and then crashed, was saved over the working one.
-  it.skipIf(onWindows).each([
+  itOnLinux.each([
     ['is slow to unpack and then crashes', false, 'exit-code', 'exited', '1'],
     ['hangs for a long time and then crashes', false, 'core-dump', 'dumped', 'SEGV'],
     ['comes up and crashes within two minutes, started long ago', true, 'exit-code', 'exited', '1'],
@@ -282,7 +284,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 1.0.0');
   });
 
-  itNotOnWindows('the good copy is replaced only by one that reported itself up and then ran two minutes', async () => {
+  itOnLinux('the good copy is replaced only by one that reported itself up and then ran two minutes', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0'); b.start();
@@ -293,7 +295,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 2.0.0');
   });
 
-  itNotOnWindows('a new build that really fails at start-up is replaced by the previous AppImage after the third failure, and status says so', async () => {
+  itOnLinux('a new build that really fails at start-up is replaced by the previous AppImage after the third failure, and status says so', async () => {
     for (const [result, code, status] of [['exit-code', 'exited', '1'], ['core-dump', 'dumped', 'SEGV'], ['signal', 'killed', 'KILL'], ['success', 'exited', '0']] as const) {
       const b = await box();
       b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
@@ -312,7 +314,7 @@ describe('setup puts the super-host copy in place', () => {
   });
 
   // A build too broken to say its own version used to be marked not at all, so the night update fetched it again, for ever.
-  itNotOnWindows('a build that cannot say its version is marked by its checksum: the night update leaves it, a fixed release installs', async () => {
+  itOnLinux('a build that cannot say its version is marked by its checksum: the night update leaves it, a fixed release installs', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     const good = fs.readFileSync(b.l.target);
@@ -331,7 +333,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(await skippedRelease(data, '2.0.1', async () => fixed)).toBe(false);
   });
 
-  itNotOnWindows('a second copy of the good file that keeps failing is never marked, and nor is the good copy\'s version', async () => {
+  itOnLinux('a second copy of the good file that keeps failing is never marked, and nor is the good copy\'s version', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('1.0.0');                                             // the same bytes, put in place again
@@ -341,7 +343,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(await readSkippedVersion(superHostPathsOf(b.c))).toBeNull();
   });
 
-  itNotOnWindows('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {
+  itOnLinux('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
@@ -352,7 +354,7 @@ describe('setup puts the super-host copy in place', () => {
     expect(fs.existsSync(b.l.rolledBack)).toBe(false);
   });
 
-  itNotOnWindows('a newer AppImage put in place after earlier failures gets its own fresh tries and is not reverted', async () => {
+  itOnLinux('a newer AppImage put in place after earlier failures gets its own fresh tries and is not reverted', async () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0');
