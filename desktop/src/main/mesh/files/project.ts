@@ -532,17 +532,19 @@ export class MeshProject {
     await this.retryTrash();
     if (this.o.largeFileBytes !== undefined) {
       await this.followMoves(before);
+      await this.inner.unhideFiles?.(this.o.space);
       await this.large.prepare(before, new Set(Object.keys(this.state.held ?? {})), new Set(this.unsettledFn ? await this.unsettledFn() : []));
       if (this.large.noted.size) await this.markNotes();
     }
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     await this.loadState();
-    await this.saveLeft(this.inner.lastLeftOut, this.state.held ?? {});
+    await this.saveLeft([...this.inner.lastLeftOut, ...[...this.large.unread].filter((p) => !this.inner.lastLeftOut.some((l) => l.path === p)).map((p) => ({ path: p, why: 'unreadable' as const }))], this.state.held ?? {});
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
     await this.observeHere(after);
     await this.noteOverLimit(r.oversize);
-    return { commit: r.commit, oversize: r.oversize, held: this.heldPaths.size };
+    // WHY not the unreadable ones: they are tried again after pauses (retryLocked), not every second
+    return { commit: r.commit, oversize: r.oversize, held: [...this.heldPaths].filter((p) => !this.large.unread.has(p)).length };
   }
 
   /** What of `head` is on disk now, remembered: the only evidence a later deletion can rest on (files/here.ts). */
@@ -1085,6 +1087,8 @@ export class MeshProject {
     this.lockedTimer.unref?.();
   }
   private async isFree(f: { rel: string; why: 'unreadable' | 'unwritable' }): Promise<boolean> {
+    // (one locked only part-way opens fine: it is left until its own pause is over, not read again each time)
+    if (this.large.paused(f.rel)) return false;
     const full = path.join(this.root, f.rel);
     try {
       if (f.why === 'unwritable') await fs.promises.access(path.dirname(full), fs.constants.W_OK);
@@ -1199,7 +1203,9 @@ export class MeshProject {
     for (const p of staged) if (await this.unlisted(p)) out.push(p);
     return out;
   }
-  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldPaths = new Set(r);
+  private async holdBack(): Promise<string[]> {
+    // WHY also what the large-file look left out: it asked before the add, and a big add outlasts the settle wait, so the answer now would let that file into history whole
+    const r = [...new Set([...(this.unsettledFn ? await this.unsettledFn() : []), ...this.large.notYet])]; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
     // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
@@ -2656,7 +2662,8 @@ export class MeshProject {
       try {
         if (!(await this.damaged(cause))) return false;
         this.repairSpent = true;
-        this.log('the hidden history is damaged: repairing it');
+        // (the reason stays in the log: a damage nobody can explain is only found from this)
+        this.log(`the hidden history is damaged: repairing it (${String((cause as Error | null)?.message ?? cause).slice(0, 300)})`);
         // (a small repair that git itself fails part way through has not been enough; a check that ran out of time proves nothing)
         const mended = await this.mend().catch((e: unknown) => { if (e instanceof CarrierGitError && e.code !== 124) return false; throw e; });
         if (mended) return true;
