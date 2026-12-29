@@ -20,7 +20,7 @@ import type { DirectOptions, Remembered } from './direct/peers';
 import { PathCarrier } from './direct/path-carrier';
 import { KeeperPath } from './keeper-path';
 import { HoldingPolicy } from './holding-policy';
-import { privateInterfaceAddresses } from './direct/discovery';
+import { privateInterfaceAddresses, tailnetAddresses } from './direct/discovery';
 import { learnDeviceInterfaces } from './direct/interfaces';
 import type { DirectCarrier } from './direct/peers';
 import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } from './link';
@@ -411,7 +411,7 @@ export class MeshDevices {
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.mesh.o.testMode }, env: dopt.env, carrier: {
       remembered, identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.mesh.roster.signKeyFor(d),
       greet: (peer) => (this.#core?.news(peer) ?? []).flatMap((o) => { const frame = this.mesh.link?.sealFor({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to as Buffer, wide: o.wide }); return frame ? [{ group: GROUP_ROSTER, frame }] : []; }),
-      bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
+      bindHosts: dopt.bindHosts ?? (() => [...privateInterfaceAddresses(), ...tailnetAddresses()]), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery, knock: dopt.knock,
       log: (e, f) => this.mesh.o.log(`direct-${e}`, f), startPaused: !this.directWanted(),
     } }) : null;
     this.#base = baseCarrier;
@@ -776,7 +776,7 @@ export class MeshDevices {
   }
   #startedAt = 0;
   /** The network changed (wifi joined or left): look at the interfaces again. A later settings/engine hook calls this. */
-  async refreshNetwork(): Promise<void> { await this.#direct?.refreshInterfaces(); }
+  async refreshNetwork(): Promise<void> { await this.#direct?.wake(); }
   /** TEST CONTROL (rig): where the direct listener is, and a way to introduce two devices (a real run uses discovery). Null/no-op when the direct path is off. */
   directPort(): number | null { return this.#direct ? this.#direct.port : null; }
   /** A paired device whose same-wifi handshake was refused only because the two clocks differ by more than the 2-minute window (null = none). */

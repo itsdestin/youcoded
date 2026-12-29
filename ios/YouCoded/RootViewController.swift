@@ -221,6 +221,9 @@ final class RootViewController: UIViewController {
             Notifier.shared.show(title: params["title"] as? String ?? "", body: params["body"] as? String ?? "")
             reply(.success(nil))
         // The assistant's network commands (ios/runtime/shell/net-commands.ts → NetworkTools.swift).
+        case "meshKnock":
+            NetworkTools.knock()
+            reply(.success(nil))
         case "netPing":
             NetworkTools.ping(address: params["address"] as? String ?? "", count: params["count"] as? Int ?? 4,
                               timeoutMs: params["timeoutMs"] as? Int ?? 1000) { result in reply(result.map { $0 as Any? }) }
