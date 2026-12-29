@@ -15,9 +15,13 @@ object LocalNetworks {
             val caps = cm.getNetworkCapabilities(network) ?: continue
             // WHY by Android's own word for each network, not by interface names (which differ by maker): only wifi and cable count, never
             // mobile data or a VPN. The phone's own hotspot is not one of these networks either.
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue
             val link = cm.getLinkProperties(network) ?: continue
+            // The one VPN that counts is Tailscale, known by its own IPv6 range (desktop mesh/direct/discovery.ts).
+            val tailscale = link.linkAddresses.any { it.address.hostAddress?.startsWith("fd7a:115c:a1e0:") == true }
+            if (!tailscale) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue
+            }
             for (a in link.linkAddresses) {
                 out.put(
                     JSONObject().put("name", link.interfaceName ?: "wlan0").put("address", a.address.hostAddress?.substringBefore('%') ?: continue)

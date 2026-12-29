@@ -93,6 +93,16 @@ export function privateInterfaceAddresses(ifaces: NodeJS.Dict<os.NetworkInterfac
   return out;
 }
 
+// Tailscale's own IPv6 range. WHY this decides and not the 100.x address or the interface's name: internet providers hand out 100.64/10 too, and only Linux and Windows name the adapter.
+const TAILNET_V6 = /^fd7a:115c:a1e0:/i;
+export const isTailnetRange = (ip: string): boolean => { const a = v4(ip.replace(/^::ffff:/, '')); return !!a && a[0] === 100 && a[1] >= 64 && a[1] <= 127 && a[2] <= 255 && a[3] <= 255; };
+/** This device's own Tailscale IPv4 addresses (on an interface that also holds a Tailscale IPv6 address). */
+export function tailnetAddresses(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = deviceInterfaces()): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(ifaces)) if (list?.some((i) => i.family === 'IPv6' && TAILNET_V6.test(i.address))) for (const i of list) if (i.family === 'IPv4' && isTailnetRange(i.address)) out.push(i.address);
+  return out;
+}
+
 // ---------------------------------------------------------------- the interface
 export interface Discovery {
   /** Start telling the world our port (if this kind announces) and calling `found` for each address worth trying. `found` may repeat; the caller de-duplicates. */

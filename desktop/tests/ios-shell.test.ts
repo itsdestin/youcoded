@@ -203,7 +203,7 @@ describe('the assistant\'s network commands', () => {
     const list = project.slice(project.indexOf('NSBonjourServices:'));
     const declared = [...list.matchAll(/^ +- (_[a-z0-9-]+\._(?:tcp|udp))$/gm)].map((m) => m[1]).sort();
     expect(asked.length).toBeGreaterThan(20);
-    expect(declared).toEqual(asked);
+    expect(declared).toEqual([...asked, '_ycmesh._tcp'].sort());   // the last is the Mesh's own "I am here"
   });
 
   it('a command can ask the app only for the network calls and to run Python, and the app answers each', () => {
