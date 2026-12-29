@@ -51,7 +51,7 @@ import { treeWhenStopped } from './stopped-history';
 import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
 import { consolidateHistory, dirBytes, packLoose } from './store-tidy';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
-import { Keeping, type Away, type KeepLink, type Kept } from './keep';
+import { Keeping, KEPT_FOR_MS, type Away, type KeepLink, type Kept } from './keep';
 import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, CANNOT_MAX, type Cannot, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
@@ -2336,7 +2336,7 @@ export class MeshProject {
     const has = (d: string): boolean => (this.state.peerHeads[d] === head || this.tookIn.get(d) === head) && !this.lackingPeers.has(d) && !this.state.peerCannot?.[d]?.length;
     if (h.superHosts.includes(this.o.selfId) || h.superHosts.some((d) => d !== peer && !!this.o.online?.(d) && has(d))) return true;
     const kept = this.state.kept;
-    if (!h.server || kept?.head !== head || kept.base === null || !(await this.hist.isAnc(kept.base, theirs))) return false;
+    if (!h.server || kept?.head !== head || this.now() - kept.at >= KEPT_FOR_MS || kept.base === null || !(await this.hist.isAnc(kept.base, theirs))) return false;
     // WHY the large files: only the note of one is stored, so a large file that device lacks is still only on the devices
     const before = await this.large.notesOf(theirs);
     for (const [rel, n] of await this.large.notesOf(head)) if (before.get(rel)?.oid !== n.oid) return false;
