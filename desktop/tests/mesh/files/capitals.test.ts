@@ -1,35 +1,38 @@
-// "report.txt" and "Report.txt" on a device that takes them for one name (Mac, Windows): it keeps the one it has, sets the other aside and
-// syncs everything else (plan 2026-12-22-mesh-nothing-stuck). Real git, real carrier; B is told to fold names (this machine does not).
+// Two names that differ only in capitals ("report.txt" and "Report.txt") cannot both be on a Mac or Windows. There, one is renamed, on every
+// device, and nothing is lost. Real git, real carrier; B is told to fold names (this machine does not).
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { FilesWorld } from './world';
+import { caseRenames } from '../../../src/main/mesh/files/inbound';
 
 describe('names that differ only in capitals', () => {
-  it('a folding device keeps the one it has, never takes the other\'s words into it, and syncs everything else both ways', async () => {
+  it('get new names from the list alone: the same on every computer, folders too, never one already in use', () => {
+    expect([...caseRenames(['Notes 2.md', 'Notes.md', 'notes.md'])]).toEqual([['notes.md', 'notes 3.md']]);
+    expect([...caseRenames(['Docs/a.txt', 'docs/A.txt', 'docs/b.txt'])]).toEqual([['docs/A.txt', 'docs 2/A.txt'], ['docs/b.txt', 'docs 2/b.txt']]);
+    expect([...caseRenames(['A', 'a/x'])]).toEqual([['a/x', 'a 2/x']]);
+    expect([...caseRenames(['caf\u00e9.txt', 'cafe\u0301.txt', 'plain'])]).toHaveLength(1);
+    expect([...caseRenames(['a/b.txt', 'a/c.txt'])]).toEqual([]);
+  });
+
+  it('one is renamed on every device, both texts are kept, and an edit of the old name never loses either', async () => {
     const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { foldsNames: true });
     w.write('A', 'report.txt', 'small\n'); await w.quiesce();
-    w.write('A', 'Report.txt', 'capital\n'); w.write('A', 'other.txt', 'o\n'); await w.quiesce();
-    expect(w.files('B')).toEqual(['other.txt', 'report.txt']);
-    expect(w.read('B', 'report.txt')).toBe('small\n');
-    // a restart forgets nothing: the one set aside is still not a deletion for the other device
-    await w.device('B', { foldsNames: true }); w.write('B', 'after.txt', 'r\n'); await w.quiesce();
-    expect(w.read('A', 'Report.txt')).toBe('capital\n');
-    expect(w.read('A', 'report.txt')).toBe('small\n');
-    w.rm('B', 'after.txt'); await w.quiesce();
-    w.write('A', 'Report.txt', 'capital, edited\n'); w.write('B', 'mine.txt', 'm\n'); await w.quiesce();
-    expect(w.files('B')).toEqual(['mine.txt', 'other.txt', 'report.txt']);
-    expect(w.read('B', 'report.txt')).toBe('small\n');
-    expect(w.read('A', 'mine.txt')).toBe('m\n');
-    expect(w.files('A')).toEqual(['Report.txt', 'mine.txt', 'other.txt', 'report.txt']);
-    // removing the set-aside one elsewhere takes nothing from this device
-    w.write('A', 'Extra.txt', 'x\n'); w.write('A', 'extra.txt', 'y\n'); await w.quiesce();
-    const kept = w.files('B').find((f) => f.toLowerCase() === 'extra.txt')!;
-    w.rm('A', kept === 'Extra.txt' ? 'extra.txt' : 'Extra.txt'); await w.quiesce();
-    expect(w.read('B', kept)).toBe(w.read('A', kept));
-    // and once only one is left, that one is here
-    w.rm('A', 'report.txt'); await w.quiesce();
-    expect(w.files('B')).toContain('Report.txt');
-    expect(w.files('B')).not.toContain('report.txt');
-    expect(w.read('B', 'Report.txt')).toBe('capital, edited\n');
+    w.write('A', 'Report.txt', 'capital\n'); w.write('A', 'Docs/one.txt', '1\n'); w.write('A', 'docs/two.txt', '2\n');
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    for (const d of ['A', 'B']) {
+      expect(w.files(d)).toEqual(['Docs/one.txt', 'Report.txt', 'docs 2/two.txt', 'report 2.txt']);
+      expect([w.read(d, 'Report.txt'), w.read(d, 'report 2.txt'), w.read(d, 'docs 2/two.txt')]).toEqual(['capital\n', 'small\n', '2\n']);
+    }
+    // A, which tells them apart, writes the old name again while B is away: renamed once more, an extra file
+    w.offline.add('B');
+    w.write('A', 'report.txt', 'written again\n'); w.write('B', 'report 2.txt', 'edited on b\n'); await w.quiesce({ cap: 40 });
+    w.offline.delete('B');
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    for (const d of ['A', 'B']) {
+      const all = w.files(d).map((f) => w.read(d, f));
+      for (const text of ['capital\n', 'written again\n', 'edited on b\n', '1\n', '2\n']) expect(all).toContain(text);
+    }
+    expect(w.files('A')).toEqual(w.files('B'));
+    expect(w.devs.get('B')!.project.attentionNow()).toEqual([]);
   }, 600_000);
 });

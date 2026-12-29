@@ -26,6 +26,7 @@ export function AwayProjectWindow({ project, onClose }: { project: MeshOtherProj
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
+    if (project.filesNotHere) return;
     let live = true; let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = (): void => {
       void copyFacts({ chatId: project.chatId }).then((r) => {
@@ -51,6 +52,13 @@ export function AwayProjectWindow({ project, onClose }: { project: MeshOtherProj
     if (early) dismissCopy(project.chatId);
     if (alive.current) { setBusy(false); setError(early ?? (started.ok ? undefined : started.failure)); }
   };
+  if (project.filesNotHere) {
+    return (
+      <Dialog open onClose={onClose} size="panel" title={project.name} screen="chat/project-copy">
+        <p className="text-sm text-fg-muted p-4">{CW.notOnIphone}</p>
+      </Dialog>
+    );
+  }
   const holder = facts?.holderName ?? project.devices.find((d) => d.online)?.name ?? project.devices[0]?.name ?? null;
   if (facts?.existing) {
     const f = error ? copyFailure(error, holder) : null;
@@ -106,10 +114,10 @@ export function AwayProjectPage({ project, copy, onSwitch, onTurnOn, onAdd }: { 
         ) : (
           <>
             {f && <div className="w-full max-w-md text-left">{f.message ? <ErrorState message={f.message} onRetry={onTurnOn} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onTurnOn} />}</div>}
-            <p className="text-sm text-fg-muted max-w-sm">This project is not synced to this device. Enable sync, or create a new project.</p>
+            <p className="text-sm text-fg-muted max-w-sm">{project.filesNotHere ? CW.notOnIphone : 'This project is not synced to this device. Enable sync, or create a new project.'}</p>
             <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="secondary" size="lg" onClick={onAdd}>Create a new project</Button>
-              {!project.available && why ? <Tooltip text={why} anchorToParent tapOpens>{enable}</Tooltip> : enable}
+              {project.filesNotHere ? null : !project.available && why ? <Tooltip text={why} anchorToParent tapOpens>{enable}</Tooltip> : enable}
             </div>
           </>
         )}

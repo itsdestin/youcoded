@@ -71,13 +71,4 @@ describe('file names Windows cannot write', () => {
     expect(await w.quiesce({ cap: 80 })).not.toBeNull();
     expect(said(A())).toEqual([]); expect(said(B())).toEqual([]); expect(A().behind).toEqual([]);
   });
-
-  it.skipIf(process.platform === 'win32')('two names that differ only in capitals are on the same list, so neither device reads them as all there', async () => {
-    const w = new FilesWorld(['A', 'B']);
-    await w.device('A'); await w.device('B', { windowsNames: true, foldsNames: true });
-    w.write('A', 'Readme.txt', '1'); w.write('A', 'readme.txt', '2');
-    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
-    expect(w.devs.get('B')!.project.cantHave.map((x) => x.why)).toEqual(['capitals']);
-    expect(w.devs.get('A')!.project.behind).toEqual([w.hexOf('B')]);
-  });
 });

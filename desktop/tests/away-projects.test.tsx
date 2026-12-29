@@ -65,6 +65,15 @@ afterEach(() => { cleanup(); resetProjectCopyForTests(); vi.clearAllMocks(); });
 const PAGE_WORDS = 'This project is not synced to this device. Enable sync, or create a new project.';
 
 describe('projects that are only on other devices', () => {
+  it('on a device that cannot hold project files they are named, with one sentence and nothing to turn on', async () => {
+    const { mesh } = setup({ away: [{ ...TAX, available: false, filesNotHere: true }] });
+    render(<Harness />);
+    expect(await screen.findByText('Project files aren’t on iPhone yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Tax return, switch project/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Enable sync' })).toBeNull();
+    expect(mesh.fetchProject).not.toHaveBeenCalled();
+  });
+
   it('a device with none of its own shows the first one; turning it on downloads it with a ring, Stop puts it back, and when done it is an ordinary project', async () => {
     const { mesh, projects } = setup();
     render(<Harness />);

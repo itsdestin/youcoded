@@ -43,16 +43,15 @@ describe('size and shape caps', () => {
 });
 
 describe('two names one for a file system that folds names (only there)', () => {
-  const scan = (names: string[], setAside?: string[]) => scanTree(names.map((n) => file(n)), { foldsNames: true, ...(setAside ? { setAside: new Set(setAside) } : {}) });
-  it('one is set aside and the update is not refused', () => {
-    expect(scan(['A.txt', 'a.txt', 'b.txt'])).toMatchObject({ issues: [], unwritable: ['a.txt'], aside: ['a.txt'] });
-    expect(scan(['A.txt', 'a.txt'], ['A.txt'])).toMatchObject({ unwritable: ['A.txt'] });
+  const scan = (names: string[]) => scanTree(names.map((n) => file(n)), { foldsNames: true });
+  it('only the first is ever written and the update is not refused', () => {
+    expect(scan(['A.txt', 'a.txt', 'b.txt'])).toMatchObject({ issues: [], unwritable: ['a.txt'] });
   });
   it('NFC and NFD forms, and a file against a folder, are the same', () => {
-    expect(scan(['\u00e9.txt', 'e\u0301.txt']).aside).toHaveLength(1);
-    expect(scan(['Docs', 'docs/x', 'docs/y']).aside).toEqual(['docs/x', 'docs/y']);
+    expect(scan(['\u00e9.txt', 'e\u0301.txt']).unwritable).toHaveLength(1);
+    expect(scan(['Docs', 'docs/x', 'docs/y']).unwritable).toEqual(['docs/x', 'docs/y']);
   });
-  it('the same entries are fine where names do not fold (Linux)', () => { expect(scanTree([file('A.txt'), file('a.txt')], { foldsNames: false })).toMatchObject({ issues: [], aside: [] }); });
+  it('the same entries are fine where names do not fold (Linux)', () => { expect(scanTree([file('A.txt'), file('a.txt')], { foldsNames: false })).toMatchObject({ issues: [], unwritable: [] }); });
 });
 
 describe('never-sync paths are dropped inbound, case-insensitively (G-7, D-11)', () => {

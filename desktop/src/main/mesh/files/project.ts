@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, caseRenames, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -198,13 +198,12 @@ interface State {
   took?: string[];
   /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
   toTrash?: Record<string, string>;
-  /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
-  aside?: string[];
-  asideWas?: string[];
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
-const isCant = (l: { why: string }): boolean => l.why === 'name' || l.why === 'capitals';
+/** git itself says the history is broken (its "fatal" exit). Anything else (killed, out of time, out of memory or room, too many files open) says nothing about the history: it is tried again. */
+const saysBroken = (r: { code: number; err: string }): boolean => r.code === 128 && !/out of memory|cannot allocate|too many open files|no space left|resource temporarily unavailable|unable to create thread/i.test(r.err);
+const isCant = (l: { why: string }): boolean => l.why === 'name';
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
 /** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS). */
@@ -486,13 +485,6 @@ export class MeshProject {
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
     this.loaded = true;
     this.stopped = await treeWhenStopped(this.root);
-    // WHY: with the state lost, which of two names differing only in capitals was left out is still marked in git's index. Choosing afresh could pick the other and write neither
-    if (!b) {
-      const listed = (await this.sgit.run(['ls-files', '-t', '-z'], { workTree: this.root, ok: true })).out.split('\0').filter(Boolean);
-      const spelt = new Map<string, number>(); for (const l of listed) spelt.set(l.slice(2).toLowerCase(), (spelt.get(l.slice(2).toLowerCase()) ?? 0) + 1);
-      const aside = listed.filter((l) => l.startsWith('S ') && spelt.get(l.slice(2).toLowerCase())! > 1).map((l) => l.slice(2));
-      if (aside.length) this.state.aside = aside;
-    }
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
     for (const sender of Object.keys(this.state.diverged)) this.noteAttention('diverged', undefined, sender.slice(0, 8));
@@ -525,6 +517,8 @@ export class MeshProject {
     await this.guardRoot(before);
     await this.o.notes?.().catch((e) => this.log(`Claude's notes about this project were left as they are (${(e as Error).message.slice(0, 80)})`));
     await this.observeHere(before);
+    // (a history taken over without an update, as when sync is set up again, can hold a pair)
+    if (before && (await this.unpaired(before)) !== before) { await this.apply(before, before); return this.snapshot(); }
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldPaths = new Set();
@@ -1046,7 +1040,8 @@ export class MeshProject {
     return Object.entries(this.state.held ?? {}).filter(([p, h]) => h.why === 'arriving' && notes.get(p)?.oid === oid).map(([p]) => p);
   }
   private async saveHeld(held: Held): Promise<void> {
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => !this.state.held?.[l.path]), held);
+    // (only what came from the old held list is replaced: a skipped shortcut that is also held stays said as a shortcut)
+    await this.saveLeft((this.state.leftOut ?? []).filter((l) => this.state.held?.[l.path]?.why !== l.why), held);
   }
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
@@ -1139,11 +1134,9 @@ export class MeshProject {
   /** What this device can never have, by its own reading of the current version; kept in the left-out list (saveLeft) and said to the others with every tip. */
   private cant: LeftOut[] | null = null;
   private async noteCant(head: string, names: string[]): Promise<void> {
-    const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
-    this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
-    // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
-    const held = this.state.held ?? {};
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
+    // (of the unwritable ones, only names Windows refuses: the second of a capitals pair is being renamed)
+    this.cant = (await this.ownScanOf(head)).unwritable.filter(windowsCannotWrite).map((p) => ({ path: p, why: 'name' as const }));
+    await this.saveHeld(this.state.held ?? {});
     await this.noteNames(names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
@@ -1320,10 +1313,10 @@ export class MeshProject {
   private async scanOf(commit: string, received = false): Promise<Scan> {
     // (-t: folders are listed too, so ones that hold nothing count towards the cut)
     const r = await this.sgit.run(['ls-tree', '-r', '-t', '-l', '-z', commit], received ? { maxStdout: MAX_LISTING_BYTES, ok: true } : {});
-    if (r.tooBig) return { issues: [{ code: 'too-many', path: '', detail: 'more entries than any project holds' }], dropped: [], unwritable: [], aside: [] };
+    if (r.tooBig) return { issues: [{ code: 'too-many', path: '', detail: 'more entries than any project holds' }], dropped: [], unwritable: [] };
     if (r.code !== 0) throw new CarrierGitError(['ls-tree'], r.code, r.err);
     const entries = parseLsTree(r.out).filter((e) => e.type !== 'tree');
-    return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries) });
+    return scanTree(entries, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(entries) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
     await this.loadState();   // WHY: which of two same names is set aside is remembered there
@@ -1352,9 +1345,7 @@ export class MeshProject {
     // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
-    // (a name set aside until now and no longer so is written like a copy that stopped being a duplicate)
-    const backAgain = (this.state.asideWas ?? []).filter((p) => !(this.state.aside ?? []).includes(p));
-    for (const p of [...hiddenPrev, ...backAgain]) {
+    for (const p of hiddenPrev) {
       if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)).catch(() => null /* benign: put looks again */))) {
         const done = await this.put(p, (await this.hist.treeEntries(cur)).get(p)!, '', false, []);
@@ -1366,7 +1357,7 @@ export class MeshProject {
     const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable, ...notes.keys()])].filter((p) => curEntries.has(p));
     // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
     if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
-    const unmark = [...hiddenPrev, ...backAgain, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
+    const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
     if (unmark.length) await this.sgit.run(['update-index', '--no-skip-worktree', '-z', '--stdin'], { input: unmark.join('\0') + '\0' });
   }
 
@@ -1446,7 +1437,9 @@ export class MeshProject {
   private journalFile(): string { return path.join(this.meshDir, 'journal.json'); }
 
   /** Move this device's history and folder from `from` to `to`. Nothing is overwritten without being kept; a crash is finished by recover(). */
-  private async apply(from: string | null, to: string): Promise<string[]> {
+  private async apply(from: string | null, head: string): Promise<string[]> {
+    // WHY before anything is written: the two names are one file here, so writing both would put one over the other
+    const to = await this.unpaired(head);
     // the final tree is checked once more: it is made of our own tree and scanned tips, so a problem here is OURS (for example a link in this
     // project) and must be said, not written around
     const scan = await this.ownScanOf(to);
@@ -1454,27 +1447,17 @@ export class MeshProject {
       this.emit({ type: 'blocked', project: this.o.projectId, why: `the combined project holds files this app will not write (${scan.issues[0].detail}: ${scan.issues[0].path})` });
       throw new Error('blocked: unsafe entries in the combined project');
     }
-    await this.keepOneName(from, to);
     await this.rootOurs(); await this.gone(() => writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })), 0o600, true));   // the full look once per apply
     this.o.crash?.('apply:after-journal');
     return this.finishApply(from, to);
   }
 
-  /**
-   * Choose, of names this device takes for one ("report.txt" and "Report.txt"), which is written: the one it already has, and then the
-   * same one for as long as both exist. Saved before the folder is touched, so a finished-after-a-crash apply chooses the same.
-   */
-  private async keepOneName(from: string | null, to: string): Promise<void> {
-    const list = async (c: string): Promise<TreeEntry[]> => parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', c])).out);
-    const was = this.state.aside ?? [];
-    // (what is in `from` and was not set aside is what the folder holds: it is preferred over anything that only now arrives)
-    const had = new Set(from ? (await list(from)).map((e) => e.path) : []);
-    for (const p of was) had.delete(p);
-    const next = await list(to);
-    const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
-    const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
-    this.state.asideWas = was; this.state.aside = aside;
-    if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
+  /** `commit`, or the commit that gives one of each pair of names this computer takes for one a new name, for every device. */
+  private async unpaired(commit: string): Promise<string> {
+    if (!(this.o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin'))) return commit;
+    const files = [...(await this.hist.treeEntries(commit))].filter(([p, e]) => e.mode.startsWith('100') && !this.neverHere(p)).map(([p]) => p);
+    const names = caseRenames(files);
+    return names.size ? this.hist.renamed(commit, names) : commit;
   }
 
   // (a large file's note costs nothing here: the file comes later, and is checked against the room then)
@@ -1514,8 +1497,8 @@ export class MeshProject {
     const copies: string[] = []; const keptLocal: string[] = [];
     const toTrash = { ...this.state.toTrash };
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
-    // WHY: on such a file system the path of a set-aside name reaches the file of the kept one, which its deletion must not take
-    const notMine = new Set(this.state.asideWas);
+    // WHY: a name never written here because another takes its place reaches that other file, which its deletion must not take
+    const notMine = new Set(from ? (await this.ownScanOf(from)).unwritable : []);
     for (const c of changes) {
       if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path)) continue;
       const was = held[c.path]?.base || c.base;
@@ -1980,7 +1963,7 @@ export class MeshProject {
   }
   /** What `commit` holds that this device does not keep as a file of that name: never written, waiting to be written, or waiting to go. */
   private async notHere(commit: string): Promise<Set<string>> {
-    return new Set([...await this.notOnDisk(commit), ...Object.keys(this.state.held ?? {}), ...Object.keys(this.state.toTrash ?? {}), ...(this.state.aside ?? []), ...(this.state.asideWas ?? [])]);
+    return new Set([...await this.notOnDisk(commit), ...Object.keys(this.state.held ?? {}), ...Object.keys(this.state.toTrash ?? {})]);
   }
   /** Does this history still contain everything another device was seen to share with it? */
   private async holdsAgreed(head: string): Promise<boolean> {
@@ -2651,18 +2634,19 @@ export class MeshProject {
 
   /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
   private async historyReadable(at = 'refs/heads/main'): Promise<'readable' | 'broken' | 'unknown'> {
-    const h = (await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true })).out.trim();
-    if (!SHA.test(h)) return 'broken';
+    const named = await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true });
+    const h = named.out.trim();
+    if (!SHA.test(h)) return named.code === 0 || named.code === 1 || saysBroken(named) ? 'broken' : 'unknown';
     // WHY a time limit, and "unknown" when it runs out (review): this runs inside the project's queue and reads every object of a possibly big history. A check that did not finish proves nothing either way: it neither says "readable, so safe to wait" nor "broken, so replace it"; the caller waits and says so.
     const r = await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true, timeoutMs: 20_000 });
-    return r.code === 0 ? 'readable' : r.code === 124 ? 'unknown' : 'broken';
+    return r.code === 0 ? 'readable' : saysBroken(r) ? 'broken' : 'unknown';
   }
   /** Reads the contents of everything `commit` reaches. Slow on a big history: only for a repair that is already under way. */
   private async readsWhole(commit: string): Promise<'readable' | 'broken' | 'unknown'> {
     const until = Date.now() + WHOLE_READ_MS;
     const run = async (args: string[], input?: string): Promise<{ out: string; bad: 'broken' | 'unknown' | null }> => {
       const r = await this.sgit.run(args, { ok: true, input, timeoutMs: Math.max(1, until - Date.now()) });
-      return { out: r.out, bad: r.code === 124 ? 'unknown' : r.code !== 0 || /^(error|fatal):/m.test(r.err) ? 'broken' : null };
+      return { out: r.out, bad: saysBroken(r) || (r.code === 0 && /^(error|fatal):/m.test(r.err)) ? 'broken' : r.code !== 0 ? 'unknown' : null };
     };
     const listed = await run(['rev-list', '--objects', '--no-object-names', commit]);
     if (listed.bad) return listed.bad;
@@ -2684,13 +2668,15 @@ export class MeshProject {
   /** Set once this run has repaired (or tried to): damage that comes back is something a repair does not fix, and it is left for the person to hear about. */
   private repairSpent = false;
   private repairing: Promise<boolean> | null = null;
+  /** This object was let go of (sync stopped or restarted): a round it still has running changes nothing about the history. */
+  retired = false;
   /** A round or a start failed. If the history itself is damaged, repair it and answer true (try again). The person's files are never touched: everything repaired is inside `.youcoded`. */
   private repairIfDamaged(cause: unknown): Promise<boolean> {
     // WHY shared: a watcher round and a message's round can fail together; the second waits for the one repair
     if (this.repairing) return this.repairing;
     const code = (cause as { syncErrorCode?: string } | null)?.syncErrorCode;
     // WHY excluded: a folder that is gone is not damage, a phone without git cannot look, and a history holding settings this app did not write is refused on purpose (never "repaired" into use)
-    if (this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
+    if (this.retired || this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
     this.repairing = (async () => {
       try {
         if (!(await this.damaged(cause))) return false;
@@ -2711,15 +2697,17 @@ export class MeshProject {
   }
   private async damaged(cause: unknown): Promise<boolean> {
     if (await inspectSyncRepo(this.histDir, this.root)) return false;
+    // WHY gone is not damaged: Stop moves a history aside while a round is still running, and a new one built here would hide from "same project?" what was removed
+    if (this.retired || !(await this.lstatOrNull(this.histDir))) return false;
     if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
-    if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
+    if (saysBroken(await this.sgit.run(['rev-parse', '--git-dir'], { ok: true }))) return true;
     // (an index left empty or garbled, also in a history that has not saved anything yet: every round stops on it)
-    if ((await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true })).code === 128) return true;
+    if (saysBroken(await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true }))) return true;
     const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
     // WHY the file is looked for: a project that never saved anything has no branch either, and that is not damage
-    if (head.code !== 0) return head.code !== 124 && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
+    if (head.code !== 0) return (head.code === 1 || saysBroken(head)) && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
     if ((await this.historyReadable()) === 'broken') return true;
-    if ((await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true })).code === 128) return true;
+    if (saysBroken(await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true }))) return true;
     // WHY once, and only after git itself failed: reading every file's contents is slow, and a round can keep failing for other reasons
     if (!(cause instanceof CarrierGitError) || cause.code === 124 || this.readChecked) return false;
     this.readChecked = true;
