@@ -148,7 +148,7 @@ const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&'
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
 
 /** Something that never travels between devices: a shortcut (link), or a folder that is a git repository of its own. */
-export interface LeftOut { path: string; why: 'link' | 'repository' | 'unreadable' | 'blocked' | 'unwritable' | 'missing' }
+export interface LeftOut { path: string; why: 'link' | 'repository' | 'unreadable' | 'blocked' | 'unwritable' | 'missing' | 'name' | 'capitals' }
 /** What one path can fail with without anything being wrong with the rest. */
 export const CANNOT_HERE = new Set(['EACCES', 'EPERM', 'EBUSY', 'EROFS', 'ENOTDIR', 'EISDIR', 'ENOTEMPTY', 'EEXIST', 'ENAMETOOLONG', 'ELOOP']);
 /** Is there something at this path that cannot be read here (no permission, held by another program)? Asked by opening it, not by reading git's words. */
