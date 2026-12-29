@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
 import { deviceNoun, getCapabilities } from '../../platform';
+import { W } from '../mesh/mesh-words';
 import { earlySetup, setEarlySetup } from './early-setup';
 import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
@@ -155,7 +156,24 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   );
 }
 
-function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
+/** The way past signing in for someone whose other device runs YouCoded: pair first. */
+function JoinCard({ onJoin, column }: { onJoin: () => void; column: string }) {
+  return (
+    <button type="button" onClick={onJoin} className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
+      <span className={`flex ${column} -space-x-1 shrink-0 justify-center text-fg`}>
+        <span className="brand-way-chip"><svg viewBox="0 0 24 24" width={18} height={18} aria-hidden {...stroke}><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M8.5 20h7M12 16v4" /></svg></span>
+        <span className="brand-way-chip"><svg viewBox="0 0 24 24" width={18} height={18} aria-hidden {...stroke}><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M11 17.5h2" /></svg></span>
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="block brand-heading text-lg max-sm:text-base text-fg">{W.setupJoinTitle}</span>
+        <span className="block text-sm max-sm:text-sm-tight text-fg-dim">{W.setupJoinLine}</span>
+      </span>
+      <span aria-hidden className="text-fg-muted text-lg">›</span>
+    </button>
+  );
+}
+
+function Guided({ list, onPick, initial, offline, lastWay, onBack, onJoin }: { onJoin?: () => void; list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
   const [open, setOpenHere] = useState<Group['id'] | null>(initial);
   const setOpen = (id: Group['id'] | null) => { setOpenHere(id); if (earlySetup().waiting) setEarlySetup({ open: id }); };
   // Wider column for three marks, on every row so text stays aligned. w-14 for two: w-12
@@ -204,11 +222,12 @@ function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Gro
           <span aria-hidden className="text-fg-muted text-lg">›</span>
         </button>
       ))}
+      {onJoin && <JoinCard onJoin={onJoin} column={column} />}
     </div>
   );
 }
 
-export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay, onBack }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null; /** "All options" was pressed. */ onBack?: () => void }) {
+export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay, onBack, onJoin }: { /** Absent where this device cannot pair. */ onJoin?: () => void; chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null; /** "All options" was pressed. */ onBack?: () => void }) {
   // A phone cannot run a local model yet, so that row is "Coming soon". `?signInPick=<kind>` is
   // the workbench's photo switch.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
@@ -222,5 +241,5 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
   // This list is unmounted while a browser sign-in opens. Come back to that sign-in's page, or an
   // offline press, Cancel or failure lands on the three choices with the reason out of sight.
   const from = lastWay && lastWay !== 'apikey' && lastWay !== 'local' ? list.find((g) => g.ways.some((w) => w.id === lastWay))?.id : undefined;
-  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? earlySetup().open} offline={offline} lastWay={lastWay} onBack={onBack} />;
+  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? earlySetup().open} offline={offline} lastWay={lastWay} onBack={onBack} onJoin={onJoin} />;
 }

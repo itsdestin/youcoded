@@ -402,6 +402,9 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['signed-out', 'not-installed', 'signed-in'].map((st) => ({ name: `first-run#signin-plan-antigravity-${st}`, tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', antigravity: st },
     ...(st === 'not-installed' ? { sameAs: { name: 'first-run#signin-plan-antigravity-signed-out', why: 'Missing and signed out show the same "Log in with Google Antigravity" row; the install happens on the press.' } } : {}) })),
   { name: 'first-run#signin-payg', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', signInPick: 'payg' } },
+  // the fourth card: paired devices are on, so setup offers joining them (draft, Q-88)
+  { name: 'first-run#join-card', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', mesh: 'list' } },
+  { name: 'first-run#join-card-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', mesh: 'list' } },
   { name: 'first-run#local-model', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', authMode: 'local' } },
   { name: 'first-run#local-model-narrow', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', authMode: 'local' } },
   { name: 'first-run#claude-installing-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing' } },
