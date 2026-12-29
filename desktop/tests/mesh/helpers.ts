@@ -1,4 +1,5 @@
 // Shared helpers for the device-layer tests.
+import { execFile } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -24,11 +25,29 @@ export function dropTmp(): void {
     for (const e of fs.readdirSync(path.dirname(d))) if (e.startsWith(`${path.basename(d)}-`)) gone(path.join(path.dirname(d), e));
   }
 }
-// WHY not dropTmp on Windows: it cannot remove a folder while a git started in it runs, and dropTmp waits without letting this process feed or drain that git, so it never ends. Waiting with await lets it finish first
+// TEMPORARY (BUSYDIAG): Windows refuses to remove a folder something is standing in. Wait up to 10 s without blocking this process, and say who it was and how long it took
+const holders = (): string => [
+  ...((process as unknown as { _getActiveHandles(): Array<{ constructor?: { name?: string }; pid?: number; exitCode?: number | null; spawnargs?: string[] }> })._getActiveHandles()
+    .map((h) => `${h.constructor?.name}${h.spawnargs ? ` pid=${h.pid} exit=${h.exitCode} ${h.spawnargs.join(' ')}` : ''}`)),
+  `resources: ${(process as unknown as { getActiveResourcesInfo(): string[] }).getActiveResourcesInfo().join(',')}`,
+].join('\n  ');
+const gits = (): Promise<string> => new Promise((done) => execFile('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'git*' } | ForEach-Object { '{0} parent={1} {2} {3}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CommandLine }"], (e, out) => done(e ? String(e) : out)));
+async function removeWhenFree(d: string): Promise<void> {
+  const start = Date.now(); let first: { ours: string; gits: Promise<string> } | null = null;
+  for (;;) {
+    try { await fs.promises.rm(d, { recursive: true, force: true }); break; } catch (e) {
+      if (!['EBUSY', 'ENOTEMPTY', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      first ??= { ours: holders(), gits: gits() };
+      if (Date.now() - start > 10_000) { process.stdout.write(`BUSYDIAG STILL HELD after 10 s: ${d} (${String(e)})\nours at first:\n  ${first.ours}\ngit at first:\n${await first.gits}ours now:\n  ${holders()}\ngit now:\n${await gits()}\n`); throw e; }
+      await new Promise((r) => setTimeout(r, 100));   // settle: asked again
+    }
+  }
+  if (first) process.stdout.write(`BUSYDIAG free after ${Date.now() - start} ms: ${d}\nours at first:\n  ${first.ours}\ngit at first:\n${await first.gits}\n`);
+}
 afterEach(async () => {
-  if (process.platform === 'win32') for (const d of made) await fs.promises.rm(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 50 });
+  if (process.platform === 'win32') for (const d of made) await removeWhenFree(d);
   dropTmp();
-});
+}, 60_000);
 
 /** All files below a folder, relative, sorted. */
 export function listFiles(dir: string): string[] {
