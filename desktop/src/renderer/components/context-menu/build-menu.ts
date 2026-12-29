@@ -1,4 +1,5 @@
-import { getCapabilities } from '../../platform';
+import { getCapabilities, isAndroid } from '../../platform';
+import { REPORT_REPLY_EVENT } from '../../report-reply-event';
 import { readAloud } from '../read-aloud/instance';
 import { speakableFromElement } from '../read-aloud/speakable';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
@@ -174,6 +175,22 @@ function textBasics(bubble: Element | null): MenuEntry[] {
   ];
 }
 
+/** The phone apps' stores require a way to report what the assistant said. Always the whole reply, whatever part was held,
+ *  and only its own words: an opened tool card in the same bubble can hold a private file. */
+function reportReply(target: Element): MenuEntry[] {
+  if (!isAndroid()) return [];
+  const bubble = target.closest('.assistant-bubble');
+  if (!bubble) return [];
+  const words = [...bubble.querySelectorAll('[data-message-find-body], [data-plan-body]')].map((el) => readableText(el).trim());
+  const pictures = [...bubble.querySelectorAll('img[data-media-id]')].map((img) => `[Picture: ${img.getAttribute('alt')?.trim() || 'no description'}]`);
+  const reply = [...words, ...pictures].filter(Boolean).join('\n');
+  if (!reply) return [];
+  return [
+    { type: 'sep' },
+    { type: 'item', id: 'report-reply', label: 'Report this reply', icon: 'flag', run: () => { window.dispatchEvent(new CustomEvent(REPORT_REPLY_EVENT, { detail: { reply } })); } },
+  ];
+}
+
 // Input types that support setSelectionRange (email and number throw).
 const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'url', 'tel', 'password']);
 
@@ -326,6 +343,7 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
     entryKey: entryKeyOf(target),
   };
   entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
+  entries.push(...reportReply(target));
   return entries;
 }
 
@@ -336,6 +354,7 @@ function linkMenu(a: HTMLAnchorElement, target: HTMLElement): MenuEntry[] {
     { type: 'item', id: 'copy-link', label: 'Copy link address', icon: 'link', disabled: !href, run: () => void copyText(href) },
     { type: 'sep' },
     ...textBasics(closestBubble(target)),
+    ...reportReply(target),
   ];
 }
 
@@ -354,6 +373,7 @@ function codeMenu(pre: HTMLElement, target: HTMLElement): MenuEntry[] {
     { type: 'item', id: 'copy-code', label: 'Copy code block', icon: 'code', disabled: !code, run: () => void copyText(code) },
     { type: 'sep' },
     ...textBasics(closestBubble(target)),
+    ...reportReply(target),
   ];
 }
 
@@ -516,7 +536,7 @@ function textMenu(target: HTMLElement): MenuEntry[] {
       ? { type: 'item', id: 'read-aloud', label: 'Stop reading', icon: 'speak', run: () => { void readAloud().stop(); } }
       : { type: 'item', id: 'read-aloud', label: 'Read aloud', icon: 'speak', run: () => { void readAloud().start(key, speakableFromElement(readEl), readEl.dataset.readSession ?? null); } });
   }
-  entries.push(...textBasics(bubble));
+  entries.push(...textBasics(bubble), ...reportReply(target));
   return entries;
 }
 

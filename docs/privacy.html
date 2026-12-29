@@ -36,7 +36,7 @@
         <p class="eyebrow">Legal</p>
         <h1 id="youcoded-privacy-policy" tabindex="-1">YouCoded Privacy Policy</h1>
         <div class="policy-meta">
-          <div class="effective-date"><p><strong>Effective date:</strong> December 22, 2026</p></div>
+          <div class="effective-date"><p><strong>Effective date:</strong> December 26, 2026</p></div>
           <a class="source-link" href="https://github.com/itsdestin/youcoded/blob/master/PRIVACY.md">View source ↗</a>
         </div>
       </header>
@@ -57,7 +57,7 @@
 <hr/>
 <h2 id="1-the-short-version" tabindex="-1">1. The short version</h2>
 <ul>
-<li><strong>YouCoded does not receive your conversations.</strong> What you type to an AI goes straight from your device to the AI company you chose (Anthropic through Claude Code, Google through Antigravity, or OpenRouter, OpenAI, Google, or another service you set up). YouCoded&#x27;s servers never see it.</li>
+<li><strong>YouCoded does not receive your conversations.</strong> What you type to an AI goes straight from your device to the AI company you chose (Anthropic through Claude Code, Google through Antigravity, or OpenRouter, OpenAI, Google, or another service you set up). YouCoded&#x27;s servers never see it, unless you choose to report a reply to us (3.8).</li>
 <li><strong>The AI companies have their own rules.</strong> They may keep, review or log what you send under their own terms. We cannot see or delete it. Under Google&#x27;s terms, people working for Google may read your Antigravity chats, so don&#x27;t share confidential information in them.</li>
 <li><strong>Local models stay on your device.</strong> If a model runs entirely on your computer, nothing is sent to a cloud AI company.</li>
 <li><strong>Your passwords and keys stay on your device.</strong> Your AI sign-ins and API keys are stored on your device. (One exception, explained in 3.2: when you sign in to a YouCoded account, GitHub briefly hands our server a sign-in code for your public profile. We keep only your name, avatar and ID, never the code or your password.)</li>
@@ -69,7 +69,7 @@
 <h2 id="2-what-youcoded-does-not-receive" tabindex="-1">2. What YouCoded does NOT receive</h2>
 <p>YouCoded&#x27;s servers do <strong>not</strong> receive:</p>
 <ul>
-<li>What you type to an AI, or what the AI answers.</li>
+<li>What you type to an AI, or what the AI answers. (The one exception is a single reply you choose to report from a phone app. See 3.8.)</li>
 <li>The contents of your files, projects, journal, encyclopedia or notes.</li>
 <li>Your Claude, ChatGPT, Antigravity or other AI sign-in tokens, your API keys, or your passwords.</li>
 <li>Your email address or real name. (We receive your GitHub username and the display name and avatar on your GitHub profile if you sign in. If your GitHub profile shows your real name, we receive that.)</li>
@@ -164,10 +164,11 @@
 <p>&quot;Report a bug&quot; creates a <strong>public issue</strong> on the YouCoded repository on GitHub. It is posted under your GitHub account (your GitHub username will show). It includes what you write, the app version, your system type and version, a short environment check (whether git and Claude Code are installed and their versions), and the last part of the app&#x27;s log file. The app removes your home folder path and common GitHub and Anthropic key patterns from the log. It does <strong>not</strong> remove other kinds of keys, email addresses or project names. <strong>You see the full text and can edit it before sending. Anything you leave in becomes public and stays on GitHub&#x27;s servers; we may not be able to remove copies.</strong> Please read the preview.</p>
 <p>Optionally, an &quot;improve my wording&quot; button sends your description and log excerpt to Anthropic (through Claude Code on your device, under your own Anthropic account) to tidy the text.</p>
 <p><strong>iPhone test version (TestFlight).</strong> If you test the iPhone app through Apple&#x27;s TestFlight, you can send us feedback, screenshots and crash reports there. They reach us through Apple and may include your email address (if you share it), your device and iOS version, and anything visible in a screenshot. We use them only to fix and improve YouCoded. Apple handles TestFlight under its own privacy policy. Please do not include anything private in a screenshot.</p>
+<p><strong>Reporting a reply from the assistant (phone apps).</strong> Press and hold a reply and choose &quot;Report this reply&quot; to tell us it is offensive or harmful. This sends us the text of that one reply and the note you write, and nothing else: not your name or account, not the rest of the chat, and not which device it came from. To stop abuse, Cloudflare&#x27;s cache keeps a counter keyed to your internet address for up to one day; it is not stored with the report. You see the exact text before you send it. We use reports to find and reduce harmful replies. Reports are private, kept on YouCoded&#x27;s server for 90 days, then deleted.</p>
 <h3 id="39-background-lookups-that-carry-nothing-about-you" tabindex="-1">3.9 Background lookups that carry nothing about you</h3>
 <p>These fetch public files. They do not send anything about you beyond what any web request carries (your internet address, and the app or browser name). The servers (mainly GitHub and Cloudflare) can log those requests under their own policies.</p>
 <ul>
-<li><strong>Updates (desktop).</strong> Soon after launch and from time to time, the app asks GitHub for the newest version. By default it downloads and installs updates in the background, checking each download against a signed file. You can turn automatic installing off in the update popup or in Settings. The Android app does not update itself, and the iPhone app is updated only by Apple (the App Store or TestFlight).</li>
+<li><strong>Updates (desktop).</strong> Soon after launch and from time to time, the app asks GitHub for the newest version. By default it downloads and installs updates in the background, checking each download against a signed file. You can turn automatic installing off in the update popup or in Settings. The Android app does not update itself; if you installed it from Google Play, Google Play updates it. The iPhone app is updated only by Apple (the App Store or TestFlight).</li>
 <li><strong>Announcements and changelog.</strong> An announcement file is fetched from GitHub at launch and hourly while the app runs, and the changelog when you open it.</li>
 <li><strong>Marketplace, themes, integrations, model lists, search settings.</strong> Public lists and files from <code>raw.githubusercontent.com</code> and <code>api.youcoded.ai</code> (marketplace), plus public model lists from <code>models.dev</code> and OpenRouter.</li>
 <li><strong>Theme fonts.</strong> If a theme uses a Google web font in the document editors, the app downloads the font from Google Fonts.</li>
@@ -220,6 +221,7 @@
 | Sync signals and session records (3.6) | Last 32 signals; most recent sync time per device; session records until released or replaced. All erased when you delete your account |
 | Your handle after you delete or change it | Blocked from others for 30 days |
 | Bug reports (3.8) | Public on GitHub until a maintainer removes them |
+| Reports of an assistant reply (3.8) | 90 days |
 | Server request logs at Cloudflare | 3 days |</p>
 <hr/>
 <h2 id="6-your-choices-and-rights" tabindex="-1">6. Your choices and rights</h2>
@@ -229,7 +231,7 @@
 <li><strong>Don&#x27;t sign in:</strong> most of the app, including the marketplace for browsing, works without an account.</li>
 <li><strong>Turn off sync:</strong> stops device-name and session signals and sync to your repositories.</li>
 <li><strong>See your data:</strong> Settings → Account → Download my data gives you a file with your account, installs, reviews, comments, thumbs, likes, reports, friends, requests, the blocks you made, and your game scores and records.</li>
-<li><strong>Delete your data:</strong> Settings → Account → Delete account removes everything in 3.2 to 3.6 immediately. Questions: support@youcoded.ai.</li>
+<li><strong>Delete your data:</strong> Settings → Account → Delete account removes everything in 3.2 to 3.6 immediately. If you no longer have the app, see <a href="https://youcoded.ai/delete-account.html">Delete your account</a>. Questions: support@youcoded.ai.</li>
 <li><strong>Stop using YouCoded:</strong> uninstalling stops everything. Existing counts age out in 90 days.</li>
 <li><strong>Children:</strong> YouCoded is not for children under 13 and we do not knowingly collect their data. If you think a child has used it, contact us.</li>
 <li><strong>International:</strong> Our servers run on Cloudflare&#x27;s worldwide network and our code is on GitHub, so your data may be handled outside your country.</li>

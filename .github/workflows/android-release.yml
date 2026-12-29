@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: app/build/runtime-cache
-          key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
+          key: android-runtime-${{ hashFiles('app/runtime/pins.env', 'app/runtime/alpine-lock.json') }}
 
       # Only release builds send analytics check-ins (desktop/src/main/official-build.ts);
       # stamped before the backend is compiled. Fails loudly.

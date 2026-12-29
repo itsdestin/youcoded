@@ -201,6 +201,8 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['site', 'form', 'final', 'local', 'handoff', 'no-browser', 'downloading'].map((b) => ({ ...chat(`chat#browser-${b}`, 'view', 'browser'), params: { browser: b } })),
   // Right-click menus, on the first visible element of each kind.
   chat('chat/menu/assistant', 'menu'),
+  { ...chat('chat/menu/assistant#phone-app', 'menu', 'narrow'), params: { platform: 'android' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat/report-reply', 'dialog', 'narrow'), params: { platform: 'android' }, viewport: { width: 390, height: 844 } },
   chat('chat/menu/user', 'menu'),
   chat('chat/menu/composer', 'menu'),
   chat('chat/menu/code', 'menu'),

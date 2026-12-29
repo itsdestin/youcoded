@@ -126,8 +126,8 @@ object AppWebView {
     const val PAGE_HOST = "appassets.androidplatform.net"
     const val PAGE_ORIGIN = "https://$PAGE_HOST"
 
-    fun pageUrl(port: Int, token: String): String =
-        "$PAGE_ORIGIN/assets/web/index.html?bridgeToken=$token&bridgePort=$port"
+    fun pageUrl(port: Int, token: String, fromPlay: Boolean): String =
+        "$PAGE_ORIGIN/assets/web/index.html?bridgeToken=$token&bridgePort=$port" + if (fromPlay) "&store=play" else ""
 
     /** Serves only paths under web/ (no ".."), and gives the file types the page's scripts and workers need their correct names. */
     private class PageAssetsHandler(private val inner: WebViewAssetLoader.PathHandler) : WebViewAssetLoader.PathHandler {

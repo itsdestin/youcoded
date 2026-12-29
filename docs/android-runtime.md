@@ -65,6 +65,11 @@ Users sign in through Claude Code's own flow with their own account (the terms f
 their usage). Its self-updater is off (`DISABLE_AUTOUPDATER=1`): a new Claude
 Code reaches the phone with an app release (bump `CLAUDE_CODE_VERSION` in `pins.env`).
 
+**Google Play and the website ship the same build.** `InstalledFrom.kt` asks Android which store installed the copy. When it was
+Play, the page gets `&store=play` (`isPlayStoreApp()`: no Donate row) and the backend `YOUCODED_STORE=play` (`isPlayStoreCopy()`: no
+update notice). On every Android phone `canAddPrograms()` is false, so no installer downloads a program: Play removes apps that do.
+Guard: `desktop/tests/google-play-rules.test.ts`.
+
 **Known limit — work profiles and other phone users.** Every program's loader and library path names
 `/data/data/<appId>/files`, the files folder of the phone's MAIN user. In a work profile, Samsung Secure Folder
 or a second user, the app's files live under `/data/user/<n>/…`, so the bundled programs cannot start there.

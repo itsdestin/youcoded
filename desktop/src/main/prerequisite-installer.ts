@@ -1,4 +1,5 @@
 import { claudeBox } from './claude-box';
+import { canAddPrograms, PHONE_PROGRAMS_MESSAGE } from './headless/host-bridge';
 import { execFile, execSync, spawn, ExecFileOptions, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
@@ -614,6 +615,7 @@ function isMuslLinux(): boolean {
 }
 
 export async function installNode(): Promise<{ success: boolean; error?: string }> {
+  if (!canAddPrograms()) return { success: false, error: PHONE_PROGRAMS_MESSAGE };
   try {
     log('INFO', 'prereq', 'Installing Node.js...');
 
@@ -767,6 +769,7 @@ export async function nodeRefusal(purpose: string): Promise<string | null> {
 }
 
 export async function installGit(): Promise<{ success: boolean; error?: string }> {
+  if (!canAddPrograms()) return { success: false, error: PHONE_PROGRAMS_MESSAGE };
   try {
     log('INFO', 'prereq', 'Installing Git...');
 
@@ -820,6 +823,7 @@ export async function installGit(): Promise<{ success: boolean; error?: string }
 /** macOS + Linux only; call through github-auth.installGh(), which owns the Windows branch. No
  *  Homebrew: a stock Mac has none. macOS assets are .zip, Linux .tar.gz. */
 export async function installGhUserLocal(): Promise<{ success: boolean; error?: string }> {
+  if (!canAddPrograms()) return { success: false, error: PHONE_PROGRAMS_MESSAGE };
   try {
     log('INFO', 'prereq', 'Installing GitHub CLI...');
 
@@ -961,6 +965,7 @@ async function runClaudeInstall(): Promise<{ success: boolean; error?: string }>
     try { await box.ensure(); return { success: true }; }
     catch (e) { return { success: false, error: String((e as Error)?.message ?? e) }; }
   }
+  if (!canAddPrograms()) return { success: false, error: PHONE_PROGRAMS_MESSAGE };
   try {
     log('INFO', 'prereq', 'Installing Claude Code via native installer...');
 

@@ -1,6 +1,7 @@
 // Installs an integration through the plugin installer. A `postInstallCommand` comes back so the screen can run setup
 // in a new session. The api-key, macos-only and script setup types are not built yet.
 
+import { hostOs } from './headless/host-bridge';
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -30,6 +31,8 @@ export interface IntegrationInstallerDeps {
 
 // Map the current platform to the string the registry uses in `platforms`.
 function currentPlatform(): "darwin" | "linux" | "win32" | "unknown" {
+  // The Android phone reports "linux", but it cannot run what a Linux computer can.
+  if (hostOs() === "android") return "unknown";
   if (process.platform === "darwin") return "darwin";
   if (process.platform === "linux") return "linux";
   if (process.platform === "win32") return "win32";

@@ -86,6 +86,13 @@ class BackendService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            hostServer?.close(); hostServer = null // a late status message would put the notification back
+            MainActivity.current?.finishAndRemoveTask()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (refusedForeground) return START_NOT_STICKY // onCreate was refused the foreground and is stopping
         if (intent?.action == ACTION_RESTART || runJob?.isActive != true) {
             // Each loop owns one generation, so a Retry's old loop cannot clear the new process. Stop off the
@@ -109,6 +116,7 @@ class BackendService : Service() {
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         setKeepAwake(false)
         scope.cancel()
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         _state.value = State.Starting("Stopped")
         super.onDestroy()
     }
@@ -165,6 +173,7 @@ class BackendService : Service() {
             // The same phone ID as 1.3.0, so a reinstall is not counted twice. headless-boot.ts removes it from
             // the environment after reading.
             "YOUCODED_ANDROID_ID" to androidId(),
+            "YOUCODED_STORE" to if (InstalledFrom.isPlay(applicationContext)) "play" else "",
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
@@ -325,6 +334,8 @@ class BackendService : Service() {
 
     private fun buildNotification(text: String = "Your assistant is running"): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        // Google Play requires that the person can end work that runs in the background.
+        val stop = PendingIntent.getService(this, 1, Intent(this, BackendService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("YouCoded")
             .setContentText(text)
@@ -332,6 +343,7 @@ class BackendService : Service() {
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
     }
 
@@ -340,6 +352,7 @@ class BackendService : Service() {
         private const val CHANNEL_ID = "backend"
         private const val NOTIFICATION_ID = 1
         const val ACTION_RESTART = "com.youcoded.app.RESTART_BACKEND"
+        private const val ACTION_STOP = "com.youcoded.app.STOP_BACKEND"
 
         private val _state = MutableStateFlow<State>(State.Starting("Starting YouCoded…"))
         val state: StateFlow<State> = _state

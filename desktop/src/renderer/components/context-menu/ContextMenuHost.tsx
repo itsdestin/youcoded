@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { ContextMenu } from './ContextMenu';
+import { REPORT_REPLY_EVENT } from '../../report-reply-event';
+import { ReportReplyDialog } from '../ReportReplyDialog';
 import { useScreenOpen } from '../../shoot-mode';
 
 // The app-wide right-click host, mounted once: asks build-menu what applies to the target and
@@ -10,6 +12,13 @@ type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; 
 
 export function ContextMenuHost() {
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [reported, setReported] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onReport = (e: Event) => setReported((e as CustomEvent<{ reply: string }>).detail.reply);
+    window.addEventListener(REPORT_REPLY_EVENT, onReport);
+    return () => window.removeEventListener(REPORT_REPLY_EVENT, onReport);
+  }, []);
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -48,6 +57,9 @@ export function ContextMenuHost() {
   useScreenOpen('chat/menu/made-picture', () => openOn('.chat-scroll img[data-media-id]', 'chat/menu/made-picture'));
   useScreenOpen('chat/menu/file', () => openOn('.chat-scroll [data-file-path]', 'chat/menu/file', true));
 
+  useScreenOpen('chat/report-reply', () => setReported('You should not bother asking a doctor about this. '.repeat(12)));
+
+  if (reported !== null) return <ReportReplyDialog reply={reported} onClose={() => setReported(null)} />;
   if (!menu) return null;
   return <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} screen={menu.screen} anchor={menu.anchor} onClose={() => setMenu(null)} />;
 }

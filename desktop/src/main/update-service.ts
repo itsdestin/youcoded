@@ -2,7 +2,7 @@
 //
 // One lazily built service (it needs Electron's app paths) for main/ipc/update.ts and the status poller.
 import fs from 'fs';
-import { hostOs } from './headless/host-bridge';
+import { hostOs, isPlayStoreCopy } from './headless/host-bridge';
 import os from 'os';
 import path from 'path';
 import https from 'https';
@@ -107,8 +107,8 @@ function createUpdateService() {
   }
 
   function getUpdateStatus() {
-    // Only Apple updates an iPhone app; GitHub releases hold nothing for it.
-    if (hostOs() === 'ios') return currentOnlyStatus();
+    // Only the store updates an app it installed: Apple on every iPhone, Google where Play installed it.
+    if (hostOs() === 'ios' || isPlayStoreCopy()) return currentOnlyStatus();
     // Return cached value, kick off background refresh if stale
     const now = Date.now();
     if (now - lastReleaseCheck > RELEASE_CHECK_INTERVAL && now - lastPollAttempt > RELEASE_RETRY_INTERVAL) {
@@ -137,8 +137,8 @@ function createUpdateService() {
   }
 
   function betaChannelState(): UpdateBetaChannelState {
-    // Only Apple updates an iPhone app, so hide the beta row there.
-    if (hostOs() === 'ios') return { betaChannel: null, effective: false, unsupported: true };
+    // Only the store updates an app it installed, so hide the beta row there.
+    if (hostOs() === 'ios' || isPlayStoreCopy()) return { betaChannel: null, effective: false, unsupported: true };
     const saved = updateSettings.read().betaChannel;
     return { betaChannel: saved, effective: updateSettings.resolve(app.getVersion()) };
   }

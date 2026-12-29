@@ -17,10 +17,12 @@ export type MenuIconName =
   | 'path'
   | 'save'
   | 'speak'
+  | 'flag'
   // Takes a row off a list and never deletes, so not a bin (a bin means the thing goes).
   | 'remove';
 
 const PATHS: Record<MenuIconName, React.ReactNode> = {
+  flag: <path d="M5 21V4h11l-2 4 2 4H5" />,
   speak: (
     <>
       <path d="M11 5 6 9H2v6h4l5 4V5Z" />

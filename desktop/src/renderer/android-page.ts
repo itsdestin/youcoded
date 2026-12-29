@@ -16,6 +16,12 @@ export function isAndroidAppPage(): boolean {
   return location.protocol === 'file:' || location.origin === ANDROID_PAGE_ORIGIN || isIosAppPage();
 }
 
+/** True in the copy of the Android app that Google Play installed. The app says so in the page's address
+ *  (AppWebView.pageUrl), so it holds whichever computer the phone is showing. */
+export function isPlayStoreApp(): boolean {
+  return phoneOs() === 'android' && new URLSearchParams(location.search).get('store') === 'play';
+}
+
 /** For the few real differences only (wording, insets, features). */
 export function phoneOs(): 'android' | 'ios' | null {
   if (isIosAppPage()) return 'ios';

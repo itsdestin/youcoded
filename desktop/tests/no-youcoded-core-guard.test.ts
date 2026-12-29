@@ -44,12 +44,16 @@ const ALLOWED: Record<string, [number, string]> = {
   'src/renderer/dev/workbench/fixtures/marketplace/registry.ts': [1, 'workbench fixture mirroring the live theme registry'],
 };
 
+/** A local Android build leaves the compiled page here (gitignored): a copy of what is scanned already. */
+const ANDROID_WEB_BUNDLE = join(DESKTOP, '..', 'app', 'src', 'main', 'assets', 'web');
+
 function walk(dir: string): string[] {
   let entries: string[];
   try { entries = readdirSync(dir); } catch { return []; }
   return entries.flatMap((name) => {
     if (SKIP_DIRS.has(name)) return [];
     const p = join(dir, name);
+    if (p === ANDROID_WEB_BUNDLE) return [];
     return statSync(p).isDirectory() ? walk(p) : [p];
   });
 }
