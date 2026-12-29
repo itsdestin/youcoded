@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import type { MeshProject } from '../../src/main/mesh/files/project';
 import { HoldRefused } from '../../src/main/mesh/link';
-import { KEEP_MAX_BYTES, keepGapMs, keepQuietMs } from '../../src/main/mesh/files/keep';
+import { KEEP_MAX_BYTES, KEPT_FOR_MS, keepGapMs, keepQuietMs } from '../../src/main/mesh/files/keep';
 import { serviceWorld, type SDev } from './service-world';
 import { tmp } from './helpers';
 
@@ -119,6 +119,13 @@ describe('a change reaches a device that was asleep', () => {
     // held for the one that is off: the project reads "Synced" and its box names that device
     await vi.waitFor(() => expect(t.D.A.svc.stillMissingProjects()).toEqual([{ folder: expect.any(String), devices: ['B'] }]), { timeout: 60_000, interval: 200 });
     expect(t.D.A.svc.waitingProjects()).toEqual([]);
+    // the server lets a stored change go after 30 days, so one that old is not counted on
+    const kept = (t.P.A as unknown as { state: { kept: { at: number } } }).state.kept;
+    const at = kept.at;
+    kept.at -= KEPT_FOR_MS; await (t.P.A as unknown as { noteBehind(h: string | null): Promise<void> }).noteBehind(await t.P.A.head());
+    expect(t.P.A.missingIt).toEqual([]);
+    expect(t.P.A.behind).toHaveLength(1);
+    kept.at = at;
     const first = await t.P.A.head();
     t.write('A', 'a.txt', 'second\n');
     await storedBy(t, 'A', async () => (await t.P.A.head()) !== first && t.stored() === 3, 'only a note so far');
