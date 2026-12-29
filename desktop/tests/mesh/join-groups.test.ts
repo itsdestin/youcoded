@@ -71,6 +71,8 @@ describe('the device taking another in is moved by its own group before it finis
     expect(B.joinStatus().failed).toBe('meeting-ended');
     expect(await W.setIdOf('B')).toBe(own);
     await until(async () => (await W.setIdOf('A')) === (await W.setIdOf('C')) && A.status().relay === 'ready', 'A followed', 60_000);
+    // WHY also C's own list: A can be in C's set before C has heard of it, and a device that appears between a yes and the welcome ends that pairing (the welcome must hold what was agreed to)
+    await until(() => W.get('C').status().activeDevices.length === 3, 'C lists A', 60_000);
     await W.pair('C', 'B');
     const all = ['A', 'A2', 'B', 'C'];
     await merged(all, await W.setIdOf('C'));
