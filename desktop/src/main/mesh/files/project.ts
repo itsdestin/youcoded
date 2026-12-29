@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, foldComponent, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -206,6 +206,18 @@ type Held = Record<string, { base: string; why: Why }>;
 /** git itself says the history is broken (its "fatal" exit). Anything else (killed, out of time, out of memory or room, too many files open) says nothing about the history: it is tried again. */
 const saysBroken = (r: { code: number; err: string }): boolean => r.code === 128 && !/out of memory|cannot allocate|too many open files|no space left|resource temporarily unavailable|unable to create thread/i.test(r.err);
 const isCant = (l: { why: string }): boolean => l.why === 'name' || l.why === 'capitals';
+/** The part of a set-aside path that clashes, and the spelling it clashes with (a file, or a folder on the way to it); null when only one spelling is left. */
+function capitalsPair(aside: string, names: readonly string[]): [string, string] | null {
+  const parts = aside.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const here = parts.slice(0, i).join('/'); const key = parts.slice(0, i).map(foldComponent).join('/');
+    for (const n of names) {
+      const other = n.split('/').slice(0, i);
+      if (other.length === i && other.join('/') !== here && other.map(foldComponent).join('/') === key) return [here, other.join('/')];
+    }
+  }
+  return null;
+}
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
 /** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS). */
@@ -1154,6 +1166,14 @@ export class MeshProject {
     for (const p of this.o.peers()) if (this.state.peerCannot?.[p]?.length && (!this.o.peerHas || await this.o.peerHas(p))) theirs.push(...this.state.peerCannot[p]);
     const holder = (path_: string): string | undefined => this.o.peers().find((p) => this.state.peerHeads[p] && !(this.state.peerCannot?.[p] ?? []).some((c) => c.path === path_))?.slice(0, 8);
     for (const c of this.cantHave) if (c.why === 'name') want.set(c.path, { device: holder(c.path) });
+    // two names that differ only in capitals: said on every device, with both names, and nothing is renamed
+    const both = new Map<string, string>();
+    for (const c of [...this.cantHave, ...theirs.filter((t) => has.has(t.path) && !this.neverHere(t.path))]) {
+      if (c.why !== 'capitals') continue;
+      const pair = capitalsPair(c.path, names); if (pair) both.set(pair[0], pair[1]);
+    }
+    for (const a of [...this.attention.values()]) if (a.reason === 'capitals-name' && a.path && both.get(a.path) !== a.to) this.clearAttention('capitals-name', a.path);
+    for (const [p, to] of both) this.noteAttention('capitals-name', p, undefined, to);
     // no suggestion is a name already there, or one suggested to another
     const taken = [...names];
     for (const c of theirs) {
