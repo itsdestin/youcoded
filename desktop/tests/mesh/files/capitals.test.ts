@@ -11,6 +11,8 @@ describe('names that differ only in capitals', () => {
     w.write('A', 'Report.txt', 'capital\n'); w.write('A', 'other.txt', 'o\n'); await w.quiesce();
     expect(w.files('B')).toEqual(['other.txt', 'report.txt']);
     expect(w.read('B', 'report.txt')).toBe('small\n');
+    // both devices say which two names, so "Waiting" is never without its reason
+    for (const d of ['A', 'B']) expect(w.devs.get(d)!.project.attentionNow().filter((a) => a.reason === 'capitals-name').map((a) => [a.path, a.to])).toEqual([['Report.txt', 'report.txt']]);
     // a restart forgets nothing: the one set aside is still not a deletion for the other device
     await w.device('B', { foldsNames: true }); w.write('B', 'after.txt', 'r\n'); await w.quiesce();
     expect(w.read('A', 'Report.txt')).toBe('capital\n');
