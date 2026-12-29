@@ -52,7 +52,7 @@ import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
 import { consolidateHistory, dirBytes, packLoose } from './store-tidy';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { Keeping, type Away, type KeepLink, type Kept } from './keep';
-import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
+import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, CANNOT_MAX, type Cannot, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
 import { testCopyFolderRefusal } from '../../test-copy';
@@ -147,8 +147,6 @@ export interface ProjectOptions {
   windowsNames?: boolean;
   /** The names a folder lists (default: the disk's). A test stands in a disk that answers to a name it does not list. */
   listFolder?: (dir: string) => Promise<string[]>;
-  /** Whether a Windows device of the person's has sync on for this project (only then is a name it cannot write worth saying). */
-  windowsPeer?: () => boolean | Promise<boolean>;
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
@@ -181,6 +179,8 @@ interface State {
   noted: string[];
   /** THE list of what is not syncing, with why, so a screen can say so: what the last save left out, and what waits to be written here (`held`). */
   leftOut?: LeftOut[];
+  /** Each other device's own list of what it can never have (noteNames). */
+  peerCannot?: Record<string, Cannot[]>;
   /** Incoming files this disk could not take yet (`base` = what was on disk there, '' = nothing): written once the way is clear (writeHeld). Not saved as anything meanwhile (holdBack). */
   held?: Held;
   /** Set by rejoinWithoutBase(): this device made a fresh history from its folder (the old one was lost). Other devices' histories share nothing with it, and are joined against the list of what both last held (agreed.ts), or an EMPTY base. */
@@ -204,6 +204,7 @@ interface State {
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
+const isCant = (l: { why: string }): boolean => l.why === 'name' || l.why === 'capitals';
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
 /** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS). */
@@ -553,8 +554,7 @@ export class MeshProject {
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
     const names = [...(await this.entriesOf(head)).keys()];
     await this.here.observe(names);
-    // WHY not awaited: asking another device which projects it has must not hold up this project's own queue
-    void this.noteWindowsName(names).catch((cause) => reportFailure({ what: 'check whether a Windows device can save every file name', cause, where: 'mesh.files', scope: this.o.projectId }));
+    await this.noteCant(head, names);
   }
   private async seenHere(rels: string[]): Promise<void> {
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
@@ -1050,16 +1050,25 @@ export class MeshProject {
   }
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
-    const leftOut = [...fromSave, ...Object.entries(held).flatMap(([p, h]) => (h.why === 'arriving' || fromSave.some((l) => l.path === p) ? [] : [{ path: p, why: h.why }]))];
+    const cant = this.cant ?? this.cantHave; const found = fromSave.filter((l) => !isCant(l) && !cant.some((c) => c.path === l.path));
+    const leftOut = [...found, ...Object.entries(held).flatMap(([p, h]) => (h.why === 'arriving' || found.some((l) => l.path === p) ? [] : [{ path: p, why: h.why }])), ...cant];
+    const told = JSON.stringify(this.cantHave);
     this.retryLocked(leftOut, held);
     if (JSON.stringify([this.state.leftOut ?? [], this.state.held ?? {}]) === JSON.stringify([leftOut, held])) return;
     const was = this.lacking();
     this.state.leftOut = leftOut; this.state.held = held; await this.saveState();
-    if (was === this.lacking() || this.ackStopped) return;
+    const changed = told !== JSON.stringify(this.cantHave);
+    if ((was === this.lacking() && !changed) || this.ackStopped) return;
     // WHY said at once: the other devices show "Waiting" from this word until the one that says it is all here
     for (const p of this.o.peers()) this.owe.add(p);
     this.o.onAttention?.();
     void this.pump().catch((cause) => reportFailure({ what: 'tell the other devices whether every file is here', cause, where: 'mesh.files', scope: this.o.projectId }));
+    // WHY stored too: with the others off, a live message is lost, and this device may be off when they come back
+    const head = changed ? await this.head() : null;
+    if (head && this.o.peers().some((p) => this.o.online && !this.o.online(p))) {
+      const note = await this.tipFrame(head, await this.hist.count(head), true);
+      void this.o.link.keep?.({ group: this.o.group, ...note }).catch((e: Error) => this.log(`the list of files that cannot be here was not stored: ${e.message.slice(0, 80)}`));
+    }
   }
 
   /** The files that cannot be read (so are not sent) or written (so are not taken in) here just now: open in another program, no permission. */
@@ -1127,19 +1136,38 @@ export class MeshProject {
     const t = this.now();
     return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
   }
-  /** Says which files a Windows device cannot save, each with the name suggested for it. */
-  private windowsLook = 0;
-  private async noteWindowsName(names: string[]): Promise<void> {
-    const look = ++this.windowsLook;
-    const bad = this.windowsNames ? [] : names.filter(windowsCannotWrite).slice(0, 500);
-    const shown = bad.length > 0 && (await this.o.windowsPeer?.()) ? bad : [];
-    // a later look has newer names, and speaks instead
-    if (look !== this.windowsLook) return;
+  /** What this device can never have, by its own reading of the current version; kept in the left-out list (saveLeft) and said to the others with every tip. */
+  private cant: LeftOut[] | null = null;
+  private async noteCant(head: string, names: string[]): Promise<void> {
+    const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
+    this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
+    // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
+    const held = this.state.held ?? {};
+    await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
+    await this.noteNames(names);
+  }
+  get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
+  /** The files a Windows device cannot save: here, this device's own list (named with a device that has them), else each other device's list, with a name to give the file. */
+  private async noteNames(names: string[]): Promise<void> {
+    const has = new Set(names);
+    const want = new Map<string, { to?: string; device?: string }>();
+    // one that no longer keeps the project has no files missing from it (its list is kept, in case it takes the project up again)
+    const theirs: Cannot[] = [];
+    for (const p of this.o.peers()) if (this.state.peerCannot?.[p]?.length && (!this.o.peerHas || await this.o.peerHas(p))) theirs.push(...this.state.peerCannot[p]);
+    const holder = (path_: string): string | undefined => this.o.peers().find((p) => this.state.peerHeads[p] && !(this.state.peerCannot?.[p] ?? []).some((c) => c.path === path_))?.slice(0, 8);
+    for (const c of this.cantHave) if (c.why === 'name') want.set(c.path, { device: holder(c.path) });
     // no suggestion is a name already there, or one suggested to another
     const taken = [...names];
-    const want = new Map(shown.map((p) => { const to = windowsName(p, taken); taken.push(to); return [p, to] as const; }));
-    for (const a of [...this.attention.values()]) if (a.reason === 'windows-name' && a.path && want.get(a.path) !== a.to) this.clearAttention('windows-name', a.path);
-    for (const [p, to] of want) this.noteAttention('windows-name', p, undefined, to);
+    for (const c of theirs) {
+      if (c.why !== 'name' || !has.has(c.path) || want.has(c.path) || this.neverHere(c.path)) continue;
+      const to = windowsName(c.path, taken); taken.push(to); want.set(c.path, { to });
+    }
+    for (const a of [...this.attention.values()]) {
+      if (a.reason !== 'windows-name' || !a.path) continue;
+      const w = want.get(a.path);
+      if (!w || w.to !== a.to || w.device !== a.device) this.clearAttention('windows-name', a.path);
+    }
+    for (const [p, w] of want) this.noteAttention('windows-name', p, w.device, w.to);
   }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
@@ -1585,7 +1613,11 @@ export class MeshProject {
       if (b.rejoin) this.rejoiningPeers.set(sender, this.now()); else this.rejoiningPeers.delete(sender);
       this.theirStopped.set(sender, b.stopped ?? null);
       if (b.lacking) this.lackingPeers.add(sender); else this.lackingPeers.delete(sender);
+      const before = JSON.stringify(this.state.peerCannot?.[sender] ?? []);
+      (this.state.peerCannot ??= {})[sender] = b.cannot ?? [];
       await this.saveState();
+      const head = await this.head();
+      if (head && before !== JSON.stringify(b.cannot ?? [])) await this.noteNames([...(await this.entriesOf(head)).keys()]);
       await this.noteAgreed(sender, b.tip);
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
@@ -2122,11 +2154,11 @@ export class MeshProject {
   }
 
   private async tipFrame(head: string, count: number, ack: boolean): Promise<{ kind: string; body: CborValue }> {
-    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), run: await this.o.run?.() }) };
+    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack, rejoin: !!this.state.rejoin && !this.state.rejoined, stopped: this.stopped ?? undefined, lacking: this.lacking(), cannot: this.cantHave.slice(0, CANNOT_MAX) as Cannot[], run: await this.o.run?.() }) };
   }
 
   /** Not the same everywhere because of this device: a file locked here, or big files on their way (not where those are only listed until asked for). */
-  private lacking(): boolean { return this.anyLocked || (this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')); }
+  private lacking(): boolean { return this.anyLocked || this.cantHave.length > 0 || (this.o.fetchesLarge !== false && Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')); }
   /** Devices that last said so: they are not up to date, whatever their history says. */
   private readonly lackingPeers = new Set<string>();
 
@@ -2297,11 +2329,12 @@ export class MeshProject {
   behind: string[] = [];
   behindOff(): string | undefined { return this.behind.find((p) => !!this.o.online && !this.o.online(p)); }
   private async noteBehind(head: string | null): Promise<void> {
+    if (head && Object.values(this.state.peerCannot ?? {}).some((l) => l.length)) await this.noteNames([...(await this.entriesOf(head)).keys()]);
     const now: string[] = [];
     for (const p of this.o.peers()) {
       // WHY its own statement of OUR version comes first: a late "got it" for an earlier one can be noted after it (messages have two routes), and would read "Waiting" for good with every file the same
       const said = this.state.peerHeads[p]; const tip = said === head ? said : this.tookIn.get(p) ?? said;
-      const lacks = this.lackingPeers.has(p);
+      const lacks = this.lackingPeers.has(p) || !!this.state.peerCannot?.[p]?.length;
       if (!head || !tip || /^0+$/.test(tip) || (tip === head && !lacks) || this.state.diverged?.[p] || this.state.refused[tip]) continue;
       if (!lacks && this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
       // one that no longer keeps the project is not waited for

@@ -12,6 +12,7 @@ import { randomBytes } from 'crypto';
 import type { CopyStep } from './move-chat';
 import { offHolder } from './files/off-holder';
 import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID, SPECIALISTS_ID, THEMES_ID } from './files/internal-projects';
+import { gitHere } from './files/git-run';
 import { liveStops, projectKey, stopKey, tokensOf } from './control/settings';
 import { SET_PREFS_KEY } from './control/settings';
 import fs from 'fs';
@@ -687,7 +688,7 @@ export class MeshProjects {
     // (before the folder is marked as the Mesh's: after a stop or a switch of set nothing would take the mark off again)
     if (this.#closed || this.#files !== files) throw new Error('project files restarted while this folder was being shared');
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), notes: () => this.settleProjectNotes(projectId, space.root), onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), notes: () => this.settleProjectNotes(projectId, space.root), onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       const had = await fs.promises.access(path.join(space.root, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history yet */);
@@ -902,7 +903,7 @@ export class MeshProjects {
     return [...this.#sharedProjects.values()].flatMap((h) => {
       const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
       const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
-      return joining.length || !(missing(h.id) || h.project.anyLocked) ? joining : [{ folder: h.folder, device: holder }];
+      return joining.length || !(missing(h.id) || h.project.anyLocked || h.project.cantHave.length) ? joining : [{ folder: h.folder, device: holder }];
     });
   }
   async retryProject(folder: string): Promise<void> {
@@ -970,7 +971,15 @@ export class MeshProjects {
     if (at && path.resolve(at) !== path.resolve(folder)) {
       if ((await projectFolderIsHere(at)) && (await meshFolderIdentity(at, id)) === 'ok') throw new Error('duplicate-of-shared-project');
       if (this.heldAt(at)) await this.unshareFolder(at);
-      await ids.move(id, folder); return;
+      await ids.move(id, folder);
+      // WHY here, where every way of recognising a moved folder comes through: left on the list, the old place stays as a second project with its folder missing. Only for a folder that carries the mark.
+      // (kept: a different folder now standing at the old place is the person's own, and a drive merely unplugged takes the parent along)
+      if (!(await projectFolderIsHere(at)) && (await projectFolderIsHere(path.dirname(at))) && (await readMeshMarkerId(folder)) === id) {
+        const nickname = this.mesh.o.projectNickname?.get(at);
+        this.mesh.o.unlistProject?.(at);
+        if (nickname && nickname !== path.basename(at)) this.mesh.o.projectNickname?.set(folder, nickname);
+      }
+      return;
     }
     // a stale id minted for this folder (never used) is dropped, so the folder has exactly one id: the mark's
     // WHY one write (`move`): forgetting and then adopting leaves the folder off the list if the app stops between the two
@@ -1354,11 +1363,14 @@ export class MeshProjects {
   /** What a copy of this chat's project would do, or why it cannot be done. Changes nothing. */
   async fetchProjectFacts(chat: string): Promise<{ ok: true; facts: FetchFacts } | { ok: false; failure: FetchFailure }> {
     const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
+    if (!(await gitHere())) return { ok: false, failure: { reason: 'git-missing' } };
     return f.facts(chat);
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Returns a job id now; progress, done and failed arrive through `onFetchEvent`. */
   async fetchProject(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
+    // WHY before anything: without Git a copy only fails later with no reason, leaving a project marked "Sync problem"
+    if (!(await gitHere())) return { ok: false, failure: { reason: 'git-missing' } };
     return f.start(chat, answer);
   }
   /** This device's side of a copy asked for by the device a chat is leaving: the same three calls its own screens make. */

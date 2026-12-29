@@ -241,6 +241,8 @@ export const copyWords = {
   missing: (project: string, holders: readonly string[], where = 'this device') => `Files for “${project}” are stored only on ${holders.length > 1 ? `${holders.slice(0, -1).join(', ')} and ${holders[holders.length - 1]}` : holders[0]}. Enable sync to access project files on ${where}.`,
   after: 'After downloading, changes to the project’s files will automatically sync across your devices. Sensitive files like passwords and keys, and rebuildable files like installed packages, are not transferred between devices.',
   go: 'Enable sync and download',
+  // the app's existing sentence (git-on-demand.ts GIT_MISSING_MESSAGE)
+  gitMissing: 'Git is not installed on this computer. Install Git, then try again.',
   cancel: 'Cancel',
   // the size block: the engine's own numbers
   needed: (size: string) => `About ${size} needed`,
@@ -311,6 +313,9 @@ export const problemWords = {
   windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
   // his picture (Q-79); "Rename" for one file
   windowsNames: (n: number) => `Windows can’t save ${n} files.`,
+  // (on the Windows device itself, which has no such file to rename; the second line is a DRAFT)
+  windowsNameHere: (name: string) => `Windows can’t save “${name}”.`,
+  renameThere: (n: number, device: string) => `You can rename ${n > 1 ? 'them' : 'it'} on ${device}.`,
   renameAll: 'Rename all',
   renameOne: 'Rename',
   renameTitle: (n: number) => `Rename ${n} ${n === 1 ? 'file' : 'files'}`,
@@ -330,7 +335,7 @@ export const QUIET_PROBLEMS: ReadonlySet<string> = new Set(['repair-postponed', 
 /** The sentence for one reason code. `file` is what the engine named, with the name it suggests. */
 export function problemLine(reason: string, deviceName?: string, file?: { path?: string; to?: string }): string {
   const P = problemWords;
-  if (reason === 'windows-name' && file?.path && file.to) return P.windowsName(file.path, file.to);
+  if (reason === 'windows-name' && file?.path) return file.to ? P.windowsName(file.path, file.to) : P.windowsNameHere(file.path);
   if (reason === 'diverged') return sameProjectWords.diverged;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;
