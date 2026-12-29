@@ -41,5 +41,11 @@ describe('Files tab: a card follows an edit', () => {
     await act(async () => { changed({ projectRoot: '/proj', artifactId: 'notes.txt', kind: 'edit', by: 'external' }); });
     await vi.waitFor(() => expect(view.container).toHaveTextContent('the new line'));
     expect(listFolder.mock.calls.length).toBe(listed);
+    // a project whose folder was gone and is back (Restore) is listed again, so an old "this folder isn't at" goes
+    const tab = (p: object) => <FilesTab project={p as any} search="" types={new Set()} sortBy="name" view="grid" onViewChange={vi.fn()} refreshKey={0} hidden={false} pvActiveId={null} artifactDispatch={vi.fn()} />;
+    view.rerender(tab({ ...project, missing: true }));
+    const gone = listFolder.mock.calls.length;
+    view.rerender(tab({ ...project, missing: false }));
+    await vi.waitFor(() => expect(listFolder.mock.calls.length).toBeGreaterThan(gone));
   });
 });

@@ -241,6 +241,8 @@ export const copyWords = {
   missing: (project: string, holders: readonly string[], where = 'this device') => `Files for “${project}” are stored only on ${holders.length > 1 ? `${holders.slice(0, -1).join(', ')} and ${holders[holders.length - 1]}` : holders[0]}. Enable sync to access project files on ${where}.`,
   after: 'After downloading, changes to the project’s files will automatically sync across your devices. Sensitive files like passwords and keys, and rebuildable files like installed packages, are not transferred between devices.',
   go: 'Enable sync and download',
+  // the app's existing sentence (git-on-demand.ts GIT_MISSING_MESSAGE)
+  gitMissing: 'Git is not installed on this computer. Install Git, then try again.',
   cancel: 'Cancel',
   // the size block: the engine's own numbers
   needed: (size: string) => `About ${size} needed`,
