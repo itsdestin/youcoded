@@ -6,6 +6,7 @@
 //
 // When the switch is OFF this returns null having done nothing but read `<userData>/mesh-switch.json` (and found nothing):
 // no folder, no file, no socket, no timer.
+import { hasHost, onHostEvent } from '../headless/host-bridge';
 import { chatRootDirs } from './chat-roots';
 import { appAutomationMesh } from './automations-port';
 import os from 'os';
@@ -275,7 +276,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       replicator: on('YOUCODED_MESH_REPLICATOR'),
       chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
       // The same-wifi direct path (direct/index.ts). A shipped build reads nothing from the environment: a list of addresses there is a rig's tool.
-      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event) },
+      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event), knock: (await import('./direct')).systemKnock(undefined, event) },
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
@@ -283,9 +284,12 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       // WHY the power monitor (review N1): a wake from sleep is the one network change the app is told about; the service dials the relay again and moves its same-wifi listener then (and the carrier's own 5 s look catches the rest). Loaded late so the mesh-off path never pulls electron in.
       networkEvents: (cb) => {
         let off = (): void => undefined; let dead = false;
+        // WHY the phone's "on screen again" too: a phone has no wake event, and this is the moment its connections must be back
+        let shown = true;
+        const unshown = hasHost() ? onHostEvent((name, params) => { if (name !== 'foreground') return; const on = !!(params as { on?: boolean } | null)?.on; if (on && !shown) cb(); shown = on; }) : (): void => undefined;
         void import('electron').then(({ powerMonitor }) => { if (dead) return; powerMonitor.on('resume', cb); off = () => { powerMonitor.removeListener('resume', cb); }; })
           .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer waking so same-wifi can re-listen', cause, where: 'mesh.boot-hook' })));
-        return () => { dead = true; off(); };
+        return () => { dead = true; unshown(); off(); };
       },
       sleepEvents: (cb) => {
         let off = (): void => undefined; let dead = false;

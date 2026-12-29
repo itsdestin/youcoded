@@ -80,6 +80,8 @@ targets:
         # kind that is not listed here. Kept equal to KINDS in ios/runtime/shell/net-commands.ts by
         # desktop/tests/ios-shell.test.ts.
         NSBonjourServices:
+          # not a netscan kind: the question the app asks so the person's own computers call it back (meshKnock, desktop mesh/direct/knock.ts)
+          - _ycmesh._tcp
           - _airplay._tcp
           - _raop._tcp
           - _googlecast._tcp

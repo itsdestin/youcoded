@@ -134,6 +134,17 @@ enum NetworkTools {
         return (String(cString: text), seq)
     }
 
+    // MARK: - "I am here"
+
+    /// Asks the home network for a service nobody offers. The person's computers hear the question and call this
+    /// phone back (desktop mesh/direct/knock.ts). Nothing of this phone's name or identity is in it.
+    static func knock() {
+        let browser = NWBrowser(for: .bonjour(type: "_ycmesh._tcp", domain: nil), using: NWParameters())
+        browser.start(queue: .global(qos: .userInitiated))
+        // WHY kept a few seconds: the system repeats the question, which covers one lost on the wifi
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { browser.cancel() }
+    }
+
     // MARK: - Devices that announce themselves (Bonjour)
 
     /// Listens for `seconds` for the given service types and returns what announced itself, with addresses where
