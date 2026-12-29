@@ -416,7 +416,7 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
  */
 type MeshFetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
-  | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
+  | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'git-missing' | 'error';
 export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; /** with `holder-cannot-share`: which kind of location the other device would not share (a closed list from the engine; logged, not yet worded per kind) */ why?: string; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 /**
  * "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): what each synced project's engine says needs a person. `reason` is a code (never a sentence), `path` the file when there is one,

@@ -24,7 +24,7 @@ async function setup() {
   const homeB = tmp('homeB-');
   const listed: string[] = [];
   const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH });
-  const B = await W.boot('B', { homeFolder: homeB, projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && fs.existsSync(p), listProject: async (f) => { listed.push(f); return null; }, unlistProject: (f) => { const i = listed.indexOf(f); if (i >= 0) listed.splice(i, 1); } });
+  const B = await W.boot('B', { homeFolder: homeB, projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && fs.existsSync(p), listProject: async (f) => { listed.push(f); return null; }, listedFolders: () => listed, syncedProjects: async () => ({ on: [], off: [] }), oldSyncTwoWay: async () => false, unlistProject: (f) => { const i = listed.indexOf(f); if (i >= 0) listed.splice(i, 1); } });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
@@ -125,6 +125,15 @@ describe('the screens are told', () => {
 });
 
 describe('Locate folder', () => {
+  it('a folder renamed by hand leaves no old entry once the app recognises it', async () => {
+    const s = await setup();
+    const moved = path.join(path.dirname(s.folderB), 'proj moved'); fs.renameSync(s.folderB, moved);
+    s.listed.push(moved);   // (the app lists every folder under YouCoded/Projects by itself)
+    await s.B.svc.reconcileSyncedProjects();   // (the app does this at start and at any change of its project list)
+    expect(s.listed).not.toContain(s.folderB);
+    expect(await s.B.svc.localProjectFolder(s.folderA)).toBe(fs.realpathSync(moved));
+  });
+
   it('a moved folder is taken up where it is, without a question, and replaces the old entry in the list', async () => {
     const s = await setup();
     const moved = path.join(s.homeB, 'moved'); fs.renameSync(s.folderB, moved);

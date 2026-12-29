@@ -371,7 +371,8 @@ function FilesTabImpl({
     shownFolder.current = key;
     loadFolder(same ? Math.max(loadedCountRef.current, 1) : 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, currentDir, sortBy, refreshKey, retryToken]);
+    // WHY missing too: a restored folder is read again, or "this folder isn't at" stays over files that are back
+  }, [project.id, project.missing, currentDir, sortBy, refreshKey, retryToken]);
 
   // Search matches the FILE name only, not folder names. Empty `types` = all.
   const matchesFilters = (a: ArtifactRecord) => {
