@@ -403,6 +403,7 @@ export class MeshService {
   set onFailingSaves(v) { this.projectOwner.onFailingSaves = v; }
   failingProjects(...a: Parameters<MeshProjects['failingProjects']>) { return this.projectOwner.failingProjects(...a); }
   lookAtProjects(...a: Parameters<MeshProjects['lookAtProjects']>) { return this.projectOwner.lookAtProjects(...a); }
+  stillMissingProjects() { return this.projectOwner.stillMissingProjects(); }
   waitingProjects(...a: Parameters<MeshProjects['waitingProjects']>) { return this.projectOwner.waitingProjects(...a); }
   retryProject(...a: Parameters<MeshProjects['retryProject']>) { return this.projectOwner.retryProject(...a); }
   isWatching(...a: Parameters<MeshProjects['isWatching']>) { return this.projectOwner.isWatching(...a); }

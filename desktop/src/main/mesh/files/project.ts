@@ -120,6 +120,8 @@ export interface ProjectOptions {
   online?: (peer: string) => boolean;
   /** May a change be stored for a device that is off? No while "Enable cloud caching?" is off, or while a super-host is on to pass it along. Default: yes. */
   mayKeep?: () => boolean | Promise<boolean>;
+  /** Who holds a change for a device that is off: the server (cloud caching on) and the devices that are super-hosts. */
+  holding?: () => Promise<{ server: boolean; superHosts: string[] }>;
   onEvent?: (e: FilesEvent) => void;
   log?: (m: string) => void;
   maxBundleBytes?: number;
@@ -2324,7 +2326,8 @@ export class MeshProject {
       link: this.o.link, group: this.o.group, projectId: this.o.projectId, git: this.sgit, selfId: this.o.selfId,
       outDir: async () => { await this.rootStill(); await this.gone(() => ensureDirOne(this.outDir)); return this.outDir; },
       isAnc: (a, b) => this.hist.isAnc(a, b), has: (id) => this.hist.has(id),
-      get: () => this.state.kept, set: async (k) => { this.state.kept = k; await this.saveState(); },
+      // WHY looked at again: a change that is now stored turns "Waiting" into "Synced", and no round may follow to say so
+      get: () => this.state.kept, set: async (k) => { this.state.kept = k; await this.saveState(); if (k) void this.noteBehind(k.head).catch((cause) => reportFailure({ what: 'see who still lacks a stored change', cause, where: 'mesh.files', scope: this.o.projectId })); },
       serial: (fn) => this.serial(fn), tip: async (head) => this.tipFrame(head, await this.hist.count(head), true),
       now: () => this.now(), log: (m) => this.log(m), run: this.o.run,
     }));
@@ -2345,23 +2348,37 @@ export class MeshProject {
     }
     return out;
   }
-  /** The devices whose stated version is not this one's: connected ones either way, off ones only when they have something newer. While there are any, the project is not "Synced". */
+  /** Devices that are off and lack our newest change while it is held for them: the project reads "Synced" and its box names them. */
+  missingIt: string[] = [];
+  private async heldFor(peer: string, theirs: string, head: string): Promise<boolean> {
+    const h = await this.o.holding?.();
+    if (!h) return false;
+    const has = (d: string): boolean => (this.state.peerHeads[d] === head || this.tookIn.get(d) === head) && !this.lackingPeers.has(d) && !this.state.peerCannot?.[d]?.length;
+    if (h.superHosts.includes(this.o.selfId) || h.superHosts.some((d) => d !== peer && !!this.o.online?.(d) && has(d))) return true;
+    const kept = this.state.kept;
+    if (!h.server || kept?.head !== head || kept.base === null || !(await this.hist.isAnc(kept.base, theirs))) return false;
+    // WHY the large files: only the note of one is stored, so a large file that device lacks is still only on the devices
+    const before = await this.large.notesOf(theirs);
+    for (const [rel, n] of await this.large.notesOf(head)) if (before.get(rel)?.oid !== n.oid) return false;
+    return true;
+  }
+  /** The devices this project is not yet in step with: connected ones whose version differs, off ones when they have something newer or lack a change nothing holds for them. While there are any, the project is not "Synced". */
   behind: string[] = [];
   behindOff(): string | undefined { return this.behind.find((p) => !!this.o.online && !this.o.online(p)); }
   private async noteBehind(head: string | null): Promise<void> {
     if (head && Object.values(this.state.peerCannot ?? {}).some((l) => l.length)) await this.noteNames([...(await this.entriesOf(head)).keys()]);
-    const now: string[] = [];
+    const now: string[] = []; const missing: string[] = [];
     for (const p of this.o.peers()) {
       // WHY its own statement of OUR version comes first: a late "got it" for an earlier one can be noted after it (messages have two routes), and would read "Waiting" for good with every file the same
       const said = this.state.peerHeads[p]; const tip = said === head ? said : this.tookIn.get(p) ?? said;
       const lacks = this.lackingPeers.has(p) || !!this.state.peerCannot?.[p]?.length;
       if (!head || !tip || /^0+$/.test(tip) || (tip === head && !lacks) || this.state.diverged?.[p] || this.state.refused[tip]) continue;
-      if (!lacks && this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
+      const older = !lacks && !!this.o.online && !this.o.online(p) && (await this.hist.has(tip));
       // one that no longer keeps the project is not waited for
       if (this.o.peerHas && !(await this.o.peerHas(p))) continue;
-      now.push(p);
+      (older && (await this.heldFor(p, tip, head)) ? missing : now).push(p);
     }
-    if (now.join() !== this.behind.join()) { this.behind = now; this.o.onAttention?.(); }
+    if (now.join() !== this.behind.join() || missing.join() !== this.missingIt.join()) { this.behind = now; this.missingIt = missing; this.o.onAttention?.(); }
   }
   private async noteNewer(): Promise<void> {
     const now = (await this.newerElsewhere()).map((p) => p.slice(0, 8));

@@ -19,6 +19,9 @@ export const PROJECTS: readonly ScreenEntry[] = [
   pr('projects/context/editor', 'dialog'),
   pr('projects/context/how', 'dialog'),
   // the project's own label and box: red when the person must act or a file is not getting across, a small notice waits inside a "Synced" one
+  // "Synced", the box naming a device that is off and has yet to get the latest
+  { ...pr('projects#synced-device-off', 'view'), params: { sync: 'missing' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects#synced-device-off-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'missing', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#sync-problem', 'view'), params: { sync: 'mesh', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows', 'view'), params: { sync: 'mesh', problems: 'windows' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
