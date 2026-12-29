@@ -1141,14 +1141,16 @@ export class MeshProject {
     // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
     const held = this.state.held ?? {};
     await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
-    this.noteNames(names);
+    await this.noteNames(names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
   /** The files a Windows device cannot save: here, this device's own list (named with a device that has them), else each other device's list, with a name to give the file. */
-  private noteNames(names: string[]): void {
+  private async noteNames(names: string[]): Promise<void> {
     const has = new Set(names);
     const want = new Map<string, { to?: string; device?: string }>();
-    const theirs = this.o.peers().flatMap((p) => this.state.peerCannot?.[p] ?? []);
+    // one that no longer keeps the project has no files missing from it (its list is kept, in case it takes the project up again)
+    const theirs: Cannot[] = [];
+    for (const p of this.o.peers()) if (this.state.peerCannot?.[p]?.length && (!this.o.peerHas || await this.o.peerHas(p))) theirs.push(...this.state.peerCannot[p]);
     const holder = (path_: string): string | undefined => this.o.peers().find((p) => this.state.peerHeads[p] && !(this.state.peerCannot?.[p] ?? []).some((c) => c.path === path_))?.slice(0, 8);
     for (const c of this.cantHave) if (c.why === 'name') want.set(c.path, { device: holder(c.path) });
     // no suggestion is a name already there, or one suggested to another
@@ -1612,7 +1614,7 @@ export class MeshProject {
       (this.state.peerCannot ??= {})[sender] = b.cannot ?? [];
       await this.saveState();
       const head = await this.head();
-      if (head && before !== JSON.stringify(b.cannot ?? [])) this.noteNames([...(await this.entriesOf(head)).keys()]);
+      if (head && before !== JSON.stringify(b.cannot ?? [])) await this.noteNames([...(await this.entriesOf(head)).keys()]);
       await this.noteAgreed(sender, b.tip);
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
@@ -2324,6 +2326,7 @@ export class MeshProject {
   behind: string[] = [];
   behindOff(): string | undefined { return this.behind.find((p) => !!this.o.online && !this.o.online(p)); }
   private async noteBehind(head: string | null): Promise<void> {
+    if (head && Object.values(this.state.peerCannot ?? {}).some((l) => l.length)) await this.noteNames([...(await this.entriesOf(head)).keys()]);
     const now: string[] = [];
     for (const p of this.o.peers()) {
       // WHY its own statement of OUR version comes first: a late "got it" for an earlier one can be noted after it (messages have two routes), and would read "Waiting" for good with every file the same

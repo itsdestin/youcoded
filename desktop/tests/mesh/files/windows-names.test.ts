@@ -59,6 +59,11 @@ describe('file names Windows cannot write', () => {
     await w.device('A'); expect(await w.quiesce({ cap: 40 })).not.toBeNull();
     expect(said(A()).map((x) => x.path)).toEqual(['b: c.md', 'What? notes.md']);
     expect(A().behind).toEqual([w.hexOf('B')]);
+    // one that stopped syncing the project lacks nothing of it
+    await w.device('A', { peerHas: async () => false }); expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(said(A())).toEqual([]); expect(A().behind).toEqual([]);
+    await w.device('A'); expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(said(A())).toHaveLength(2);
     w.offline.delete('B');
     // renamed there: the list empties on both
     fs.renameSync(path.join(w.devs.get('A')!.root, 'b: c.md'), path.join(w.devs.get('A')!.root, 'b- c.md'));
