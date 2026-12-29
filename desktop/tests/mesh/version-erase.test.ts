@@ -413,6 +413,8 @@ describe('delete this version', () => {
     fs.appendFileSync(fileIn(W.devs.B.home), 'not a line the runtime writes\n');
     const before = fs.readFileSync(fileIn(W.devs.B.home));
     await W.devs.B.svc.chatFeedPoke();
+    // WHY waited: a delete pressed before A has heard of that line keeps the version (it was written on elsewhere), which is another case
+    await W.until(async () => (await row('A'))!.versions.some((v) => v.version === version && v.lines === 5), 'A has heard of the line', 90_000);
     expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
     await W.elapse(180_000);
     expect(fs.readFileSync(fileIn(W.devs.B.home)).equals(before)).toBe(true);
