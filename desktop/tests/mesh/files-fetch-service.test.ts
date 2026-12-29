@@ -225,6 +225,9 @@ describe('copy a chat\'s project through two real services', () => {
     await live(() => read(onC.dest) === 'new\n', 'C has the newer file');
     await W.stop('A');
     fs.rmSync(onC.dest, { recursive: true, force: true });
+    // as a person: the button is pressed only once the app says "Folder missing"
+    await W.elapse(150_000, 10_000);
+    expect((await settle(C.svc.projectAttention(), 'the problems')).flatMap((p) => p.attention.map((x) => x.reason))).toContain('project-root-gone:missing');
     C.carrier.passFilter = (g) => (project(g) ? 'drop' : 'deliver');
     const B2 = await W.boot('B', { homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
     sees(B2, [C]); sees(C, [B2]);
