@@ -27,3 +27,22 @@ describe('a history that was moved aside', () => {
     expect(fs.readdirSync(hist)).toEqual([]);
   });
 });
+
+describe('a check that was cut off', () => {
+  it('says nothing about the history: a healthy one is not called damaged', async () => {
+    const w = new FilesWorld(['A']);
+    await w.device('A');
+    w.write('A', 'a.txt', 'one');
+    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    const project = w.devs.get('A')!.project as any;
+    const real = project.sgit.run.bind(project.sgit);
+    // killed, out of time, or out of memory, at whichever question the check asks
+    for (const cut of [{ code: 1, err: '' }, { code: 124, err: '' }, { code: 137, err: '' }, { code: 128, err: 'fatal: Out of memory, malloc failed' }]) {
+      for (const command of ['rev-parse', 'ls-files', 'rev-list', 'diff-index']) {
+        project.sgit.run = async (args: string[], o: unknown) => (args[0] === command && !(cut.code === 1 && args.includes('--verify')) ? { out: '', ...cut } : real(args, o));
+        expect([command, cut.code, await project.damaged(gone())]).toEqual([command, cut.code, false]);
+      }
+    }
+    project.sgit.run = real;
+  });
+});
