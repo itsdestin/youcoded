@@ -536,6 +536,8 @@ export class MeshDevicesUi {
     // WHY a chat saying "update" is refused too: this build cannot tell who runs it, and a second start would give it two writers
     return (await this.#svc.needsUpdate(chat)) || (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
+  /** In a set with at least one other device, and not removed from it. */
+  pairedWithOthers(): boolean { return this.#svc.inSet() && !this.#svc.isSetOfOne() && !this.#svc.removedHere(); }
   /** The window's start came up (see MeshService.sessionAppeared). */
   sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
   readonly #filesOn = new Map<string, string>();

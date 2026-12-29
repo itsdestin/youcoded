@@ -59,7 +59,7 @@ function useAnswer(wanted: boolean): Answer {
   }, [wanted]);
   return on;
 }
-function useOn(wanted: boolean): boolean { return useAnswer(wanted) === 'on'; }
+export function useMeshOn(wanted: boolean): boolean { return useAnswer(wanted) === 'on'; }
 
 /** The Settings row's place: draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshRowGate() {
@@ -69,55 +69,55 @@ export function MeshRowGate() {
 
 /** The 30-day popup's place. `active` = Settings is open: the popup is only ever shown there (review F13), never over whatever the person is doing at launch. */
 export const MeshStaleGate = memo(function MeshStaleGate({ active }: { active: boolean }) {
-  const on = useOn(active);
+  const on = useMeshOn(active);
   return on ? <Suspense fallback={null}><Offer active={active} /></Suspense> : null;
 });
 
 /** Tells the person of devices added or removed by another of their devices, in the app's usual floating notice. Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshNoticeGate() {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={null}><Notices /></Suspense> : null;
 }
 
 /** Above the message box, in its own room (never over anything). Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshUpdateOthersGate() {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={null}><UpdateOthers /></Suspense> : null;
 }
 
 /** The status bar's device chip place (Destin, watching deck W-1/W-2: right of the model chip). Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshDeviceChipGate({ sessionId, runtime }: { sessionId: string | null; runtime?: string }) {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={null}><Chip sessionId={sessionId} runtime={runtime} /></Suspense> : null;
 }
 
 /** "Continue this chat here?" for an open chat that takes nothing. Loads nothing unless the Mesh is on. */
 export function MeshContinueAskGate() {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={null}><Ask /></Suspense> : null;
 }
 
 /** The band above the message box for a chat another device runs (Destin, watching deck W-6..W-9). Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshWatchStripGate({ sessionId }: { sessionId: string | null }) {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={null}><Strip sessionId={sessionId} /></Suspense> : null;
 }
 
 /** The strip above the message box while this chat's project copies here. Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshCopyStripGate({ sessionId }: { sessionId: string | null }) {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={null}><CopyStrip sessionId={sessionId} /></Suspense> : null;
 }
 
 /** Follows project copies for the whole window and switches a finished chat to full abilities. Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshCopySwitchGate() {
   // WHY not in a remote browser or phone (review S3): the switch closes and opens tabs of a computer's chats; only a window that holds the chat runs it
-  const on = useOn(!isRemoteMode());
+  const on = useMeshOn(!isRemoteMode());
   return on ? <Suspense fallback={null}><CopySwitcher /></Suspense> : null;
 }
 
 /** "Runs on" above the new-chat form's rows. With the Mesh off, exactly the rows it was given. */
 export function MeshRunsOn({ form, children }: { form: NewSessionFormState; children: ReactNode }) {
-  const on = useOn(true);
+  const on = useMeshOn(true);
   return on ? <Suspense fallback={children}><Runs form={form}>{children}</Runs></Suspense> : <>{children}</>;
 }

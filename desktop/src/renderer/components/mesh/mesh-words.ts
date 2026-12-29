@@ -100,6 +100,9 @@ export const W = {
   addedBy: (name: string) => `Added by ${name}`,
   addDevice: 'Add a device',
   joinOther: 'Join another set of devices',
+  // DRAFT: the fourth card of the first setup screen (Q-88)
+  setupJoinTitle: 'Join your devices',
+  setupJoinLine: 'If you already use YouCoded.',
   remove: 'Remove',
   // DRAFT: what pairing lets the other devices do, on the page and behind its (i)
   trustLine: 'Paired devices can do everything on each other, including running commands.',
