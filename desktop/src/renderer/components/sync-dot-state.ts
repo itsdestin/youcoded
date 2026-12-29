@@ -18,7 +18,7 @@ export interface SyncStatusData {
   /** In step, except devices that are off and get the latest (held for them) when they are back. */
   stillMissing?: Array<{ folder: string; devices: string[] }>;
   /** Files and folders of this device that are not syncing, per project. */
-  notSyncing?: Array<{ folder: string; files: Array<{ path: string; why: keyof typeof copyWords.notSynced }> }>;
+  notSyncing?: Array<{ folder: string; files: Array<{ path: string; why: string }> }>;
   // `displayName`/`state` come from the cross-device project registry. `remote` null = no repo yet for this device;
   // `lastSyncAt` = last completed real sync (null = never). Optional for payloads from an older host.
   spaces: Array<{
@@ -73,8 +73,10 @@ export const stillMissingSentence = (folderPath: string, status: SyncStatusData 
 };
 /** The lines in a project's box for what is not syncing, by name; a long list ends with how many more there are. */
 export const notSyncedLines = (folderPath: string, status: SyncStatusData | null): string[] => {
-  const files = status?.notSyncing?.find((n) => norm(n.folder) === norm(folderPath))?.files ?? [];
-  const lines = files.slice(0, 3).map((f) => copyWords.notSynced[f.why](f.path));
+  const words: Partial<Record<string, (name: string) => string>> = copyWords.notSynced;
+  // WHY some reasons are left out: a name another kind of computer cannot save has its own warning on the project, and a reason with no sentence is never guessed
+  const files = (status?.notSyncing?.find((n) => norm(n.folder) === norm(folderPath))?.files ?? []).filter((f) => words[f.why]);
+  const lines = files.slice(0, 3).map((f) => words[f.why]!(f.path));
   return files.length > 3 ? [...lines, copyWords.notSyncedMore(files.length - 3)] : lines;
 };
 export const waitingSentence = (device: string): string => device ? copyWords.waitingDetail(device) : reachNow() === 'offline' ? watchWords.offlineHere : '';

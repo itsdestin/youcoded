@@ -21,6 +21,7 @@ describe('the box behind a project label', () => {
   it('names who does not have the latest; nothing is said for another project', () => {
     expect(stillMissingSentence('/p', status([]))).toBe('Laptop and Mac get the latest changes when they’re back on.');
     expect(stillMissingSentence('/other', status([]))).toBeNull();
+    expect(notSyncedLines('/p', status([{ path: 'a:b', why: 'name' }]))).toEqual([]);
     expect(notSyncedLines('/other', status([{ path: 'x', why: 'link' }]))).toEqual([]);
   });
 });
