@@ -168,7 +168,7 @@ function copyEvent(state: string): MeshFetchEvent | null {
   return null;
 }
 const copyListeners = new Set<(e: MeshFetchEvent) => void>();
-/** Projects only on the other devices: `?away=some` (one can be turned on, one's device is off), `coming` (the first one's copy is part way), `queued` (it waits its turn). */
+/** Projects only on the other devices: `?away=some` (one can be turned on, one's device is off), `iphone` (a device that cannot hold project files), `coming` (the first one's copy is part way), `queued` (it waits its turn). */
 const awayParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('away'));
 const AWAY_PROJECTS = [
   { chatId: 'project:tax', name: 'Tax return 2026', devices: [{ name: 'Laptop', online: true }], bytes: 2_576_980_378, files: 48, chats: 3, available: true, usedAt: Date.now() - 2 * 86_400_000 },
@@ -289,7 +289,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
     otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')
       ? AWAY_PROJECTS.map((p) => (p.available ? p : { ...p, name: 'Family photo book for the thirtieth anniversary', devices: [{ name: 'Upstairs office desktop computer', online: false }] }))
-      : awayParam() === 'gone' ? [GONE_ROW()] : AWAY_PROJECTS),
+      : awayParam() === 'gone' ? [GONE_ROW()] : awayParam() === 'iphone' ? AWAY_PROJECTS.map((p) => ({ ...p, filesNotHere: true as const })) : AWAY_PROJECTS),
     locateProject: async (req) => (goneParam() === 'unrelated' ? { ok: false, reason: 'unrelated' } : goneParam() === 'other' ? { ok: false, reason: 'other-project' }
       : goneParam() === 'empty' ? { ok: false, reason: 'empty' } : { ok: true, folder: req.folder }),
     fetchProjectFacts: async (req) => {
@@ -324,7 +324,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const many = v === 'windows-many' || v === 'windows-left' ? ([['What? notes.md', 'What notes.md'], ['Budget: draft.xlsx', 'Budget- draft.xlsx'], ['Who is "Sam".txt', "Who is 'Sam'.txt"], ['Q3: plan.docx', 'Q3- plan.docx'], ['Why <this>.md', 'Why this.md'], ['A|B test.csv', 'AB test.csv'], ['aux.txt', '_aux.txt'], ['Ideas*.md', 'Ideas.md'], ['Notes: Monday.md', 'Notes- Monday.md'], ['Really?.png', 'Really.png'], ['9:00 call.md', '9-00 call.md'], ['Plan?.md', 'Plan.md']] as const).map(([path, to]) => ({ reason: 'windows-name', path, to, at })) : null;
       // `?problems=windows-here`: the Windows device's own view, which has none of these files to rename
       const onWindows = v === 'windows-here' ? ['What? notes.md', 'Budget: draft.xlsx', 'aux.txt'].map((path) => ({ reason: 'windows-name', path, device: 'home', at })) : null;
-      const items = many ?? onWindows ?? (here ? [here] : null);
+      // `?problems=capitals`: two names that differ only in capitals
+      const capitals = v === 'capitals' ? [{ reason: 'capitals-name', path: 'notes.md', to: 'Notes.md', at }] : null;
+      const items = capitals ?? many ?? onWindows ?? (here ? [here] : null);
       if (items) return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items, chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
       return { ok: true as const, canResetup: true, projects: [

@@ -3,7 +3,7 @@
 import { Button, Callout, ErrorState } from '../ui';
 
 export type SyncBoxState =
-  | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null }
+  | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null; detail?: string | null }
   | { kind: 'failed'; detail: string | null; again: boolean; onRetry: (() => void) | null; onStop: (() => void) | null; onReport: () => void; onDiagnose: () => void }
   | { kind: 'off'; onOpenSettings: () => void }
   | { kind: 'not-synced'; onTurnOn: () => void }
@@ -21,7 +21,17 @@ function Line({ text, action, onClick }: { text: string; action: string; onClick
   );
 }
 
-export function SyncBox({ state }: { state: SyncBoxState }) {
+export function SyncBox({ state, notSynced }: { state: SyncBoxState; notSynced?: string[] }) {
+  if (!notSynced?.length) return <SyncBoxBody state={state} />;
+  return (
+    <div className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-1">{notSynced.map((line) => <li key={line} className="text-xs text-fg-2 break-words">{line}</li>)}</ul>
+      <SyncBoxBody state={state} />
+    </div>
+  );
+}
+
+function SyncBoxBody({ state }: { state: SyncBoxState }) {
   if (state.kind === 'off') return <Line text="Sync is turned off." action="Open Settings" onClick={state.onOpenSettings} />;
   if (state.kind === 'not-synced') return <Button variant="primary" size="sm" onClick={state.onTurnOn}>Enable sync</Button>;
   if (state.kind === 'stopped') return <Line text="Sync paused. Each device keeps its copy." action="Enable sync" onClick={state.onTurnOn} />;
@@ -50,9 +60,12 @@ export function SyncBox({ state }: { state: SyncBoxState }) {
   }
   if (state.kind === 'synced') {
     return (
-      <div className="flex justify-end gap-2">
-        {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
-        {state.onSyncNow && <Button variant="primary" size="sm" onClick={state.onSyncNow}>Sync now</Button>}
+      <div className="flex flex-col gap-2">
+        {state.detail && <span className="text-xs text-fg-2">{state.detail}</span>}
+        <div className="flex justify-end gap-2">
+          {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
+          {state.onSyncNow && <Button variant="primary" size="sm" onClick={state.onSyncNow}>Sync now</Button>}
+        </div>
       </div>
     );
   }

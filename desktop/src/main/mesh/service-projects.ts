@@ -1,3 +1,4 @@
+import type { LeftOut } from '../sync-spaces/git-transport';
 // projects: one part of MeshService (service.ts). It holds its own state; the others are reached through `this.mesh`.
 import { notesKey, settleNotes } from './claude-notes';
 import path from 'path';
@@ -199,9 +200,28 @@ export class MeshProjects {
     if (this.mesh.o.files?.env.YOUCODED_MESH_FILES === '1') {
       // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
       // The reason is recorded so "why are project files off here" has an answer; every other part of the Mesh keeps running.
-      if (this.mesh.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.mesh.o.log('files-off', { reason: 'cannot-run-programs' }); }
+      if (this.mesh.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.mesh.o.log('files-off', { reason: 'cannot-run-programs' }); this.startNamesOnly(link); }
       else this.startFilesNow(link);
     }
+  }
+  // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
+  private async stoppedByName(folder: string): Promise<boolean> {
+    const [name, parent, root] = folder.split(/[\\/]/).filter(Boolean).reverse();
+    if (parent !== 'Projects' || root !== 'YouCoded') return false;
+    const s = await this.mesh.settingsOf(projectKey(name));
+    return liveStops(s).length > 0 || s.removed === true;
+  }
+  /** The other devices' projects by name, on a device that cannot hold their files: asking for names needs no git, and an empty Projects page would read as the projects being lost. */
+  private startNamesOnly(link: Link): void {
+    const selfHex = toHex(this.mesh.id.deviceId);
+    const client = this.#fetchClient = new FetchClient({ link, heard: this.mesh.deviceOwner.heardAt, log: this.mesh.o.log, isOnline: async (h) => (await this.mesh.devicesOnline()).includes(h) });
+    this.#otherProjects = new OtherProjects({
+      file: path.join(this.mesh.dir, 'files', 'other-projects.json'),
+      members: () => this.mesh.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
+      online: () => this.mesh.devicesOnline(),
+      list: (h) => client.list(h),
+      goneFrom: async () => null, size: async () => null, hidden: (p) => this.stoppedByName(p.folder),
+    }, () => this.mesh.now());
   }
   /** What a summary says about the project a folder of this device is in (nothing when it is in none). */
   async projectOfDir(dir: string | null): Promise<{ projectId?: string; projectDir?: string; projectRel?: string }> {
@@ -275,6 +295,7 @@ export class MeshProjects {
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
       online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true,
       mayKeep: async () => (await this.mesh.deviceOwner.cloudCaching()) && !this.mesh.deviceOwner.keepers().some((h) => h === selfHex || (this.mesh.deviceOwner.onNow()?.includes(h) ?? false)),
+      holding: async () => ({ server: await this.mesh.deviceOwner.cloudCaching(), superHosts: this.mesh.deviceOwner.keepers() }),
       onEvent: (e) => this.mesh.o.log(`files-${e.type}`),
       log: (m) => this.mesh.o.log('files', { note: m.slice(0, 80) }),
     });
@@ -424,11 +445,7 @@ export class MeshProjects {
         const stop = await this.readStop(p.id);
         // WHY the mark is looked for: a stopped folder the person has since deleted is not on this device, and must be listed again once the project is on again
         if ((stop && !stop.removed && (await readMeshMarkerId(stop.folder ?? '')) === p.id) || (await onThisDevice(p.id)) || (await this.stoppedById(p.id))) return true;
-        // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
-        const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
-        if (parent !== 'Projects' || root !== 'YouCoded') return false;
-        const s = await this.mesh.settingsOf(projectKey(name));
-        return liveStops(s).length > 0 || s.removed === true;
+        return this.stoppedByName(p.folder);
       },
     }, () => this.mesh.now());
     if (home) this.#superProjects = new SuperHostProjects({
@@ -883,7 +900,7 @@ export class MeshProjects {
   /** Tell the screens to read the project chips again when what they say has changed (shared, stopped or waiting). No event says so otherwise: not a device going off, nor a project taken up after a restart. */
   lookAtProjects(): void {
     if (!this.onFailingSaves) return;   // nobody to tell yet: the first call after there is tells them
-    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.mesh.deviceOwner.noOtherDevice(), this.waitingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
+    const now = JSON.stringify([[...this.#sharedProjects.keys()].sort(), [...meshStoppedPaths()].sort(), this.mesh.deviceOwner.noOtherDevice(), this.waitingProjects(), this.stillMissingProjects(), this.notSyncingProjects(), this.failingProjects().map((f) => f.folder), [...this.#absent.values()].map((a) => [a.folder, a.told])]);
     if (now !== this.#shown) { this.#shown = now; this.onFailingSaves(); }
   }
   #shown = '';
@@ -905,6 +922,19 @@ export class MeshProjects {
       const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
       return joining.length || !(missing(h.id) || h.project.anyLocked || h.project.cantHave.length) ? joining : [{ folder: h.folder, device: holder }];
     });
+  }
+  /** Projects that read "Synced" although a device that is off has yet to get the latest (it is held for it). */
+  stillMissingProjects(): Array<{ folder: string; devices: string[] }> {
+    if (this.mesh.whoIsOn() !== 'known') return [];   // nothing may call a device off
+    const names = new Map(this.mesh.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
+    return [...this.#sharedProjects.values()].flatMap((h) => {
+      const devices = h.project.missingIt.flatMap((d) => (this.mesh.direct?.peerIds().includes(d) ? [] : names.get(d) ?? []));
+      return devices.length ? [{ folder: h.folder, devices }] : [];
+    });
+  }
+  /** Each project's files and folders here that are not syncing, with why. */
+  notSyncingProjects(): Array<{ folder: string; files: LeftOut[] }> {
+    return [...this.#sharedProjects.values()].flatMap((h) => (h.project.notSyncing.length ? [{ folder: h.folder, files: h.project.notSyncing }] : []));
   }
   async retryProject(folder: string): Promise<void> {
     // (a folder that is gone is the round's to say)
@@ -1357,7 +1387,10 @@ export class MeshProjects {
   }
 
   /** The projects the person's other devices keep in step that are not on this one. Turned on by the chat-copy calls, with `chatId`. */
-  async otherProjects(): Promise<MeshOtherProject[]> { return (await this.#otherProjects?.list()) ?? []; }
+  async otherProjects(): Promise<MeshOtherProject[]> {
+    const rows = (await this.#otherProjects?.list()) ?? [];
+    return this.#filesOffReason === 'cannot-run-programs' ? rows.map((r) => ({ ...r, filesNotHere: true as const })) : rows;
+  }
 
   // ---- "copy this chat's project to this device" (engine only; the screens come later)
   /** What a copy of this chat's project would do, or why it cannot be done. Changes nothing. */

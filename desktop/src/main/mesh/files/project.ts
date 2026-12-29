@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, foldComponent, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -51,7 +51,7 @@ import { treeWhenStopped } from './stopped-history';
 import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
 import { consolidateHistory, dirBytes, packLoose } from './store-tidy';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
-import { Keeping, type Away, type KeepLink, type Kept } from './keep';
+import { Keeping, KEPT_FOR_MS, type Away, type KeepLink, type Kept } from './keep';
 import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, CANNOT_MAX, type Cannot, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
@@ -121,6 +121,8 @@ export interface ProjectOptions {
   online?: (peer: string) => boolean;
   /** May a change be stored for a device that is off? No while "Enable cloud caching?" is off, or while a super-host is on to pass it along. Default: yes. */
   mayKeep?: () => boolean | Promise<boolean>;
+  /** Who holds a change for a device that is off: the server (cloud caching on) and the devices that are super-hosts. */
+  holding?: () => Promise<{ server: boolean; superHosts: string[] }>;
   onEvent?: (e: FilesEvent) => void;
   log?: (m: string) => void;
   maxBundleBytes?: number;
@@ -204,7 +206,21 @@ interface State {
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
+/** git itself says the history is broken (its "fatal" exit). Anything else (killed, out of time, out of memory or room, too many files open) says nothing about the history: it is tried again. */
+const saysBroken = (r: { code: number; err: string }): boolean => r.code === 128 && !/out of memory|cannot allocate|too many open files|no space left|resource temporarily unavailable|unable to create thread/i.test(r.err);
 const isCant = (l: { why: string }): boolean => l.why === 'name' || l.why === 'capitals';
+/** The part of a set-aside path that clashes, and the spelling it clashes with (a file, or a folder on the way to it); null when only one spelling is left. */
+function capitalsPair(aside: string, names: readonly string[]): [string, string] | null {
+  const parts = aside.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const here = parts.slice(0, i).join('/'); const key = parts.slice(0, i).map(foldComponent).join('/');
+    for (const n of names) {
+      const other = n.split('/').slice(0, i);
+      if (other.length === i && other.join('/') !== here && other.map(foldComponent).join('/') === key) return [here, other.join('/')];
+    }
+  }
+  return null;
+}
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
 /** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS). */
@@ -1046,7 +1062,8 @@ export class MeshProject {
     return Object.entries(this.state.held ?? {}).filter(([p, h]) => h.why === 'arriving' && notes.get(p)?.oid === oid).map(([p]) => p);
   }
   private async saveHeld(held: Held): Promise<void> {
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => !this.state.held?.[l.path]), held);
+    // (only what came from the old held list is replaced: a skipped shortcut that is also held stays said as a shortcut)
+    await this.saveLeft((this.state.leftOut ?? []).filter((l) => this.state.held?.[l.path]?.why !== l.why), held);
   }
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
@@ -1141,9 +1158,7 @@ export class MeshProject {
   private async noteCant(head: string, names: string[]): Promise<void> {
     const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
     this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
-    // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
-    const held = this.state.held ?? {};
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
+    await this.saveHeld(this.state.held ?? {});
     await this.noteNames(names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
@@ -1156,6 +1171,16 @@ export class MeshProject {
     for (const p of this.o.peers()) if (this.state.peerCannot?.[p]?.length && (!this.o.peerHas || await this.o.peerHas(p))) theirs.push(...this.state.peerCannot[p]);
     const holder = (path_: string): string | undefined => this.o.peers().find((p) => this.state.peerHeads[p] && !(this.state.peerCannot?.[p] ?? []).some((c) => c.path === path_))?.slice(0, 8);
     for (const c of this.cantHave) if (c.why === 'name') want.set(c.path, { device: holder(c.path) });
+    // two names that differ only in capitals: said on every device, with both names, and nothing is renamed
+    const both = new Map<string, string>();
+    for (const c of [...this.cantHave, ...theirs.filter((t) => has.has(t.path) && !this.neverHere(t.path))]) {
+      if (c.why !== 'capitals') continue;
+      // WHY skip: a folder pair sets aside every file under it, and each look-up reads every name (seconds on the main process)
+      if ([...both.keys()].some((k) => c.path === k || c.path.startsWith(`${k}/`))) continue;
+      const pair = capitalsPair(c.path, names); if (pair) both.set(pair[0], pair[1]);
+    }
+    for (const a of [...this.attention.values()]) if (a.reason === 'capitals-name' && a.path && both.get(a.path) !== a.to) this.clearAttention('capitals-name', a.path);
+    for (const [p, to] of both) this.noteAttention('capitals-name', p, undefined, to);
     // no suggestion is a name already there, or one suggested to another
     const taken = [...names];
     for (const c of theirs) {
@@ -2304,7 +2329,8 @@ export class MeshProject {
       link: this.o.link, group: this.o.group, projectId: this.o.projectId, git: this.sgit, selfId: this.o.selfId,
       outDir: async () => { await this.rootStill(); await this.gone(() => ensureDirOne(this.outDir)); return this.outDir; },
       isAnc: (a, b) => this.hist.isAnc(a, b), has: (id) => this.hist.has(id),
-      get: () => this.state.kept, set: async (k) => { this.state.kept = k; await this.saveState(); },
+      // WHY looked at again: a change that is now stored turns "Waiting" into "Synced", and no round may follow to say so
+      get: () => this.state.kept, set: async (k) => { this.state.kept = k; await this.saveState(); if (k) void this.noteBehind(k.head).catch((cause) => reportFailure({ what: 'see who still lacks a stored change', cause, where: 'mesh.files', scope: this.o.projectId })); },
       serial: (fn) => this.serial(fn), tip: async (head) => this.tipFrame(head, await this.hist.count(head), true),
       now: () => this.now(), log: (m) => this.log(m), run: this.o.run,
     }));
@@ -2325,23 +2351,39 @@ export class MeshProject {
     }
     return out;
   }
-  /** The devices whose stated version is not this one's: connected ones either way, off ones only when they have something newer. While there are any, the project is not "Synced". */
+  /** What this device's folder has that is not syncing, for the project's box. */
+  get notSyncing(): LeftOut[] { return this.state.leftOut ?? []; }
+  /** Devices that are off and lack our newest change while it is held for them: the project reads "Synced" and its box names them. */
+  missingIt: string[] = [];
+  private async heldFor(peer: string, theirs: string, head: string): Promise<boolean> {
+    const h = await this.o.holding?.();
+    if (!h) return false;
+    const has = (d: string): boolean => (this.state.peerHeads[d] === head || this.tookIn.get(d) === head) && !this.lackingPeers.has(d) && !this.state.peerCannot?.[d]?.length;
+    if (h.superHosts.includes(this.o.selfId) || h.superHosts.some((d) => d !== peer && !!this.o.online?.(d) && has(d))) return true;
+    const kept = this.state.kept;
+    if (!h.server || kept?.head !== head || this.now() - kept.at >= KEPT_FOR_MS || kept.base === null || !(await this.hist.isAnc(kept.base, theirs))) return false;
+    // WHY the large files: only the note of one is stored, so a large file that device lacks is still only on the devices
+    const before = await this.large.notesOf(theirs);
+    for (const [rel, n] of await this.large.notesOf(head)) if (before.get(rel)?.oid !== n.oid) return false;
+    return true;
+  }
+  /** The devices this project is not yet in step with: connected ones whose version differs, off ones when they have something newer or lack a change nothing holds for them. While there are any, the project is not "Synced". */
   behind: string[] = [];
   behindOff(): string | undefined { return this.behind.find((p) => !!this.o.online && !this.o.online(p)); }
   private async noteBehind(head: string | null): Promise<void> {
     if (head && Object.values(this.state.peerCannot ?? {}).some((l) => l.length)) await this.noteNames([...(await this.entriesOf(head)).keys()]);
-    const now: string[] = [];
+    const now: string[] = []; const missing: string[] = [];
     for (const p of this.o.peers()) {
       // WHY its own statement of OUR version comes first: a late "got it" for an earlier one can be noted after it (messages have two routes), and would read "Waiting" for good with every file the same
       const said = this.state.peerHeads[p]; const tip = said === head ? said : this.tookIn.get(p) ?? said;
       const lacks = this.lackingPeers.has(p) || !!this.state.peerCannot?.[p]?.length;
       if (!head || !tip || /^0+$/.test(tip) || (tip === head && !lacks) || this.state.diverged?.[p] || this.state.refused[tip]) continue;
-      if (!lacks && this.o.online && !this.o.online(p) && (await this.hist.has(tip))) continue;
+      const older = !lacks && !!this.o.online && !this.o.online(p) && (await this.hist.has(tip));
       // one that no longer keeps the project is not waited for
       if (this.o.peerHas && !(await this.o.peerHas(p))) continue;
-      now.push(p);
+      (older && (await this.heldFor(p, tip, head)) ? missing : now).push(p);
     }
-    if (now.join() !== this.behind.join()) { this.behind = now; this.o.onAttention?.(); }
+    if (now.join() !== this.behind.join() || missing.join() !== this.missingIt.join()) { this.behind = now; this.missingIt = missing; this.o.onAttention?.(); }
   }
   private async noteNewer(): Promise<void> {
     const now = (await this.newerElsewhere()).map((p) => p.slice(0, 8));
@@ -2651,18 +2693,19 @@ export class MeshProject {
 
   /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
   private async historyReadable(at = 'refs/heads/main'): Promise<'readable' | 'broken' | 'unknown'> {
-    const h = (await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true })).out.trim();
-    if (!SHA.test(h)) return 'broken';
+    const named = await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true });
+    const h = named.out.trim();
+    if (!SHA.test(h)) return named.code === 0 || named.code === 1 || saysBroken(named) ? 'broken' : 'unknown';
     // WHY a time limit, and "unknown" when it runs out (review): this runs inside the project's queue and reads every object of a possibly big history. A check that did not finish proves nothing either way: it neither says "readable, so safe to wait" nor "broken, so replace it"; the caller waits and says so.
     const r = await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true, timeoutMs: 20_000 });
-    return r.code === 0 ? 'readable' : r.code === 124 ? 'unknown' : 'broken';
+    return r.code === 0 ? 'readable' : saysBroken(r) ? 'broken' : 'unknown';
   }
   /** Reads the contents of everything `commit` reaches. Slow on a big history: only for a repair that is already under way. */
   private async readsWhole(commit: string): Promise<'readable' | 'broken' | 'unknown'> {
     const until = Date.now() + WHOLE_READ_MS;
     const run = async (args: string[], input?: string): Promise<{ out: string; bad: 'broken' | 'unknown' | null }> => {
       const r = await this.sgit.run(args, { ok: true, input, timeoutMs: Math.max(1, until - Date.now()) });
-      return { out: r.out, bad: r.code === 124 ? 'unknown' : r.code !== 0 || /^(error|fatal):/m.test(r.err) ? 'broken' : null };
+      return { out: r.out, bad: saysBroken(r) || (r.code === 0 && /^(error|fatal):/m.test(r.err)) ? 'broken' : r.code !== 0 ? 'unknown' : null };
     };
     const listed = await run(['rev-list', '--objects', '--no-object-names', commit]);
     if (listed.bad) return listed.bad;
@@ -2684,13 +2727,15 @@ export class MeshProject {
   /** Set once this run has repaired (or tried to): damage that comes back is something a repair does not fix, and it is left for the person to hear about. */
   private repairSpent = false;
   private repairing: Promise<boolean> | null = null;
+  /** This object was let go of (sync stopped or restarted): a round it still has running changes nothing about the history. */
+  retired = false;
   /** A round or a start failed. If the history itself is damaged, repair it and answer true (try again). The person's files are never touched: everything repaired is inside `.youcoded`. */
   private repairIfDamaged(cause: unknown): Promise<boolean> {
     // WHY shared: a watcher round and a message's round can fail together; the second waits for the one repair
     if (this.repairing) return this.repairing;
     const code = (cause as { syncErrorCode?: string } | null)?.syncErrorCode;
     // WHY excluded: a folder that is gone is not damage, a phone without git cannot look, and a history holding settings this app did not write is refused on purpose (never "repaired" into use)
-    if (this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
+    if (this.retired || this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
     this.repairing = (async () => {
       try {
         if (!(await this.damaged(cause))) return false;
@@ -2711,15 +2756,17 @@ export class MeshProject {
   }
   private async damaged(cause: unknown): Promise<boolean> {
     if (await inspectSyncRepo(this.histDir, this.root)) return false;
+    // WHY gone is not damaged: Stop moves a history aside while a round is still running, and a new one built here would hide from "same project?" what was removed
+    if (this.retired || !(await this.lstatOrNull(this.histDir))) return false;
     if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
-    if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
+    if (saysBroken(await this.sgit.run(['rev-parse', '--git-dir'], { ok: true }))) return true;
     // (an index left empty or garbled, also in a history that has not saved anything yet: every round stops on it)
-    if ((await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true })).code === 128) return true;
+    if (saysBroken(await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true }))) return true;
     const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
     // WHY the file is looked for: a project that never saved anything has no branch either, and that is not damage
-    if (head.code !== 0) return head.code !== 124 && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
+    if (head.code !== 0) return (head.code === 1 || saysBroken(head)) && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
     if ((await this.historyReadable()) === 'broken') return true;
-    if ((await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true })).code === 128) return true;
+    if (saysBroken(await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true }))) return true;
     // WHY once, and only after git itself failed: reading every file's contents is slow, and a round can keep failing for other reasons
     if (!(cause instanceof CarrierGitError) || cause.code === 124 || this.readChecked) return false;
     this.readChecked = true;

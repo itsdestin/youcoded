@@ -12,6 +12,8 @@ import { reportFailure } from '../../report-failure';
 
 /** The largest change that is stored; past it (and for a first copy) the files go only while both devices are on. */
 export const KEEP_MAX_BYTES = 25 * 1024 * 1024;
+/** How long a stored change is counted on: the server lets stored project files go 30 days after the last one. Older, it is stored again. */
+export const KEPT_FOR_MS = 29 * 24 * 60 * 60_000;
 /** How long after storing before the next change is stored: 2 minutes, plus half a minute for every MB the last one was (a big one is not sent up again at every save). */
 export const keepGapMs = (bytes: number): number => 120_000 + (bytes / (1024 * 1024)) * 30_000;
 /** A project without a change for this long is stored at once: the wait above holds only while changes keep coming (a lid may be shut next).
@@ -66,7 +68,8 @@ export class Keeping {
     if (this.seen?.head !== head) this.seen = { head, at: p.now() };
     // (a store on its way carries an older version: this one is looked at again)
     if (this.busy) { this.unstored = away.length > 0; return; }
-    const kept = p.get();
+    const old = p.get();
+    const kept = old && p.now() - old.at < KEPT_FOR_MS ? old : undefined;
     if (kept && holders.length && (await this.all(holders, async (at) => (await p.has(at)) && p.isAnc(kept.head, at)))) {
       // every device has it: nothing is left waiting
       try { await dropKept.call(p.link, p.group, ALL); await p.set(undefined); }

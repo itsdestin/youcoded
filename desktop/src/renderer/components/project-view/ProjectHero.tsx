@@ -52,6 +52,10 @@ interface HeroSync {
   errorMessage: string | null;
   /** The device this project is waiting for; '' when nothing may be said about it. */
   waitingFor?: string | null;
+  /** Who does not have the latest yet, as a sentence for the "Synced" box. */
+  stillMissing?: string | null;
+  /** What is not syncing, one line each, for the top of the box. */
+  notSynced?: string[];
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
   // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
@@ -271,7 +275,7 @@ export function ProjectHero({
     : sync.dot.home ? { short: ONLY_HERE, tone: 'text-fg-2', box: null }
     : sync.dot.color === 'green'
       // The dot carries the colour; the words stay text colour.
-      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop } }
+      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop, detail: sync.stillMissing ?? null } }
     : sync.dot.color === 'red'
       ? {
           short: 'Sync problem', tone: 'text-fg-2',
@@ -593,11 +597,11 @@ export function ProjectHero({
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
-          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length ? 'w-max' : 'w-80'}`}
+          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length && !sync?.notSynced?.length && !sync?.stillMissing ? 'w-max' : 'w-80'}`}
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
           {notices.map((line) => <p key={line} className="text-xs text-fg-2 leading-relaxed mb-2">{line}</p>)}
-          <SyncBox state={syncPill.box} />
+          <SyncBox state={syncPill.box} notSynced={sync?.notSynced} />
         </OverlayPanel>,
         document.body,
       )}
