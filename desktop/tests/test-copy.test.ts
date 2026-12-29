@@ -66,6 +66,10 @@ describe('the test copy', () => {
     expect(plan.set.Path.split(';')[0]).toBe('C:\\Windows');
   });
 
+  it('finds the tools the normal app installed for this user', () => {
+    for (const tool of ['\\.local\\bin', '\\.youcoded\\git\\cmd', '\\.youcoded\\node']) expect(plan.set.Path).toContain(tool);
+  });
+
   it('is known by its packaged marker or name, and nothing else', () => {
     expect(isTestCopyPackage({ name: 'youcoded' })).toBe(false);
     expect(isTestCopyPackage({ name: TEST_COPY_NAME })).toBe(true);

@@ -83,7 +83,7 @@ export function testCopyPlan({ realHome, appData, platform, env, exists }: TestC
   // Programs already on this computer are run from where they are (the private home hides their folders);
   // appended, so nothing outranks what the computer's own PATH finds.
   const tools = platform === 'win32'
-    ? [p.join(realHome, '.local', 'bin'), p.join(realHome, '.youcoded', 'git', 'cmd')]
+    ? [p.join(realHome, '.local', 'bin'), p.join(realHome, '.youcoded', 'git', 'cmd'), p.join(realHome, '.youcoded', 'node')]
     : [p.join(realHome, '.local', 'bin'), ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])];
   const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
   set[pathKey] = [env[pathKey] ?? '', ...tools.filter(exists)].filter(Boolean).join(p.delimiter);
