@@ -56,3 +56,4 @@ foreach ($t in 'node', 'git', 'claude') { if ($without[$t] -eq 'installed') { th
 $with = Start-Copy 'normal-app-tools' $true
 foreach ($t in 'node', 'git', 'claude') { if ($with[$t] -ne 'installed') { throw "the test copy does not find $t in the normal app's folder" } }
 Write-Host 'The test copy finds Node, Git and Claude Code where the normal app puts them.'
+exit 0
