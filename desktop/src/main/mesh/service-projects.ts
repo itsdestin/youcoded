@@ -973,7 +973,8 @@ export class MeshProjects {
       if (this.heldAt(at)) await this.unshareFolder(at);
       await ids.move(id, folder);
       // WHY here, where every way of recognising a moved folder comes through: left on the list, the old place stays as a second project with its folder missing. Only for a folder that carries the mark.
-      if ((await readMeshMarkerId(folder)) === id) {
+      // (kept: a different folder now standing at the old place is the person's own, and a drive merely unplugged takes the parent along)
+      if (!(await projectFolderIsHere(at)) && (await projectFolderIsHere(path.dirname(at))) && (await readMeshMarkerId(folder)) === id) {
         const nickname = this.mesh.o.projectNickname?.get(at);
         this.mesh.o.unlistProject?.(at);
         if (nickname && nickname !== path.basename(at)) this.mesh.o.projectNickname?.set(folder, nickname);
