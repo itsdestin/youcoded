@@ -203,6 +203,13 @@ export class MeshProjects {
       else this.startFilesNow(link);
     }
   }
+  // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
+  private async stoppedByName(folder: string): Promise<boolean> {
+    const [name, parent, root] = folder.split(/[\\/]/).filter(Boolean).reverse();
+    if (parent !== 'Projects' || root !== 'YouCoded') return false;
+    const s = await this.mesh.settingsOf(projectKey(name));
+    return liveStops(s).length > 0 || s.removed === true;
+  }
   /** The other devices' projects by name, on a device that cannot hold their files: asking for names needs no git, and an empty Projects page would read as the projects being lost. */
   private startNamesOnly(link: Link): void {
     const selfHex = toHex(this.mesh.id.deviceId);
@@ -212,7 +219,7 @@ export class MeshProjects {
       members: () => this.mesh.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
       online: () => this.mesh.devicesOnline(),
       list: (h) => client.list(h),
-      goneFrom: async () => null, size: async () => null, hidden: async () => false,
+      goneFrom: async () => null, size: async () => null, hidden: (p) => this.stoppedByName(p.folder),
     }, () => this.mesh.now());
   }
   /** What a summary says about the project a folder of this device is in (nothing when it is in none). */
@@ -436,11 +443,7 @@ export class MeshProjects {
         const stop = await this.readStop(p.id);
         // WHY the mark is looked for: a stopped folder the person has since deleted is not on this device, and must be listed again once the project is on again
         if ((stop && !stop.removed && (await readMeshMarkerId(stop.folder ?? '')) === p.id) || (await onThisDevice(p.id)) || (await this.stoppedById(p.id))) return true;
-        // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
-        const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
-        if (parent !== 'Projects' || root !== 'YouCoded') return false;
-        const s = await this.mesh.settingsOf(projectKey(name));
-        return liveStops(s).length > 0 || s.removed === true;
+        return this.stoppedByName(p.folder);
       },
     }, () => this.mesh.now());
     if (home) this.#superProjects = new SuperHostProjects({
