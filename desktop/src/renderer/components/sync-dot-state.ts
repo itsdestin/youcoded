@@ -15,6 +15,8 @@ export interface SyncStatusData {
   failing?: Array<{ folder: string; why: string }>;
   /** Projects waiting for a device that is off. Older hosts don't send it. */
   waiting?: Array<{ folder: string; device: string }>;
+  /** In step, except devices that are off and get the latest (held for them) when they are back. */
+  stillMissing?: Array<{ folder: string; devices: string[] }>;
   // `displayName`/`state` come from the cross-device project registry. `remote` null = no repo yet for this device;
   // `lastSyncAt` = last completed real sync (null = never). Optional for payloads from an older host.
   spaces: Array<{
@@ -62,6 +64,11 @@ export const waitingOn = (folderPath: string, status: SyncStatusData | null): st
 };
 
 /** The sentence inside a waiting project's box; '' when there is none to give. */
+/** The line in a "Synced" project's box naming who does not have the latest yet; null when everyone does. */
+export const stillMissingSentence = (folderPath: string, status: SyncStatusData | null): string | null => {
+  const devices = status?.stillMissing?.find((m) => norm(m.folder) === norm(folderPath))?.devices;
+  return devices?.length ? copyWords.stillMissing(devices) : null;
+};
 export const waitingSentence = (device: string): string => device ? copyWords.waitingDetail(device) : reachNow() === 'offline' ? watchWords.offlineHere : '';
 
 export const failingSave = (folderPath: string, status: SyncStatusData | null) => status?.failing?.find((f) => norm(f.folder) === norm(folderPath)) ?? null;

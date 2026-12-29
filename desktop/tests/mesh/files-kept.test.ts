@@ -116,6 +116,9 @@ describe('a change reaches a device that was asleep', () => {
     const start = await t.P.A.head();
     t.write('A', 'a.txt', 'first\n');
     await storedBy(t, 'A', async () => (await t.P.A.head()) !== start && t.stored() === 2, 'first stored');
+    // held for the one that is off: the project reads "Synced" and its box names that device
+    await vi.waitFor(() => expect(t.D.A.svc.stillMissingProjects()).toEqual([{ folder: expect.any(String), devices: ['B'] }]), { timeout: 60_000, interval: 200 });
+    expect(t.D.A.svc.waitingProjects()).toEqual([]);
     const first = await t.P.A.head();
     t.write('A', 'a.txt', 'second\n');
     await storedBy(t, 'A', async () => (await t.P.A.head()) !== first && t.stored() === 3, 'only a note so far');
@@ -146,6 +149,9 @@ describe('a change reaches a device that was asleep', () => {
     for (let i = 0; i < Math.ceil(KEEP_MAX_BYTES / each) + 1; i++) t.write('A', `big${i}.bin`, randomBytes(each));
     await storedBy(t, 'A', () => t.stored() === 1, 'the note alone');
     expect(t.D.A.svc.quitPort().filesLeft!(), 'quitting now would leave the files behind').toBe(true);
+    // the change is on this device only: "Waiting"
+    await vi.waitFor(() => expect(t.D.A.svc.waitingProjects()).toHaveLength(1), { timeout: 60_000, interval: 200 });
+    expect(t.D.A.svc.stillMissingProjects()).toEqual([]);
     t.sleep('A'); t.wake('B');
     await W.until(async () => { await t.round('B'); return (await t.P.B.newerElsewhere()).length === 1; }, 'the desktop knows something newer exists', 120_000);
     expect(t.read('B', 'big0.bin')).toBeNull();
