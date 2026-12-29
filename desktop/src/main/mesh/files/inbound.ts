@@ -222,8 +222,6 @@ export interface Scan {
   dropped: string[];
   /** Paths this device cannot write under their names (Windows); kept in history like `dropped`, listed apart so a screen can say which. */
   unwritable: string[];
-  /** Of `unwritable`: names another entry already takes on a file system that folds names. */
-  aside: string[];
 }
 
 export interface ScanOptions {
@@ -236,8 +234,39 @@ export interface ScanOptions {
   keepOut?: (p: string) => boolean;
   /** Object ids of the "*.key" files that are Keynote presentations (project.ts keynoteBlobs). Without it every "*.key" is secret. */
   keynoteBlobs?: ReadonlySet<string>;
-  /** Names this device set aside before: of two names it takes for one, the other is written (project.ts keepOneName). */
-  setAside?: ReadonlySet<string>;
+}
+
+/**
+ * New names for the paths a file system that folds names would take for another ("Notes.md"/"notes.md", "Docs/"/"docs/", a file beside a folder).
+ * WHY from the list alone, in its own order: every computer must choose the same names, so no device name, date or "what is already here".
+ */
+export function caseRenames(paths: readonly string[]): Map<string, string> {
+  const fold = foldComponent;
+  // every name in use, per folder, so a new name never takes one that exists further down the list
+  const used = new Map<string, Set<string>>();
+  for (const p of paths) { const c = p.split('/'); c.forEach((n, i) => { const dir = c.slice(0, i).join('/'); (used.get(dir) ?? used.set(dir, new Set()).get(dir)!).add(fold(n)); }); }
+  const taken = new Map<string, { name: string; folder: boolean }>(); const given = new Map<string, string>(); const out = new Map<string, string>();
+  for (const p of paths) {
+    const c = p.split('/'); let from = ''; let to = '';
+    c.forEach((n, i) => {
+      const folder = i < c.length - 1; const own = `${from}/${n}/${folder}`;
+      let name = given.get(own);
+      if (name === undefined) {
+        const at = taken.get(`${to}/${fold(n)}`);
+        name = !at || (at.name === n && at.folder === folder) ? n : '';
+        if (!name) {
+          const dot = folder ? -1 : n.lastIndexOf('.'); const stem = dot > 0 ? n.slice(0, dot) : n; const ext = dot > 0 ? n.slice(dot) : '';
+          const inUse = used.get(from) ?? used.set(from, new Set()).get(from)!;
+          for (let k = 2; !name; k++) { const next = `${stem} ${k}${ext}`; if (!inUse.has(fold(next)) && !taken.has(`${to}/${fold(next)}`)) name = next; }
+          inUse.add(fold(name));
+        }
+        given.set(own, name); taken.set(`${to}/${fold(name)}`, { name, folder });
+      }
+      from = from ? `${from}/${n}` : n; to = to ? `${to}/${name}` : name;
+    });
+    if (to !== p) out.set(p, to);
+  }
+  return out;
 }
 
 /** Check a whole candidate tree. `issues` non-empty means the tip is refused (nothing from it is merged or written). */
@@ -245,17 +274,13 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
   const max = o.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
   const folds = o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin');
   const windows = o.windowsNames ?? process.platform === 'win32';
-  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = []; const aside: string[] = [];
-  // the name set aside is never written here (it stays in the history, so devices that tell the two apart keep both); everything else syncs
-  const setAside = (p: string): void => { aside.push(p); unwritable.push(p); };
+  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = [];
   if (entries.length > MAX_TREE_ENTRIES) issues.push({ code: 'too-many', path: '', detail: `${entries.length} entries` });
   const seen = new Map<string, string>();
   const seenDirs = new Map<string, string>();
-  // WHY the ones already set aside go last: the name a device has keeps being the one it has
-  const ordered = o.setAside?.size ? [...entries].sort((a, b) => Number(o.setAside!.has(a.path)) - Number(o.setAside!.has(b.path))) : entries;
   // the presentations this tree holds: a file by what is in it, a folder by what it holds at its top
   const keynotes = o.keynoteBlobs && new Set(entries.flatMap((e) => keyNamed(e.path).filter((k) => (k === e.path ? o.keynoteBlobs!.has(e.oid) : KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0])))));
-  for (const e of ordered) {
+  for (const e of entries) {
     const bad = unsafeNameReason(e.path);
     if (bad) { issues.push({ code: 'unsafe-name', path: e.path, detail: bad }); continue; }
     if (e.mode === '120000' || e.mode === '160000' || e.type === 'commit') { issues.push({ code: 'link', path: e.path, detail: e.mode === '120000' ? 'symbolic link' : 'submodule' }); continue; }
@@ -270,14 +295,15 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
       const key = e.path.split('/').map(foldComponent).join('/');
       const parts = key.split('/');
       const prior = seen.get(key);
-      if (prior !== undefined && prior !== e.path) { setAside(e.path); continue; }
+      // of two names taken for one only the first is ever written (they are renamed apart before an update is applied: caseRenames)
+      if (prior !== undefined && prior !== e.path) { unwritable.push(e.path); continue; }
       // a file "a" and a folder "A/b" collide too
       const dirs = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'));
-      if (dirs.some((dir) => seen.has(dir)) || (seenDirs.get(key) ?? e.path) !== e.path) { setAside(e.path); continue; }
+      if (dirs.some((dir) => seen.has(dir)) || (seenDirs.get(key) ?? e.path) !== e.path) { unwritable.push(e.path); continue; }
       seen.set(key, e.path);
       for (const dir of dirs) if (!seenDirs.has(dir)) seenDirs.set(dir, e.path);
     }
     if (neverSyncRule(e.path, keynotes) || o.keepOut?.(e.path)) dropped.push(e.path);
   }
-  return { issues, dropped, unwritable, aside };
+  return { issues, dropped, unwritable };
 }

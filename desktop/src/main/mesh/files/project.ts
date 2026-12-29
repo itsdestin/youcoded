@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, caseRenames, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -197,13 +197,10 @@ interface State {
   took?: string[];
   /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
   toTrash?: Record<string, string>;
-  /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
-  aside?: string[];
-  asideWas?: string[];
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
-const isCant = (l: { why: string }): boolean => l.why === 'name' || l.why === 'capitals';
+const isCant = (l: { why: string }): boolean => l.why === 'name';
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
 /** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS). */
@@ -483,13 +480,6 @@ export class MeshProject {
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
     this.loaded = true;
     this.stopped = await treeWhenStopped(this.root);
-    // WHY: with the state lost, which of two names differing only in capitals was left out is still marked in git's index. Choosing afresh could pick the other and write neither
-    if (!b) {
-      const listed = (await this.sgit.run(['ls-files', '-t', '-z'], { workTree: this.root, ok: true })).out.split('\0').filter(Boolean);
-      const spelt = new Map<string, number>(); for (const l of listed) spelt.set(l.slice(2).toLowerCase(), (spelt.get(l.slice(2).toLowerCase()) ?? 0) + 1);
-      const aside = listed.filter((l) => l.startsWith('S ') && spelt.get(l.slice(2).toLowerCase())! > 1).map((l) => l.slice(2));
-      if (aside.length) this.state.aside = aside;
-    }
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
     for (const sender of Object.keys(this.state.diverged)) this.noteAttention('diverged', undefined, sender.slice(0, 8));
@@ -522,6 +512,8 @@ export class MeshProject {
     await this.guardRoot(before);
     await this.o.notes?.().catch((e) => this.log(`Claude's notes about this project were left as they are (${(e as Error).message.slice(0, 80)})`));
     await this.observeHere(before);
+    // (a history taken over without an update, as when sync is set up again, can hold a pair)
+    if (before && (await this.unpaired(before)) !== before) { await this.apply(before, before); return this.snapshot(); }
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldPaths = new Set();
@@ -1136,8 +1128,8 @@ export class MeshProject {
   /** What this device can never have, by its own reading of the current version; kept in the left-out list (saveLeft) and said to the others with every tip. */
   private cant: LeftOut[] | null = null;
   private async noteCant(head: string, names: string[]): Promise<void> {
-    const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
-    this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
+    // (of the unwritable ones, only names Windows refuses: the second of a capitals pair is being renamed)
+    this.cant = (await this.ownScanOf(head)).unwritable.filter(windowsCannotWrite).map((p) => ({ path: p, why: 'name' as const }));
     // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
     const held = this.state.held ?? {};
     await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
@@ -1317,10 +1309,10 @@ export class MeshProject {
   private async scanOf(commit: string, received = false): Promise<Scan> {
     // (-t: folders are listed too, so ones that hold nothing count towards the cut)
     const r = await this.sgit.run(['ls-tree', '-r', '-t', '-l', '-z', commit], received ? { maxStdout: MAX_LISTING_BYTES, ok: true } : {});
-    if (r.tooBig) return { issues: [{ code: 'too-many', path: '', detail: 'more entries than any project holds' }], dropped: [], unwritable: [], aside: [] };
+    if (r.tooBig) return { issues: [{ code: 'too-many', path: '', detail: 'more entries than any project holds' }], dropped: [], unwritable: [] };
     if (r.code !== 0) throw new CarrierGitError(['ls-tree'], r.code, r.err);
     const entries = parseLsTree(r.out).filter((e) => e.type !== 'tree');
-    return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries) });
+    return scanTree(entries, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(entries) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
     await this.loadState();   // WHY: which of two same names is set aside is remembered there
@@ -1349,9 +1341,7 @@ export class MeshProject {
     // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
-    // (a name set aside until now and no longer so is written like a copy that stopped being a duplicate)
-    const backAgain = (this.state.asideWas ?? []).filter((p) => !(this.state.aside ?? []).includes(p));
-    for (const p of [...hiddenPrev, ...backAgain]) {
+    for (const p of hiddenPrev) {
       if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)).catch(() => null /* benign: put looks again */))) {
         const done = await this.put(p, (await this.hist.treeEntries(cur)).get(p)!, '', false, []);
@@ -1363,7 +1353,7 @@ export class MeshProject {
     const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable, ...notes.keys()])].filter((p) => curEntries.has(p));
     // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
     if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
-    const unmark = [...hiddenPrev, ...backAgain, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
+    const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
     if (unmark.length) await this.sgit.run(['update-index', '--no-skip-worktree', '-z', '--stdin'], { input: unmark.join('\0') + '\0' });
   }
 
@@ -1443,7 +1433,9 @@ export class MeshProject {
   private journalFile(): string { return path.join(this.meshDir, 'journal.json'); }
 
   /** Move this device's history and folder from `from` to `to`. Nothing is overwritten without being kept; a crash is finished by recover(). */
-  private async apply(from: string | null, to: string): Promise<string[]> {
+  private async apply(from: string | null, head: string): Promise<string[]> {
+    // WHY before anything is written: the two names are one file here, so writing both would put one over the other
+    const to = await this.unpaired(head);
     // the final tree is checked once more: it is made of our own tree and scanned tips, so a problem here is OURS (for example a link in this
     // project) and must be said, not written around
     const scan = await this.ownScanOf(to);
@@ -1451,27 +1443,17 @@ export class MeshProject {
       this.emit({ type: 'blocked', project: this.o.projectId, why: `the combined project holds files this app will not write (${scan.issues[0].detail}: ${scan.issues[0].path})` });
       throw new Error('blocked: unsafe entries in the combined project');
     }
-    await this.keepOneName(from, to);
     await this.rootOurs(); await this.gone(() => writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })), 0o600, true));   // the full look once per apply
     this.o.crash?.('apply:after-journal');
     return this.finishApply(from, to);
   }
 
-  /**
-   * Choose, of names this device takes for one ("report.txt" and "Report.txt"), which is written: the one it already has, and then the
-   * same one for as long as both exist. Saved before the folder is touched, so a finished-after-a-crash apply chooses the same.
-   */
-  private async keepOneName(from: string | null, to: string): Promise<void> {
-    const list = async (c: string): Promise<TreeEntry[]> => parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', c])).out);
-    const was = this.state.aside ?? [];
-    // (what is in `from` and was not set aside is what the folder holds: it is preferred over anything that only now arrives)
-    const had = new Set(from ? (await list(from)).map((e) => e.path) : []);
-    for (const p of was) had.delete(p);
-    const next = await list(to);
-    const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
-    const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
-    this.state.asideWas = was; this.state.aside = aside;
-    if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
+  /** `commit`, or the commit that gives one of each pair of names this computer takes for one a new name, for every device. */
+  private async unpaired(commit: string): Promise<string> {
+    if (!(this.o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin'))) return commit;
+    const files = [...(await this.hist.treeEntries(commit))].filter(([p, e]) => e.mode.startsWith('100') && !this.neverHere(p)).map(([p]) => p);
+    const names = caseRenames(files);
+    return names.size ? this.hist.renamed(commit, names) : commit;
   }
 
   // (a large file's note costs nothing here: the file comes later, and is checked against the room then)
@@ -1511,8 +1493,8 @@ export class MeshProject {
     const copies: string[] = []; const keptLocal: string[] = [];
     const toTrash = { ...this.state.toTrash };
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
-    // WHY: on such a file system the path of a set-aside name reaches the file of the kept one, which its deletion must not take
-    const notMine = new Set(this.state.asideWas);
+    // WHY: a name never written here because another takes its place reaches that other file, which its deletion must not take
+    const notMine = new Set(from ? (await this.ownScanOf(from)).unwritable : []);
     for (const c of changes) {
       if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path)) continue;
       const was = held[c.path]?.base || c.base;
@@ -1977,7 +1959,7 @@ export class MeshProject {
   }
   /** What `commit` holds that this device does not keep as a file of that name: never written, waiting to be written, or waiting to go. */
   private async notHere(commit: string): Promise<Set<string>> {
-    return new Set([...await this.notOnDisk(commit), ...Object.keys(this.state.held ?? {}), ...Object.keys(this.state.toTrash ?? {}), ...(this.state.aside ?? []), ...(this.state.asideWas ?? [])]);
+    return new Set([...await this.notOnDisk(commit), ...Object.keys(this.state.held ?? {}), ...Object.keys(this.state.toTrash ?? {})]);
   }
   /** Does this history still contain everything another device was seen to share with it? */
   private async holdsAgreed(head: string): Promise<boolean> {
