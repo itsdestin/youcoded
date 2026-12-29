@@ -3,6 +3,7 @@
 // under `.youcoded/`, which does not sync). A UUID cannot contain " (from ", so the
 // conflict-copy helpers apply directly. Records are mutable: per-file, fail-soft parse,
 // locked read-modify-write, and fold-on-read over the transport's conflict copies.
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -14,7 +15,19 @@ export const DEVICE_REGISTRY_SCHEMA = 1;
 /** This device's name in "Your devices", sync messages and conflict copies. On Android the
  *  backend's hostname is always "localhost", so the app passes YOUCODED_DEVICE_NAME. */
 export function selfDeviceName(): string {
-  return process.env.YOUCODED_DEVICE_NAME?.trim() || os.hostname();
+  // WHY the ending goes: a network adds ".local"/".lan"/".home" to a computer's name; it means nothing to a person
+  return process.env.YOUCODED_DEVICE_NAME?.trim() || macComputerName() || os.hostname().replace(/\.(local|lan|home)$/i, '');
+}
+
+let macName: string | undefined;
+/** The name in the Mac's own settings ("Sam's iMac"); its hostname is a mangled form of it. Empty elsewhere. */
+function macComputerName(): string {
+  if (process.platform !== 'darwin') return '';
+  if (macName === undefined) {
+    try { macName = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+    catch { macName = ''; /* benign: the hostname serves */ }
+  }
+  return macName;
 }
 
 /** A row still carrying this default was never named by a person and may be replaced. */
