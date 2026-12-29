@@ -21,7 +21,17 @@ function Line({ text, action, onClick }: { text: string; action: string; onClick
   );
 }
 
-export function SyncBox({ state }: { state: SyncBoxState }) {
+export function SyncBox({ state, notSynced }: { state: SyncBoxState; notSynced?: string[] }) {
+  if (!notSynced?.length) return <SyncBoxBody state={state} />;
+  return (
+    <div className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-1">{notSynced.map((line) => <li key={line} className="text-xs text-fg-2 break-words">{line}</li>)}</ul>
+      <SyncBoxBody state={state} />
+    </div>
+  );
+}
+
+function SyncBoxBody({ state }: { state: SyncBoxState }) {
   if (state.kind === 'off') return <Line text="Sync is turned off." action="Open Settings" onClick={state.onOpenSettings} />;
   if (state.kind === 'not-synced') return <Button variant="primary" size="sm" onClick={state.onTurnOn}>Enable sync</Button>;
   if (state.kind === 'stopped') return <Line text="Sync paused. Each device keeps its copy." action="Enable sync" onClick={state.onTurnOn} />;
