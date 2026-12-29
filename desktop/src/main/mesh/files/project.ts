@@ -2681,13 +2681,15 @@ export class MeshProject {
   /** Set once this run has repaired (or tried to): damage that comes back is something a repair does not fix, and it is left for the person to hear about. */
   private repairSpent = false;
   private repairing: Promise<boolean> | null = null;
+  /** This object was let go of (sync stopped or restarted): a round it still has running changes nothing about the history. */
+  retired = false;
   /** A round or a start failed. If the history itself is damaged, repair it and answer true (try again). The person's files are never touched: everything repaired is inside `.youcoded`. */
   private repairIfDamaged(cause: unknown): Promise<boolean> {
     // WHY shared: a watcher round and a message's round can fail together; the second waits for the one repair
     if (this.repairing) return this.repairing;
     const code = (cause as { syncErrorCode?: string } | null)?.syncErrorCode;
     // WHY excluded: a folder that is gone is not damage, a phone without git cannot look, and a history holding settings this app did not write is refused on purpose (never "repaired" into use)
-    if (this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
+    if (this.retired || this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
     this.repairing = (async () => {
       try {
         if (!(await this.damaged(cause))) return false;
@@ -2708,6 +2710,8 @@ export class MeshProject {
   }
   private async damaged(cause: unknown): Promise<boolean> {
     if (await inspectSyncRepo(this.histDir, this.root)) return false;
+    // WHY gone is not damaged: Stop moves a history aside while a round is still running, and a new one built here would hide from "same project?" what was removed
+    if (this.retired || !(await this.lstatOrNull(this.histDir))) return false;
     if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
     if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
     // (an index left empty or garbled, also in a history that has not saved anything yet: every round stops on it)
