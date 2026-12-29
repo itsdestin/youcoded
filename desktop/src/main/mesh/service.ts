@@ -403,6 +403,8 @@ export class MeshService {
   set onFailingSaves(v) { this.projectOwner.onFailingSaves = v; }
   failingProjects(...a: Parameters<MeshProjects['failingProjects']>) { return this.projectOwner.failingProjects(...a); }
   lookAtProjects(...a: Parameters<MeshProjects['lookAtProjects']>) { return this.projectOwner.lookAtProjects(...a); }
+  notSyncingProjects() { return this.projectOwner.notSyncingProjects(); }
+  stillMissingProjects() { return this.projectOwner.stillMissingProjects(); }
   waitingProjects(...a: Parameters<MeshProjects['waitingProjects']>) { return this.projectOwner.waitingProjects(...a); }
   retryProject(...a: Parameters<MeshProjects['retryProject']>) { return this.projectOwner.retryProject(...a); }
   isWatching(...a: Parameters<MeshProjects['isWatching']>) { return this.projectOwner.isWatching(...a); }
@@ -455,7 +457,8 @@ export class MeshService {
   directDial(...a: Parameters<MeshDevices['directDial']>) { return this.deviceOwner.directDial(...a); }
   directCut(...a: Parameters<MeshDevices['directCut']>) { return this.deviceOwner.directCut(...a); }
   cloudCaching(...a: Parameters<MeshDevices['cloudCaching']>) { return this.deviceOwner.cloudCaching(...a); }
-  setCloudCaching(...a: Parameters<MeshDevices['setCloudCaching']>) { return this.deviceOwner.setCloudCaching(...a); }
+  // WHY a round in every project: whether a change is held for a device that is off, so "Synced" or "Waiting", follows this switch
+  async setCloudCaching(...a: Parameters<MeshDevices['setCloudCaching']>) { const r = await this.deviceOwner.setCloudCaching(...a); this.projectOwner.nudgeProjectWatchers(); return r; }
   newerDevices(...a: Parameters<MeshDevices['newerDevices']>) { return this.deviceOwner.newerDevices(...a); }
   unusableDevices(...a: Parameters<MeshDevices['unusableDevices']>) { return this.deviceOwner.unusableDevices(...a); }
   selfName(...a: Parameters<MeshDevices['selfName']>) { return this.deviceOwner.selfName(...a); }
