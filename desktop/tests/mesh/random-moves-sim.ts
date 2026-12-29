@@ -385,7 +385,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     await drive(by, `the window of ${by} follows its move`, () => followMove({
       moveChat: async () => ({ ok: true as const, chatId: CHAT }), oldSessionId: old, gapMs: 1, tries: 3,
       openChat: async (c) => { const r = await new MeshDevicesUi(dev[by].svc).openChat(c); if (r.ok) opened = r.sessionId; return r; },
-      destroyOld: () => { why(`${by} old tab destroyed (opened ${opened === old ? 'the same' : opened})`); if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
+      destroyOld: () => { why(`${by} old tab destroyed (opened ${opened === old ? 'the same' : opened})`); if (opened === old) app[by].tab = null;
+        // the window ends the program it replaces: a copy left open from pairing has nobody else to end it (its chat named no computer, so nothing was handed over)
+        else if (extra.has(by) && held(by)) emptied(by); }, shown: () => false, onMoveFailed: () => undefined,
       onOpenFailed: () => undefined, onDone: () => undefined,
     }, { chatId: CHAT }));
   };
