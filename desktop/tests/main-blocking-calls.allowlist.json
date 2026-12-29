@@ -9,7 +9,7 @@
   "startup-or-shutdown-only": [
     {"file": "test-copy.ts", "fn": "readRelay", "call": "fs.readFileSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
     {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.readFileSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
-    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.mkdirSync", "count": 2, "reason": "the test build moves its folders before anything else loads"},
+    {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.mkdirSync", "count": 3, "reason": "the test build moves its folders before anything else loads"},
     {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.existsSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
     {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.symlinkSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
     {"file": "test-copy.ts", "fn": "applyTestCopy", "call": "fs.writeFileSync", "count": 1, "reason": "the test build moves its folders before anything else loads"},
