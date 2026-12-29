@@ -203,6 +203,8 @@ interface State {
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
+/** git itself says the history is broken (its "fatal" exit). Anything else (killed, out of time, out of memory or room, too many files open) says nothing about the history: it is tried again. */
+const saysBroken = (r: { code: number; err: string }): boolean => r.code === 128 && !/out of memory|cannot allocate|too many open files|no space left|resource temporarily unavailable|unable to create thread/i.test(r.err);
 const isCant = (l: { why: string }): boolean => l.why === 'name' || l.why === 'capitals';
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -1043,7 +1045,8 @@ export class MeshProject {
     return Object.entries(this.state.held ?? {}).filter(([p, h]) => h.why === 'arriving' && notes.get(p)?.oid === oid).map(([p]) => p);
   }
   private async saveHeld(held: Held): Promise<void> {
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => !this.state.held?.[l.path]), held);
+    // (only what came from the old held list is replaced: a skipped shortcut that is also held stays said as a shortcut)
+    await this.saveLeft((this.state.leftOut ?? []).filter((l) => this.state.held?.[l.path]?.why !== l.why), held);
   }
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
@@ -1138,9 +1141,7 @@ export class MeshProject {
   private async noteCant(head: string, names: string[]): Promise<void> {
     const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
     this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
-    // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
-    const held = this.state.held ?? {};
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
+    await this.saveHeld(this.state.held ?? {});
     await this.noteNames(names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
@@ -2648,18 +2649,19 @@ export class MeshProject {
 
   /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
   private async historyReadable(at = 'refs/heads/main'): Promise<'readable' | 'broken' | 'unknown'> {
-    const h = (await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true })).out.trim();
-    if (!SHA.test(h)) return 'broken';
+    const named = await this.sgit.run(['rev-parse', '-q', '--verify', at], { ok: true });
+    const h = named.out.trim();
+    if (!SHA.test(h)) return named.code === 0 || named.code === 1 || saysBroken(named) ? 'broken' : 'unknown';
     // WHY a time limit, and "unknown" when it runs out (review): this runs inside the project's queue and reads every object of a possibly big history. A check that did not finish proves nothing either way: it neither says "readable, so safe to wait" nor "broken, so replace it"; the caller waits and says so.
     const r = await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true, timeoutMs: 20_000 });
-    return r.code === 0 ? 'readable' : r.code === 124 ? 'unknown' : 'broken';
+    return r.code === 0 ? 'readable' : saysBroken(r) ? 'broken' : 'unknown';
   }
   /** Reads the contents of everything `commit` reaches. Slow on a big history: only for a repair that is already under way. */
   private async readsWhole(commit: string): Promise<'readable' | 'broken' | 'unknown'> {
     const until = Date.now() + WHOLE_READ_MS;
     const run = async (args: string[], input?: string): Promise<{ out: string; bad: 'broken' | 'unknown' | null }> => {
       const r = await this.sgit.run(args, { ok: true, input, timeoutMs: Math.max(1, until - Date.now()) });
-      return { out: r.out, bad: r.code === 124 ? 'unknown' : r.code !== 0 || /^(error|fatal):/m.test(r.err) ? 'broken' : null };
+      return { out: r.out, bad: saysBroken(r) || (r.code === 0 && /^(error|fatal):/m.test(r.err)) ? 'broken' : r.code !== 0 ? 'unknown' : null };
     };
     const listed = await run(['rev-list', '--objects', '--no-object-names', commit]);
     if (listed.bad) return listed.bad;
@@ -2681,13 +2683,15 @@ export class MeshProject {
   /** Set once this run has repaired (or tried to): damage that comes back is something a repair does not fix, and it is left for the person to hear about. */
   private repairSpent = false;
   private repairing: Promise<boolean> | null = null;
+  /** This object was let go of (sync stopped or restarted): a round it still has running changes nothing about the history. */
+  retired = false;
   /** A round or a start failed. If the history itself is damaged, repair it and answer true (try again). The person's files are never touched: everything repaired is inside `.youcoded`. */
   private repairIfDamaged(cause: unknown): Promise<boolean> {
     // WHY shared: a watcher round and a message's round can fail together; the second waits for the one repair
     if (this.repairing) return this.repairing;
     const code = (cause as { syncErrorCode?: string } | null)?.syncErrorCode;
     // WHY excluded: a folder that is gone is not damage, a phone without git cannot look, and a history holding settings this app did not write is refused on purpose (never "repaired" into use)
-    if (this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
+    if (this.retired || this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
     this.repairing = (async () => {
       try {
         if (!(await this.damaged(cause))) return false;
@@ -2708,15 +2712,17 @@ export class MeshProject {
   }
   private async damaged(cause: unknown): Promise<boolean> {
     if (await inspectSyncRepo(this.histDir, this.root)) return false;
+    // WHY gone is not damaged: Stop moves a history aside while a round is still running, and a new one built here would hide from "same project?" what was removed
+    if (this.retired || !(await this.lstatOrNull(this.histDir))) return false;
     if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
-    if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
+    if (saysBroken(await this.sgit.run(['rev-parse', '--git-dir'], { ok: true }))) return true;
     // (an index left empty or garbled, also in a history that has not saved anything yet: every round stops on it)
-    if ((await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true })).code === 128) return true;
+    if (saysBroken(await this.sgit.run(['ls-files', '-s', '--', 'no-such-file'], { ok: true }))) return true;
     const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
     // WHY the file is looked for: a project that never saved anything has no branch either, and that is not damage
-    if (head.code !== 0) return head.code !== 124 && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
+    if (head.code !== 0) return (head.code === 1 || saysBroken(head)) && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
     if ((await this.historyReadable()) === 'broken') return true;
-    if ((await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true })).code === 128) return true;
+    if (saysBroken(await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true }))) return true;
     // WHY once, and only after git itself failed: reading every file's contents is slow, and a round can keep failing for other reasons
     if (!(cause instanceof CarrierGitError) || cause.code === 124 || this.readChecked) return false;
     this.readChecked = true;

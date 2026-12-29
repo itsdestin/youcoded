@@ -68,6 +68,9 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/switcher#away-queued-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'queued', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects#none-here', 'view'), params: { mesh: 'flow', away: 'some', projects: 'none' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#none-here-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'some', projects: 'none', platform: 'android' }, mark: 'projects', waitMs: 800 },
+  // the iPhone: other devices' projects are named, with one sentence (their files cannot be held there)
+  { ...pr('projects#none-here-iphone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'iphone', projects: 'none', platform: 'android', ios: '1' }, mark: 'projects', waitMs: 800 },
+  { ...pr('projects/switcher#away-iphone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'iphone', platform: 'android', ios: '1' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects#none-here-coming', 'view'), params: { mesh: 'flow', away: 'coming', projects: 'none' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#none-here-coming-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'coming', projects: 'none', platform: 'android' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#none-here-queued', 'view'), params: { mesh: 'flow', away: 'queued', projects: 'none' }, mark: 'projects', waitMs: 800 },
