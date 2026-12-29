@@ -343,7 +343,8 @@ describe('a device that was away comes back and gets the whole roster, verified 
     expect(await A.removeDevice(idOf(B))).toBe('done');
     await until(() => A.status().rosterCount >= 6, 'A holds 6 entries');
     C.setOffline(false);
-    await until(() => C.status().rosterCount === A.status().rosterCount, 'C holds the whole roster after returning', 10_000);
+    // the ids, not the count: each side can hold one entry the other has not had yet, and the counts then agree
+    await until(() => [...C.status().rosterIds].sort().join() === [...A.status().rosterIds].sort().join(), 'C holds the whole roster after returning', 10_000);
     expect([...C.status().rosterIds].sort()).toEqual([...A.status().rosterIds].sort());
     expect(C.status().removedDevices).toContain(idOf(B));
     await until(() => (C.status().currentGeneration ?? 1) !== 1, 'and the new generation');

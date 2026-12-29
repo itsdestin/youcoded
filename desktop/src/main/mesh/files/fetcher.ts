@@ -20,6 +20,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import { writeFileDurable, readFileIfExists, ensureDir } from '../fs-durable';
 import { foldComponent } from './inbound';
+import { PROJECT_REF } from '../super-host-projects';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
@@ -29,6 +30,7 @@ import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
 import { CarrierGit } from './git-run';
 import { ensureYoucodedExcluded } from './git-exclude';
+import { renameReplacing } from '../../artifacts/cas-write';
 
 const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
 const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
@@ -36,6 +38,37 @@ const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 const GIT_TEMP_NAME = /^\.(.+)\.yc-git-[a-f0-9]{16}$/;
 /** A history folder older than this and not in use by this run is left from a copy that was killed. */
 const GIT_TEMP_STALE_MS = 10 * 60_000;
+/** WHY: a phone or a sleeping computer is counted "on" but never answers, and waiting it out took 40 s of a Restore. After the first yes the others get this long: enough for the
+ *  question to be repeated once, which is when a slow one says it is still working (fetch.ts ask, 6 s). */
+const LATE_ANSWER_MS = 8_000;
+
+/** Ask all at once. Ends when everyone answered, or at a yes that is `sure`, or `lateMs` after the first yes once nobody who says "still working" is left; the rest are told to stop. */
+export async function askRound<R extends { ok: boolean }>(online: string[], ask: (h: string, signal: AbortSignal, working: () => void) => Promise<R>, sure: (h: string, r: R) => boolean, lateMs: number, signal?: AbortSignal): Promise<Array<{ h: string; r: R }>> {
+  const stop = new AbortController();
+  const abort = (): void => stop.abort();
+  signal?.addEventListener('abort', abort);
+  if (signal?.aborted) abort();
+  const got = new Map<string, R>();
+  const working = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let late = false;
+      const look = (): void => { if (got.size === online.length || (late && [...working].every((h) => got.has(h)))) resolve(); };
+      look();
+      for (const h of online) {
+        ask(h, stop.signal, () => { working.add(h); }).then((r) => {
+          got.set(h, r);
+          if (r.ok && sure(h, r)) { resolve(); return; }
+          if (r.ok) timer ??= setTimeout(() => { late = true; look(); }, lateMs);
+          look();
+        }, reject);
+      }
+    });
+    // in `online` order, which decides between equals
+    return online.flatMap((h) => (got.has(h) ? [{ h, r: got.get(h)! }] : []));
+  } finally { clearTimeout(timer); abort(); signal?.removeEventListener('abort', abort); }
+}
 
 /** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
@@ -97,6 +130,8 @@ export interface FetcherOptions {
   emit(e: FetchEvent): void;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
+  /** How long the others are waited for after the first yes. */
+  lateAnswerMs?: number;
   /** How often a cut copy looks for its other device again (default 5 s), and how old a waiting copy may get before it is given up and removed (default 7 days). Test seams: `now`. */
   retryMs?: number; maxAgeMs?: number; now?: () => number; /** How long a holder may keep answering busy / no room before the copy gives up with that reason (default 1 hour). */ busyMaxMs?: number;
   /** How long a person's press is held while the other device only answers busy (default 20 s: the window gives a start 30 s, project-copy-actions.ts). */ pressWaitMs?: number;
@@ -199,7 +234,9 @@ export class ProjectFetcher {
   /** Ask every device that is on. Several that name different projects are never chosen between. */
   private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; holders: string[]; info: InfoBody } | { ok: false; failure: FetchFailure }> {
     const { online, offlineCount, host } = await this.#o.port.holders(chat);
-    const round = () => Promise.all(online.map(async (h) => ({ h, r: await this.#o.client.ask(h, chat, signal) })));
+    // WHY a yes is sure at once for a project asked for by itself: it names one project by its id, so a device that keeps it in step has the same one, and an older copy gets the newer files by ordinary sync
+    const byId = chat.startsWith(PROJECT_REF);
+    const round = () => askRound<Awaited<ReturnType<FetchClient['ask']>>>(online, (h, s, working) => this.#o.client.ask(h, chat, s, working), (h, r) => h === host || (byId && r.ok && r.info.shared === true), this.#o.lateAnswerMs ?? LATE_ANSWER_MS, signal);
     const answers = await this.whileBusy(round, (all) => !all.some((a) => a.r.ok) && all.some((a) => !a.r.ok && a.r.reason === 'busy'), signal);
     if (signal?.aborted) return fail('cancelled');
     const yes = answers.filter((a): a is { h: string; r: { ok: true; info: InfoBody } } => a.r.ok);
@@ -680,7 +717,8 @@ export class ProjectFetcher {
       await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, stage: 'placing' as const } : x)));   // WHY before the marker goes: the sweep can then tell a verified copy whose marker was removed from a stranger's folder
       await fs.promises.rm(path.join(temp, IN_PROGRESS_MARKER), { force: true });
       if (ctl.signal.aborted) { await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job); result = { reason: 'cancelled' }; throw new Stop(); }
-      try { await fs.promises.rename(temp, dest); }
+      // Windows: a virus scanner or indexer holds files that were just written for a moment
+      try { await renameReplacing(temp, dest); }
       catch (e) { const c = (e as NodeJS.ErrnoException).code; result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
       published = true;
       // the note about the downloaded file is of no use in the finished project (best effort: it lives in the hidden folder, which sync ignores)

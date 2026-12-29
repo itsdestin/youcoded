@@ -24,7 +24,8 @@ const stopBetweenSteps = (w: FilesWorld, n: string, armed: () => boolean, fire: 
 
 /** One run. Returns what was done, for a failed seed. `hard`: saves split into steps, and names that differ only in capitals with a device that takes them for one. */
 /** `large`: some files are over the large-file limit, so "not on this device" is their normal state: they stay in every history, and someone still holds the bytes. */
-async function run(seed: number, nDev: number, steps: number, hard = false, large = false): Promise<void> {
+async function run(seed: number, nDev: number, steps: number, hard = false, large = false, asWindows = false): Promise<void> {
+  const mayBlock = unprivileged && !asWindows;   // Windows lets a test block nothing with permissions, which also changes what a seed does
   const r = rng(seed); const pick = <T>(xs: T[]): T => xs[Math.floor(r() * xs.length)];
   const names = 'ABC'.slice(0, nDev).split('');
   const w = new FilesWorld(names, { seed, ...(hard ? { extra: SPLIT } : large ? { extra: { largeFileBytes: 300 } } : {}) }); await w.all();
@@ -34,6 +35,11 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
   // deletions the app has saved, of files nobody edited: these must still be gone at the end
   const saved = new Set<string>(); const edited = new Set<string>();
   const unblock: Array<() => void> = [];
+  // A deletion a device is still waiting to carry out (its folder is left alone just now) is remembered only in state.json. With that lost, its old copy
+  // is an ordinary file again and goes back: the safe side for a lost record, so those files are not asked to stay deleted.
+  const losingState = (n: string): void => {
+    try { for (const rel of Object.keys(JSON.parse(fs.readFileSync(path.join(root(w, n), '.youcoded', 'mesh-files', 'state.json'), 'utf8')).toTrash ?? {})) edited.add(rel); } catch { /* none yet */ }
+  };
   let armed: { n: string; point: string } | null = null;
   const restart = async (n: string): Promise<void> => {
     await w.device(n, { crash: (p) => { if (armed?.n === n && armed.point === p) { armed = null; throw new Error('stopped'); } }, ...(n === folding ? { foldsNames: true } : {}) });
@@ -69,9 +75,10 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
       const what = pick(['state.json', 'here.json', 'journal.json', '', 'index']);
       const at = what === 'index' ? path.join(root(w, n), '.youcoded', 'sync.git', 'index') : path.join(root(w, n), '.youcoded', 'mesh-files', what);
       // the history's own memory of what it shares goes with the whole folder of state; losing that too is a different fault (rejoin), covered elsewhere
+      if (what === 'state.json') losingState(n);
       if (what !== '') { fs.rmSync(at, { force: true }); await restart(n); log.push(`${n} loses ${what}`); }
     }
-    else if ((kind === 'readonly' || kind === 'unreadable') && unprivileged) {
+    else if ((kind === 'readonly' || kind === 'unreadable') && mayBlock) {
       const target = kind === 'readonly' ? path.join(root(w, n), pick(['a', 'b'])) : here.length ? path.join(root(w, n), pick(here)) : null;
       if (target && fs.existsSync(target)) {
         const mode = fs.statSync(target).mode & 0o777; fs.chmodSync(target, kind === 'readonly' ? 0o555 : 0); log.push(`${n} ${kind} ${path.relative(root(w, n), target)}`);
@@ -88,12 +95,13 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
         }
       }
     }
-    else if (kind === 'waiting-then-lost' && unprivileged) {   // the dangerous one: another device's file cannot be written here, and what remembered that is lost
+    else if (kind === 'waiting-then-lost' && mayBlock) {   // the dangerous one: another device's file cannot be written here, and what remembered that is lost
       const dir = path.join(root(w, n), 'a'); const other = pick(names.filter((x) => x !== n));
       if (fs.existsSync(dir) && fs.statSync(dir).isDirectory() && !fs.lstatSync(dir).isSymbolicLink()) {
         const mode = fs.statSync(dir).mode & 0o777; fs.chmodSync(dir, 0o555); unblock.push(() => { try { fs.chmodSync(dir, mode); } catch { /* gone */ } });
         const rel = `a/w${count++}.txt`; if (!shortcutIn(other, rel)) { try { w.write(other, rel, `${rel} by ${other}\n`); made.add(rel); } catch { /* blocked there */ } }
         for (let s = 0; s < 3; s++) await step();
+        losingState(n);
         fs.rmSync(path.join(root(w, n), '.youcoded', 'mesh-files', 'state.json'), { force: true }); await restart(n); await step();
         log.push(`${n} cannot take ${rel} from ${other}, then loses state.json`);
       }
@@ -124,7 +132,7 @@ async function run(seed: number, nDev: number, steps: number, hard = false, larg
   expect(returned, `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
 
   // and with nothing in the way, a deletion now reaches every device
-  const gone = listFiles(root(w, names[0])).filter((f) => made.has(f) && !made.has(f.toLowerCase() === f ? f.toUpperCase() : f.toLowerCase())).slice(0, 3);
+  const gone = listFiles(root(w, names[0])).filter((f) => made.has(f) && ![...made].some((o) => o !== f && o.toLowerCase() === f.toLowerCase())).slice(0, 3);
   for (const rel of gone) w.rm(names[0], rel);
   await w.quiesce({ cap: 80 }); await w.quiesce({ cap: 80 });
   expect(gone.flatMap((rel) => names.filter((n) => listFiles(root(w, n)).includes(rel)).map((n) => `${n} still has ${rel}`)), `seed ${seed}, ${nDev} devices:\n${log.join('\n')}`).toEqual([]);
@@ -136,6 +144,10 @@ describe('no file disappears unless a person deleted it', () => {
   it.each(Array.from({ length: RUNS }, (_, i) => [SEED0 + i, 2 + (i % 2)]))('seed %i, %i devices', async (seed, nDev) => { await run(seed, nDev, 30); }, 1_200_000);
 
   it.each(Array.from({ length: RUNS }, (_, i) => [SEED0 + i, 2 + (i % 2)]))('seed %i, %i devices, saves split into steps and names set aside', async (seed, nDev) => { await run(seed, nDev, 30, true); }, 1_200_000);
+
+  // Seeds in which a deleted file came back: a folder that was its own repository, or a shortcut, when another device deleted in it
+  it.each([121, 135, 162, 164, 182, 204])('seed %i, a folder left alone while files in it are deleted', async (seed) => { await run(seed, 2 + (seed % 2), 30); }, 1_200_000);
+  it.each([106, 143, 167, 208])('seed %i, the same where permissions block nothing', async (seed) => { await run(seed, 2 + (seed % 2), 30, false, false, true); }, 1_200_000);
 
   it('a file in the first commit of a split save, deleted after a stop between the commits, stays deleted', async () => {
     const w = new FilesWorld(['A', 'B'], { extra: SPLIT }); await w.all(); w.write('A', 'seed.txt', 's\n'); await w.quiesce();

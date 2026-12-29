@@ -21,7 +21,7 @@ describe('one file or folder the other devices could not take', () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
     const deep = `${'d/'.repeat(70)}deep.txt`;
     w.write('A', 'seed.txt', 's\n'); await w.quiesce();
-    w.write('A', '.../dots.txt', 'x'); w.write('A', 'back\\slash.txt', 'x'); w.write('A', 'git~1/x.txt', 'x'); w.write('A', deep, 'x');
+    w.write('A', '.../dots.txt', 'x'); if (process.platform !== 'win32') w.write('A', 'back\\slash.txt', 'x');   /* on Windows that is an ordinary file in a folder */ w.write('A', 'git~1/x.txt', 'x'); w.write('A', deep, 'x');
     w.write('A', 'notes.txt', 'n\n');
     await w.quiesce();
     expect(w.read('B', 'notes.txt')).toBe('n\n');

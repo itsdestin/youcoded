@@ -190,6 +190,56 @@ describe('copy a chat\'s project through two real services', () => {
     expect(await stops()).toBe(0);
   });
 
+  // Restore takes the first device that offers the project, so it may be one that is behind: this is what makes that harmless
+  it('a restore from a device that is behind gets the newer files by ordinary sync once the newer one is back', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'old\n');
+    const { A, B } = await setup({}, {}, ['A', 'B', 'C']);
+    const homeC = tmp('homeC-');
+    const cSeams = { homeFolder: homeC, projectWatch: WATCH, projectIsHere: async (p: string) => p.startsWith(homeC) && fs.existsSync(p) };
+    const C = await W.boot('C', cSeams);
+    await W.pair('A', 'C');
+    await W.until(() => B.svc.status().rosterCount >= 4 && C.svc.status().rosterCount >= 4, 'all know all', 60_000);
+    const id = (d: typeof A) => d.svc.status().deviceId;
+    const sees = (d: typeof A, others: Array<typeof A>) => { (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => others.map(id); };
+    sees(A, [B, C]); sees(B, [A, C]); sees(C, [A, B]);
+    await A.svc.shareFolder(folderA);
+    const copyTo = async (d: typeof A) => {
+      const events: FetchEvent[] = []; d.svc.onFetchEvent((e) => events.push(e));
+      await live(async () => (await settle(d.svc.otherProjects(), 'the list')).length === 1, 'the project is offered');
+      const row = (await settle(d.svc.otherProjects(), 'the list'))[0];
+      const got = await settle(d.svc.fetchProject(row.chatId), 'the start');
+      expect(got).toMatchObject({ ok: true });
+      await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+      return { row, dest: await d.svc.localProjectFolder(folderA) };
+    };
+    const onB = await copyTo(B);
+    const onC = await copyTo(C);
+    const read = (folder: string) => fs.readFileSync(path.join(folder, 'a.txt'), 'utf8');
+    // B is off while the newer version is written; C gets it, then loses its folder
+    await W.stop('B');
+    // WHY: B must still be behind when it is asked, so the relay keeps no project change for it and C hands it none
+    const project = (g: string) => g.startsWith('project:');
+    W.hub.holdFilter = (_dev, g) => (project(g) ? 'drop' : 'store');
+    sees(A, [C]); sees(C, [A]);
+    fs.writeFileSync(path.join(folderA, 'a.txt'), 'new\n');
+    await live(() => read(onC.dest) === 'new\n', 'C has the newer file');
+    await W.stop('A');
+    fs.rmSync(onC.dest, { recursive: true, force: true });
+    C.carrier.passFilter = (g) => (project(g) ? 'drop' : 'deliver');
+    const B2 = await W.boot('B', { homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
+    sees(B2, [C]); sees(C, [B2]);
+    W.clock.jump(5_000);
+    const events: FetchEvent[] = []; C.svc.onFetchEvent((e) => events.push(e));
+    await live(async () => (await settle(C.svc.fetchProject(onB.row.chatId), 'restore')).ok, 'the restore starts once B is back on the relay');
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the restore ends', 120_000);
+    expect(read(onC.dest)).toBe('old\n');
+    W.hub.holdFilter = null; C.carrier.passFilter = null;
+    const A2 = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH });
+    sees(A2, [B2, C]); sees(B2, [A2, C]); sees(C, [A2, B2]);
+    await live(() => read(onC.dest) === 'new\n', 'the newer file reaches the restored copy');
+    expect(read(folderA)).toBe('new\n');
+  });
+
   it.each(['stays gone', 'turns up while the files arrive'])('a copy deleted while the app runs is offered again, and the old folder %s', async (how) => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
     const { A, B } = await setup();

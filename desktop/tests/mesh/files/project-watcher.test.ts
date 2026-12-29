@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectWatcher } from '../../../src/main/mesh/files/watcher';
+import { ProjectRootGone } from '../../../src/main/mesh/files/project';
 import * as reportModule from '../../../src/main/report-failure';
 import { tmp } from '../helpers';
 
@@ -38,9 +39,73 @@ describe('a local save starts a round', () => {
     expect(rounds.n - base).toBe(1);                                // settle: only the real save counted
   });
 
+  // both ways of watching, whatever system this runs on: the single watch is what Windows and Mac use, the per-folder one Linux
+  it.each([true, false])('a change deep down, and one in a new subfolder, are noticed (one watch for everything: %s)', async (recursive) => {
+    const root = fs.realpathSync(tmp('pw-')); const deep = path.join(root, 'a', 'b', 'c'); fs.mkdirSync(deep, { recursive: true }); fs.writeFileSync(path.join(deep, 'f.txt'), 'x');
+    let n = 0; w = ProjectWatcher.start({ root, pump: async () => { n++; }, ...T, recursive });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    const noticed = async (act: () => void): Promise<void> => { await new Promise((r) => setTimeout(r, 500)); const before = n; act(); await vi.waitFor(() => { expect(n).toBeGreaterThan(before); }, { timeout: 5_000 }); };
+    await noticed(() => fs.appendFileSync(path.join(deep, 'f.txt'), 'y'));
+    await noticed(() => fs.mkdirSync(path.join(deep, 'new')));
+    await noticed(() => fs.writeFileSync(path.join(deep, 'new', 'g.txt'), 'g'));
+    await noticed(() => fs.rmSync(path.join(deep, 'f.txt')));
+  }, 30_000);
+
+  it('what a round writes in this app\'s own folder does not start the next one', async () => {
+    const root = fs.realpathSync(tmp('pw-')); fs.mkdirSync(path.join(root, '.youcoded', 'mesh-files'), { recursive: true });
+    let n = 0; w = ProjectWatcher.start({ root, pump: async () => { n++; fs.writeFileSync(path.join(root, '.youcoded', 'mesh-files', `s${n}`), 'x'); fs.writeFileSync(path.join(root, '.youcoded', `t${n}`), 'x'); }, ...T });
+    await new Promise((r) => setTimeout(r, 2_000));
+    // settle: nothing more must happen
+    const settled = n; await new Promise((r) => setTimeout(r, 2_000));
+    expect(n).toBe(settled);
+  }, 20_000);
+
+  it('the single watch never gives up for having seen many changes', async () => {
+    const notes: string[] = []; const { root, rounds } = rig({ recursive: true, budget: 1, log: (m) => notes.push(m) }); await ready(rounds);
+    for (let i = 0; i < 5; i++) fs.mkdirSync(path.join(root, `d${i}`, 'e'), { recursive: true });
+    const base = rounds.n;
+    await vi.waitFor(() => { expect(rounds.n).toBeGreaterThan(base); });
+    expect(notes).toEqual([]);
+  });
+
+  it('a folder the single watch cannot watch is checked by the slower way, and nothing is thrown', async () => {
+    const notes: string[] = []; const { root } = rig({ recursive: true, log: (m) => notes.push(m), source: undefined });
+    await w!.stop(); w = ProjectWatcher.start({ root: path.join(root, 'not-there'), pump: async () => {}, ...T, recursive: true, log: (m) => notes.push(m) });
+    await vi.waitFor(() => { expect(notes.some((m) => m.startsWith('watch failed'))).toBe(true); });
+  });
+
+  // Windows reports a deleted watched folder hundreds of thousands of times a second; on every system the watch must be put back when the folder returns
+  it.each([true, false])('a deleted folder stops the watch, and one that comes back is watched again (one watch for everything: %s)', async (recursive) => {
+    const root = path.join(fs.realpathSync(tmp('pw-')), 'p'); fs.mkdirSync(path.join(root, 'sub'), { recursive: true }); fs.writeFileSync(path.join(root, 'sub', 'f.txt'), 'x');
+    let n = 0; const gone: unknown[] = [];
+    w = ProjectWatcher.start({ root, ...T, recursive, rootRecheckMs: 200, rootGone: (why) => gone.push(why), pump: async () => { if (!fs.existsSync(root)) throw new ProjectRootGone('missing'); n++; } });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    const scheduled = vi.spyOn(w as unknown as { schedule(): void }, 'schedule');
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8 });
+    await vi.waitFor(() => { expect(gone.length).toBeGreaterThan(0); }, { timeout: 10_000 });
+    // settle: nothing more must happen
+    await new Promise((r) => setTimeout(r, 2_000));
+    expect(scheduled.mock.calls.length).toBeLessThan(50);
+    fs.mkdirSync(root); const back = n;
+    await vi.waitFor(() => { expect(n).toBeGreaterThan(back); }, { timeout: 10_000 });
+    // settle: the new watch is armed and its first round done; after that only the watch can start one (the slow poll is five minutes)
+    await new Promise((r) => setTimeout(r, 2_000));
+    const before = n; fs.writeFileSync(path.join(root, 'new.txt'), 'y');
+    await vi.waitFor(() => { expect(n).toBeGreaterThan(before); }, { timeout: 10_000 });
+  }, 60_000);
+
+  // Windows refuses this when the watch holds the folders inside (which is why it watches once, over the whole folder)
+  it('a watched project folder with folders inside can still be renamed', async () => {
+    const root = fs.realpathSync(tmp('pw-')); fs.mkdirSync(path.join(root, 'sub'));
+    let n = 0; w = ProjectWatcher.start({ root, pump: async () => { n++; }, ...T });
+    await vi.waitFor(() => { expect(n).toBeGreaterThanOrEqual(1); });
+    fs.renameSync(root, `${root}-moved`);
+    fs.renameSync(`${root}-moved`, root);
+  });
+
   it('a folder over the watch budget is polled instead (and still sends)', async () => {
     const root = fs.realpathSync(tmp('pw-')); for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(root, `f${i}`), 'x');
-    const { rounds } = (() => { const r = { n: 0 }; const pump = async (): Promise<void> => { r.n++; }; w = ProjectWatcher.start({ root, pump, ...T, budget: 2, pollMs: 80 }); return { rounds: r }; })();
+    const { rounds } = (() => { const r = { n: 0 }; const pump = async (): Promise<void> => { r.n++; }; w = ProjectWatcher.start({ root, pump, ...T, recursive: false, budget: 2, pollMs: 80 }); return { rounds: r }; })();
     await vi.waitFor(() => { expect(rounds.n).toBeGreaterThanOrEqual(3); });   // the poll keeps asking
   });
 
@@ -62,8 +127,9 @@ describe('a local save starts a round', () => {
     const pump = async (): Promise<{ unstored: boolean }> => ({ unstored: ++calls < 3 });
     w = ProjectWatcher.start({ root, pump, ...T, recheckMs: 80 });
     await vi.waitFor(() => { expect(calls).toBeGreaterThanOrEqual(3); }, { timeout: 5_000 });
-    await new Promise<void>((r) => setTimeout(r, 500));
-    expect(calls).toBe(3);
+    // (a Mac may also report the just-made folder, which adds one round: what matters is that they stop)
+    await new Promise<void>((r) => setTimeout(r, 500)); const stopped = calls;   // settle: any round on its way runs
+    await new Promise<void>((r) => setTimeout(r, 500)); expect(calls).toBe(stopped);   // settle: and nothing more follows
   });
 
   it('a round that failed once is tried again by itself soon, without waiting for the next change', async () => {

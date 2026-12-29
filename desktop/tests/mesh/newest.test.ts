@@ -75,7 +75,7 @@ describe('newest-only values', () => {
       expect({ seed, held: w.devs.map(view) }).toEqual({ seed, held: w.devs.map(() => want) });
       for (const d of w.devs) expect(fs.readdirSync(d.dir).length).toBeLessThanOrEqual(latest.size);
     }
-  }, 120_000);
+  }, 360_000);   // a fixed amount of disk work with no waiting in it: 24 s on Linux, 69 s on Mac, 88 s and once over 120 s on the Windows test machines
 
   it('a writer whose clock was far ahead and is put right, or whose folder is put back and who writes at once, still has its latest value everywhere', async () => {
     const w = world(2, rng(7)); await w.add(); await w.add();

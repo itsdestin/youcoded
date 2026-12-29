@@ -1,5 +1,5 @@
 // A project copy drawn with the large-file ring (in the project list and on the Projects page).
-import type { CopyView } from '../../state/project-copy';
+import { stopAsking, type CopyView } from '../../state/project-copy';
 import type { AwayFile } from './project-files';
 import { copyWords as CW } from './mesh-words';
 
@@ -15,5 +15,6 @@ export function awayWait(copy: CopyView): string | null {
 }
 
 export function stopAway(copy: CopyView): void {
+  if (stopAsking(copy)) return;
   void Promise.resolve(window.claude?.mesh?.cancelFetchProject?.({ job: copy.job })).catch((cause) => console.warn('[away-project] Stop did not reach the computer', cause));
 }

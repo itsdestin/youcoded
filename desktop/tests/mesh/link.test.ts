@@ -130,8 +130,8 @@ describe('link: delivery', () => {
   it('order is kept', async () => {
     const { devs } = await world(['A', 'B']);
     for (const t of ['1', '2', '3', '4']) await send(devs.A, t);
-    await settle();
-    expect(devs.B.got).toEqual(['1', '2', '3', '4']);
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['1', '2', '3', '4']), { timeout: 100_000, interval: 5 });
+    await settle(); expect(devs.B.got).toEqual(['1', '2', '3', '4']);
   });
   it('syncing again never delivers a frame twice', async () => {
     const { devs } = await world(['A', 'B']);
@@ -333,14 +333,14 @@ describe('link: a frame can never freeze a group', () => {
     expect(lb.rejections().counts['bad-content']).toBe(1);
     expect(lb.rejections().recent[0].from).toBe(A.deviceId.toString('hex').slice(0, 8));
     // across a restart: the counted rejection is remembered and the rejected frame is not read again
-    lb.stop();
+    // (awaited, as the app does: a new link on the same folder starts only when the old one's saves have landed)
+    await lb.stop();
     const lb2 = await mkLink(B, rosterB, dirB, (f) => { got.push('again:' + parseNoteBody(f.body)); });
     await settle();
     expect(lb2.rejections().counts['bad-content']).toBe(1);
     expect(got).toEqual(['good']);
     await la.sendDurable({ group: 'g', kind: 'note', body: noteBody('later') });
-    await settle();
-    expect(got).toEqual(['good', 'again:later']);
+    await vi.waitFor(() => expect(got).toEqual(['good', 'again:later']), { timeout: 10_000 });
   });
 
   it('a frame whose handler says FrameWait is kept (and saved), does not block the next one, and is delivered after retryPending - also across a restart', async () => {
@@ -543,7 +543,7 @@ describe('link: a lying relay cannot set the read position', () => {
     await lb.syncAll();
     expect(s.got).toEqual(['after the lie']);
     // and the saved position was never poisoned: a restart on the honest relay still works
-    lb.stop();
+    await lb.stop();
     const lb2 = await s.mkB(s.cB);
     await s.la.sendDurable({ group: 'g', kind: 'note', body: noteBody('after restart') });
     await settle();
@@ -567,7 +567,7 @@ describe('link: a lying relay cannot set the read position', () => {
     s.mode.v = 'junk-tail';
     await lb.syncAll();
     expect(lb.rejections().counts['malformed'] ?? lb.rejections().counts['error'] ?? 0).toBeGreaterThanOrEqual(0);
-    lb.stop();
+    await lb.stop();
     // the honest relay's real frames sit at seq 1 and 2: they must still be read after a restart on the honest relay
     s.mode.v = 'honest';
     await s.la.sendDurable({ group: 'g', kind: 'note', body: noteBody('one') });

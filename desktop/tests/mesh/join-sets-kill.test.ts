@@ -64,6 +64,9 @@ async function scenario(role: Role, killAt: number): Promise<{ killed: boolean }
   expect(k?.setId?.toString('hex')).toBe(rosterSet); // keys and roster are of ONE set after every kill
   if (!decided && role === 'joiner') {
     expect(await W.setIdOf(victim)).not.toBe(aSet);
+    // WHY waited for: the adding device finishes on its own what the killed one's last message started. A second try inside that save is refused by the server
+    // ("already a member"); a person cannot type a new code that fast, a slow Windows disk lets this test do it.
+    if (W.get('A').pairingState().events.includes('welcome-sent')) await until(() => W.get('A').status().activeDevices.includes(W.deviceId('B')), 'the first try is saved', 60_000);
     await W.pair('A', 'B'); // the join can simply be done again
   }
   await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 90_000);

@@ -17,8 +17,9 @@ describe('a stable project id', () => {
   });
   it('a project copied here keeps the id of the device it came from, and one id never lives at two folders', async () => {
     const ids = new ProjectIds(path.join(tmp(), 'ids.json'));
-    await ids.adopt('abc123', '/home/me/thesis'); await ids.adopt('abc123', '/home/me/thesis');
-    expect(await ids.folderOf('abc123')).toBe('/home/me/thesis'); expect(await ids.idFor('/home/me/thesis')).toBe('abc123');
+    const at = path.resolve('/home/me/thesis');   // as this system writes a full path
+    await ids.adopt('abc123', at); await ids.adopt('abc123', at);
+    expect(await ids.folderOf('abc123')).toBe(at); expect(await ids.idFor(at)).toBe('abc123');
     await expect(ids.adopt('abc123', '/elsewhere')).rejects.toThrow(/somewhere else/);
   });
   it('a file it cannot read is a loud failure, never replaced by a fresh list (every folder would get a new id)', async () => {

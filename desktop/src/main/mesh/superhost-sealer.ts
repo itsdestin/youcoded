@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { MeshKeyStore, MeshKeyStoreRefused, storedKeyKind, type SecretSealer } from './keystore';
-import { readFileIfExists } from './fs-durable';
+import { readFileIfExists, syncDir } from './fs-durable';
 
 export const SUPER_HOST_KEY_FILE = 'super-host.key';
 const KEY_BYTES = 32;
@@ -61,8 +61,7 @@ async function makeKeyFile(file: string, replaceEmpty: boolean): Promise<Buffer>
     if (replaceEmpty) await fs.promises.unlink(file).catch(() => undefined /* benign: already gone */);
     try { await fs.promises.link(tmp, file); } // fails if another start put a key there a moment ago: two starts can never replace each other's key
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return (await readOrMakeNow(file, false)) as Buffer; throw e; }
-    const dir = await fs.promises.open(path.dirname(file), 'r');
-    try { await dir.sync(); } finally { await dir.close(); }
+    await syncDir(path.dirname(file));
     return key;
   } finally {
     await h?.close();
