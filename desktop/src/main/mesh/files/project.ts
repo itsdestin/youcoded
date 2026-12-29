@@ -1045,7 +1045,8 @@ export class MeshProject {
     return Object.entries(this.state.held ?? {}).filter(([p, h]) => h.why === 'arriving' && notes.get(p)?.oid === oid).map(([p]) => p);
   }
   private async saveHeld(held: Held): Promise<void> {
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => !this.state.held?.[l.path]), held);
+    // (only what came from the old held list is replaced: a skipped shortcut that is also held stays said as a shortcut)
+    await this.saveLeft((this.state.leftOut ?? []).filter((l) => this.state.held?.[l.path]?.why !== l.why), held);
   }
   /** `fromSave` is what the last save left out; what waits to be written joins it in the one list. */
   private async saveLeft(fromSave: LeftOut[], held: Held): Promise<void> {
@@ -1140,9 +1141,7 @@ export class MeshProject {
   private async noteCant(head: string, names: string[]): Promise<void> {
     const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
     this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
-    // (not through saveHeld, which drops what a save found at a name that is also held: a skipped shortcut there would read as merely waiting)
-    const held = this.state.held ?? {};
-    await this.saveLeft((this.state.leftOut ?? []).filter((l) => held[l.path]?.why !== l.why), held);
+    await this.saveHeld(this.state.held ?? {});
     await this.noteNames(names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }

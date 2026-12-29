@@ -46,3 +46,18 @@ describe('a check that was cut off', () => {
     project.sgit.run = real;
   });
 });
+
+describe('the saved list of what is not syncing', () => {
+  it('keeps saying why a save left a name out when the same name is also waiting', async () => {
+    const w = new FilesWorld(['A']);
+    await w.device('A');
+    const project = w.devs.get('A')!.project as any;
+    await project.saveLeft([{ path: 'shortcut', why: 'link' }], {});
+    const held = { shortcut: { base: '', why: 'blocked' } };
+    // twice: an update that holds the name, then another one
+    await project.saveHeld(held); await project.saveHeld(held);
+    expect(project.state.leftOut).toEqual([{ path: 'shortcut', why: 'link' }]);
+    await project.saveHeld({});
+    expect(project.state.leftOut).toEqual([{ path: 'shortcut', why: 'link' }]);
+  });
+});
