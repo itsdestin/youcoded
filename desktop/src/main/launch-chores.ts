@@ -30,6 +30,7 @@ import { createRequesterTakeover } from './conversations/takeover';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { SecretsStore } from './providers/secrets-store';
 import type { Platform } from './platform';
+import { activeMeshUi, meshBootNoted, meshLoaded } from './mesh/active';
 import { FirstRunManager, markSetupCompleted, setupDownloadPending, setupIsUsable } from './first-run';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
@@ -247,6 +248,11 @@ export function createChatGptAuth(o: { userData: string; secretStorage: Platform
 
 /** The sign-in check for an install that finished setup: asked once, at launch (`askNow`) or on the first
  *  first-run:state call. If nothing can start a session, the wizard reopens at its sign-in step. */
+async function pairedWithDevices(): Promise<boolean> {
+  await meshBootNoted(); await meshLoaded();
+  return activeMeshUi()?.pairedWithOthers() ?? false;
+}
+
 export function createLateFirstRun(o: {
   side: BootSide;
   chatgptAuth: ChatGptAuth;
@@ -273,6 +279,7 @@ export function createLateFirstRun(o: {
           hasUsableProvider: o.hasUsableProvider,
           setupDownloadPending,
           antigravitySignedInLastTime: o.antigravitySignedInLastTime,
+          pairedWithDevices,
           // Only a clear "signed in" is taken from the shared reader; anything else is forgotten and asked the longer
           // way, or a reopened wizard's sign-in would still read "signed out" in the model picker for a minute.
           detectAuth: async () => {
