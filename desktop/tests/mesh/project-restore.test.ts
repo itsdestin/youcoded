@@ -132,6 +132,12 @@ describe('Locate folder', () => {
     await s.B.svc.reconcileSyncedProjects();   // (the app does this at start and at any change of its project list)
     expect(s.listed).not.toContain(s.folderB);
     expect(await s.B.svc.localProjectFolder(s.folderA)).toBe(fs.realpathSync(moved));
+    // a new folder of the person's at the old name is theirs and stays on the list
+    const again = path.join(path.dirname(moved), 'proj again'); fs.renameSync(moved, again); s.listed.push(again);
+    fs.mkdirSync(moved); fs.writeFileSync(path.join(moved, 'mine.txt'), 'm\n'); if (!s.listed.includes(moved)) s.listed.push(moved);
+    await s.B.svc.shareFolder(again);   // (a sync press on the renamed folder)
+    expect(await s.B.svc.localProjectFolder(s.folderA)).toBe(fs.realpathSync(again));
+    expect(s.listed).toContain(moved);
   });
 
   it('a moved folder is taken up where it is, without a question, and replaces the old entry in the list', async () => {
