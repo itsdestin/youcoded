@@ -199,9 +199,21 @@ export class MeshProjects {
     if (this.mesh.o.files?.env.YOUCODED_MESH_FILES === '1') {
       // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
       // The reason is recorded so "why are project files off here" has an answer; every other part of the Mesh keeps running.
-      if (this.mesh.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.mesh.o.log('files-off', { reason: 'cannot-run-programs' }); }
+      if (this.mesh.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.mesh.o.log('files-off', { reason: 'cannot-run-programs' }); this.startNamesOnly(link); }
       else this.startFilesNow(link);
     }
+  }
+  /** The other devices' projects by name, on a device that cannot hold their files: asking for names needs no git, and an empty Projects page would read as the projects being lost. */
+  private startNamesOnly(link: Link): void {
+    const selfHex = toHex(this.mesh.id.deviceId);
+    const client = this.#fetchClient = new FetchClient({ link, heard: this.mesh.deviceOwner.heardAt, log: this.mesh.o.log, isOnline: async (h) => (await this.mesh.devicesOnline()).includes(h) });
+    this.#otherProjects = new OtherProjects({
+      file: path.join(this.mesh.dir, 'files', 'other-projects.json'),
+      members: () => this.mesh.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
+      online: () => this.mesh.devicesOnline(),
+      list: (h) => client.list(h),
+      goneFrom: async () => null, size: async () => null, hidden: async () => false,
+    }, () => this.mesh.now());
   }
   /** What a summary says about the project a folder of this device is in (nothing when it is in none). */
   async projectOfDir(dir: string | null): Promise<{ projectId?: string; projectDir?: string; projectRel?: string }> {
@@ -1357,7 +1369,10 @@ export class MeshProjects {
   }
 
   /** The projects the person's other devices keep in step that are not on this one. Turned on by the chat-copy calls, with `chatId`. */
-  async otherProjects(): Promise<MeshOtherProject[]> { return (await this.#otherProjects?.list()) ?? []; }
+  async otherProjects(): Promise<MeshOtherProject[]> {
+    const rows = (await this.#otherProjects?.list()) ?? [];
+    return this.#filesOffReason === 'cannot-run-programs' ? rows.map((r) => ({ ...r, filesNotHere: true as const })) : rows;
+  }
 
   // ---- "copy this chat's project to this device" (engine only; the screens come later)
   /** What a copy of this chat's project would do, or why it cannot be done. Changes nothing. */

@@ -168,7 +168,7 @@ function copyEvent(state: string): MeshFetchEvent | null {
   return null;
 }
 const copyListeners = new Set<(e: MeshFetchEvent) => void>();
-/** Projects only on the other devices: `?away=some` (one can be turned on, one's device is off), `coming` (the first one's copy is part way), `queued` (it waits its turn). */
+/** Projects only on the other devices: `?away=some` (one can be turned on, one's device is off), `iphone` (a device that cannot hold project files), `coming` (the first one's copy is part way), `queued` (it waits its turn). */
 const awayParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('away'));
 const AWAY_PROJECTS = [
   { chatId: 'project:tax', name: 'Tax return 2026', devices: [{ name: 'Laptop', online: true }], bytes: 2_576_980_378, files: 48, chats: 3, available: true, usedAt: Date.now() - 2 * 86_400_000 },
@@ -289,7 +289,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
     otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')
       ? AWAY_PROJECTS.map((p) => (p.available ? p : { ...p, name: 'Family photo book for the thirtieth anniversary', devices: [{ name: 'Upstairs office desktop computer', online: false }] }))
-      : awayParam() === 'gone' ? [GONE_ROW()] : AWAY_PROJECTS),
+      : awayParam() === 'gone' ? [GONE_ROW()] : awayParam() === 'iphone' ? AWAY_PROJECTS.map((p) => ({ ...p, filesNotHere: true as const })) : AWAY_PROJECTS),
     locateProject: async (req) => (goneParam() === 'unrelated' ? { ok: false, reason: 'unrelated' } : goneParam() === 'other' ? { ok: false, reason: 'other-project' }
       : goneParam() === 'empty' ? { ok: false, reason: 'empty' } : { ok: true, folder: req.folder }),
     fetchProjectFacts: async (req) => {
