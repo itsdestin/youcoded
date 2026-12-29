@@ -1170,6 +1170,8 @@ export class MeshProject {
     const both = new Map<string, string>();
     for (const c of [...this.cantHave, ...theirs.filter((t) => has.has(t.path) && !this.neverHere(t.path))]) {
       if (c.why !== 'capitals') continue;
+      // WHY skip: a folder pair sets aside every file under it, and each look-up reads every name (seconds on the main process)
+      if ([...both.keys()].some((k) => c.path === k || c.path.startsWith(`${k}/`))) continue;
       const pair = capitalsPair(c.path, names); if (pair) both.set(pair[0], pair[1]);
     }
     for (const a of [...this.attention.values()]) if (a.reason === 'capitals-name' && a.path && both.get(a.path) !== a.to) this.clearAttention('capitals-name', a.path);
