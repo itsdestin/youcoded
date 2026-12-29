@@ -63,8 +63,9 @@ describe('what a holder will never share on another device\'s say-so', () => {
   it('a link as the project folder (a link to the home folder, a link to /etc, a link to a real project) is refused; nothing is registered, no hidden folder is made', async () => {
     const { A, B } = await setup();
     const real = mkproj(path.join(homeA, 'real')); const toHome = path.join(homeA, pn); const toEtc = path.join(homeA, 'etc-link'); const toReal = path.join(homeA, 'link');
-    fs.symlinkSync(homeA, toHome); fs.symlinkSync('/etc', toEtc); fs.symlinkSync(real, toReal);
-    for (const cwd of [toHome, toEtc, toReal]) {
+    fs.symlinkSync(homeA, toHome); fs.symlinkSync(real, toReal);
+    const etc = process.platform === 'win32' ? [] : [toEtc]; for (const l of etc) fs.symlinkSync('/etc', l);   // Windows has no /etc to link to
+    for (const cwd of [toHome, ...etc, toReal]) {
       const chat = await chatIn(A, B, cwd);
       expect(await settle(B.svc.fetchProjectFacts(chat), 'the answer'), cwd).toEqual(refused);
       expect(await settle(B.svc.fetchProject(chat), 'the start'), cwd).toEqual(refused);
@@ -76,7 +77,8 @@ describe('what a holder will never share on another device\'s say-so', () => {
 
   it('system places and other people\'s places are refused even when this device ran a chat there (/etc, /usr, /var/tmp, /tmp)', async () => {
     const { A, B } = await setup();
-    for (const cwd of ['/etc', '/usr', '/tmp', os.tmpdir()]) {
+    // (the named ones are Linux and Mac places; on Windows only the temporary folder is asked)
+    for (const cwd of process.platform === 'win32' ? [os.tmpdir()] : ['/etc', '/usr', '/tmp', os.tmpdir()]) {
       const chat = await chatIn(A, B, cwd);
       expect(await settle(B.svc.fetchProjectFacts(chat), 'the answer'), cwd).toEqual(refused);
       expect(A.svc.projectShared(cwd)).toBe(false);
@@ -205,12 +207,13 @@ describe('what a holder will never share on another device\'s say-so', () => {
   });
 
   it('names that differ only by case are the same place on a disk that folds case (home, shared projects)', async () => {
-    const base = fs.realpathSync(tmp('fold-')); const home = path.join(base, 'Home'); const lower = path.join(base, 'home'); fs.mkdirSync(home); fs.mkdirSync(lower);
-    const other = path.join(base, 'Shared'); const otherLower = path.join(base, 'shared'); fs.mkdirSync(path.join(otherLower, 'inner'), { recursive: true }); fs.mkdirSync(other);
+    const base = fs.realpathSync(tmp('fold-')); const home = path.join(base, 'Home'); const lower = path.join(base, 'home'); for (const d of [home, lower]) fs.mkdirSync(d, { recursive: true });   // one folder on a disk that folds case
+    const other = path.join(home, 'Shared'); const otherLower = path.join(home, 'shared');   // inside home, so no rule about places outside it answers first
+    fs.mkdirSync(path.join(otherLower, 'inner'), { recursive: true }); fs.mkdirSync(other, { recursive: true });
     const input = (folder: string, platform: NodeJS.Platform) => ({ folder, home, appData: path.join(base, 'app'), shared: [other], otherChatFolders: [], evidence: async () => true, oldSyncOwns: async () => false, platform });
     expect(await checkShareable(input(lower, 'darwin'))).toEqual({ ok: false, why: 'home' });                          // `home` is `Home` on such a disk
     expect(await checkShareable(input(path.join(otherLower, 'inner'), 'win32'))).toEqual({ ok: false, why: 'overlap' });
-    expect(await checkShareable(input(path.join(otherLower, 'inner'), 'linux'))).toMatchObject({ ok: false });          // on Linux it is a different, deeper-than-two-levels place outside home: only the system rules decide
+    expect(await checkShareable(input(path.join(otherLower, 'inner'), 'linux'))).toMatchObject({ ok: true });          // on Linux it is another folder, which is not shared
   });
 });
 
@@ -222,7 +225,8 @@ describe('sharing is registered once, and only becomes permanent when the first 
     expect(new Set(ps).size).toBe(1); expect(A.svc.sharedProject(proj)).toBe(ps[0]);
   });
 
-  it('a share that fails to start is undone completely: not registered, no id remembered, nothing re-registered after a restart', async () => {
+  // skipped on Windows: the failure is made with a read-only folder, which Windows ignores
+  it.skipIf(process.platform === 'win32')('a share that fails to start is undone completely: not registered, no id remembered, nothing re-registered after a restart', async () => {
     const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
     const chat = await chatIn(A, B, proj);
     fs.chmodSync(proj, 0o555);                                                                       // the hidden history cannot be made here

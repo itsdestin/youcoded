@@ -3,7 +3,8 @@
 // file rewrites (new generation), rollbacks (restore from a backup) and a hostile paired device writing forged claims and relations. ZERO hidden counted lines in every mode.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-const out = (m: string): void => { fs.appendFileSync(process.env.FUZZ_OUT ?? '/dev/null', m + '\n'); };
+import os from 'node:os';
+const out = (m: string): void => { fs.appendFileSync(process.env.FUZZ_OUT ?? os.devNull, m + '\n'); };
 import { SimNet, SimDev, hiddenOnly, claimBody, CHAT, type NewEntry } from './combine-kit/kit';
 import { rng } from './combine-kit/harness';
 import { L } from './combine-kit/lines';

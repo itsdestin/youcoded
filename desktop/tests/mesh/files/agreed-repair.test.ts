@@ -109,6 +109,17 @@ describe('a history lost to damage', () => {
     w.offline.clear(); await healed(w);
   }, 180_000);
 
+  // KNOWN LIMIT, skipped: a file deleted on one computer and not yet passed on comes back when both histories are lost at once (nothing else is lost).
+  // To see it: take `.skip` off and run `npx vitest run tests/mesh/files/agreed-repair -t "same moment"` in desktop/.
+  for (const restart of [false, true]) it.skip(`both computers lose theirs at the same moment${restart ? ', found at start' : ''}: they join again, nothing is lost or brought back`, async () => {
+    const w = await seeded(['A', 'B']); since(w);
+    for (const n of ['A', 'B']) { const d = hidden(w, n, 'sync.git', 'objects'); fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
+    for (const n of ['A', 'B']) if (restart) await w.device(n); else await w.devs.get(n)!.project.pump();
+    await healed(w);
+    w.write('A', 'later.txt', 'l\n'); expect(await w.quiesce({ cap: 200 })).not.toBeNull();
+    expect(w.read('B', 'later.txt')).toBe('l\n');
+  }, 300_000);
+
   it('both damages one after the other', async () => {
     const w = await seeded(['A', 'B']); since(w); DAMAGE['garbled packs'](w);
     await w.devs.get('B')!.project.pump(); await healed(w);

@@ -11,6 +11,8 @@ import { fakeSafeStorage, tmp } from './helpers';
 const keeperOf = (backend: string | undefined, available = true) => () => safeStorageSealer(fakeSafeStorage(backend, available), 'linux');
 const meshDirOf = (ud: string) => path.join(ud, 'mesh');
 const keyPath = (ud: string) => path.join(meshDirOf(ud), SUPER_HOST_KEY_FILE);
+// Windows has no owner-only file modes (every file reads as 0666 there); the rest of each test runs on it
+const ownerOnly = (file: string): void => { if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600); };
 
 describe('super-host key storage', () => {
   it('uses the OS keeper when it is usable and makes no key file', async () => {
@@ -26,7 +28,7 @@ describe('super-host key storage', () => {
     const c = await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') });
     expect(c).toMatchObject({ store: 'file' });
     expect(c.sealer.kind).toBe('key-file');
-    expect(fs.statSync(keyPath(ud)).mode & 0o777).toBe(0o600);
+    ownerOnly(keyPath(ud));
     expect(fs.statSync(keyPath(ud)).size).toBe(32);
     const first = await new MeshKeyStore(meshDirOf(ud), c.sealer).loadOrCreate();
     expect(await storedKeyKind(meshDirOf(ud))).toBe('key-file');
@@ -44,7 +46,7 @@ describe('super-host key storage', () => {
     const ud = tmp('sealer-empty-'); fs.mkdirSync(meshDirOf(ud), { recursive: true }); fs.writeFileSync(keyPath(ud), '', { mode: 0o600 });
     const [a, b] = await Promise.all([chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf(undefined) }), chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf(undefined) })]);
     expect(fs.statSync(keyPath(ud)).size).toBe(32);
-    expect(fs.statSync(keyPath(ud)).mode & 0o777).toBe(0o600);
+    ownerOnly(keyPath(ud));
     const sealed = a.sealer.seal(Buffer.from('hello'));
     expect(b.sealer.open(sealed).toString()).toBe('hello');                       // both starts hold the key that is on disk
     expect(fs.readdirSync(meshDirOf(ud))).toEqual([SUPER_HOST_KEY_FILE]);         // no temp file left
@@ -62,7 +64,7 @@ describe('super-host key storage', () => {
     await new MeshKeyStore(meshDirOf(ud), (await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') })).sealer).loadOrCreate();
     fs.chmodSync(keyPath(ud), 0o644);
     await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') });
-    expect(fs.statSync(keyPath(ud)).mode & 0o777).toBe(0o600);
+    ownerOnly(keyPath(ud));
     fs.writeFileSync(keyPath(ud), 'short');
     await expect(chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') })).rejects.toMatchObject({ code: 'corrupt' });
   });
@@ -110,7 +112,7 @@ describe('super-host key storage', () => {
 
   it('the key file lives in the Mesh folder and no other source file names it, so no sync, backup or chat list can reach it', () => {
     const root = path.resolve(__dirname, '../../src/main');
-    const hits = execFileSync('grep', ['-rlF', '--include=*.ts', '-e', 'super-host.key', root], { encoding: 'utf8' }).split('\n').filter(Boolean).filter((f) => !f.endsWith('.test.ts')).map((f) => path.relative(root, f)).sort();
+    const hits = execFileSync('grep', ['-rlF', '--include=*.ts', '-e', 'super-host.key', root], { encoding: 'utf8' }).split('\n').filter(Boolean).filter((f) => !f.endsWith('.test.ts')).map((f) => path.relative(root, f).split(path.sep).join('/')).sort();
     expect(hits).toEqual(['mesh/superhost-sealer.ts']);
   });
 

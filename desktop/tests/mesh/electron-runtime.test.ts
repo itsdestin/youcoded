@@ -1,14 +1,14 @@
 // The mesh's crypto and durable-file code, run INSIDE the Electron binary the app really uses.
 // WHY: ~28,000 tests passed in plain Node while the first real run of the app failed on every send, because Electron's crypto library has no ChaCha20-Poly1305 (Node has).
 // Skipped only where the Electron binary is not installed. Each step below is a capability the mesh depends on; a new one belongs in helpers/electron-crypto-probe.cjs.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { createCipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 const desktop = path.join(__dirname, '../..');
-const electronBin = path.join(desktop, 'node_modules/electron/dist/electron');
+const electronBin = path.join(desktop, 'node_modules/electron/dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
 const PKCS8_ED = Buffer.from('302e020100300506032b657004220420', 'hex');
 const PKCS8_X = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const SPKI_X = Buffer.from('302a300506032b656e032100', 'hex');
@@ -21,7 +21,9 @@ describe.skipIf(!existsSync(electronBin))('mesh code inside the Electron runtime
     });
     return JSON.parse(out.split('\n').find((l) => l.startsWith('PROBE '))!.slice(6));
   };
-  const probe = run();
+  // (not in the body of the block: that runs even where the block is skipped)
+  let probe: ReturnType<typeof run>;
+  beforeAll(() => { probe = run(); }, 180_000);
 
   it('really ran in Electron and every step finished', () => {
     expect(probe.fatal).toBeUndefined();

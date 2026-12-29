@@ -99,6 +99,6 @@ describe('placing side files', () => {
     const outcomes: string[] = [];
     await unpackEach(file, async (e) => { outcomes.push(await arrive(k.c, 'native', 'parent-1', e, 'incoming')); });
     expect(outcomes).toEqual(['failed', 'failed', 'failed', 'failed', 'failed']);
-    expect(all(k.c.mirror)).toEqual(['helper/plain.jsonl']);
+    expect(all(k.c.mirror).map((f) => f.split(path.sep).join('/'))).toEqual(['helper/plain.jsonl']);
   });
 });

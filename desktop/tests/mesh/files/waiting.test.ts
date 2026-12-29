@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { FilesWorld } from './world';
 
+// Windows has no permission bits a test can set (and the administrator ignores them), so nothing here becomes unreadable there
+const canBlock = process.platform !== 'win32' && process.getuid?.() !== 0;
+
 async function pair(opts: ConstructorParameters<typeof FilesWorld>[1] = {}): Promise<FilesWorld> {
   const w = new FilesWorld(['A', 'B'], opts); await w.device('A'); await w.device('B');
   w.write('A', 'start.txt', 's\n'); await settle(w);
@@ -20,7 +23,7 @@ async function othersTravel(w: FilesWorld, tag: string): Promise<void> {
 }
 
 describe('a file that cannot be read', () => {
-  it('a changed file and a new one: the rest is sent, neither is taken for deleted, and both are listed until they can be read', async () => {
+  it.skipIf(!canBlock)('a changed file and a new one: the rest is sent, neither is taken for deleted, and both are listed until they can be read', async () => {
     const w = await pair();
     w.write('A', 'locked.txt', 'v1\n'); await settle(w);
     w.write('A', 'locked.txt', 'v2\n'); w.write('A', 'new.txt', 'new\n');
@@ -34,7 +37,7 @@ describe('a file that cannot be read', () => {
     expect(w.read('B', 'locked.txt')).toBe('v2\n'); expect(w.read('B', 'new.txt')).toBe('new\n'); expect(await left(w, 'A')).toEqual([]);
   }, 300_000);
 
-  it('the other device changes and deletes a file that cannot be read here: it is left as it is, and the rest arrives', async () => {
+  it.skipIf(!canBlock)('the other device changes and deletes a file that cannot be read here: it is left as it is, and the rest arrives', async () => {
     const w = await pair();
     w.write('A', 'changed.txt', 'v1\n'); w.write('A', 'gone.txt', 'v1\n'); await settle(w);
     fs.chmodSync(at(w, 'A', 'changed.txt'), 0); fs.chmodSync(at(w, 'A', 'gone.txt'), 0);
@@ -48,7 +51,7 @@ describe('a file that cannot be read', () => {
     expect(w.read('A', 'changed.txt')).toBe('from B\n');
   }, 300_000);
 
-  it('a folder that cannot be opened, holding most of the project: nothing is deleted anywhere and the rest still travels', async () => {
+  it.skipIf(!canBlock)('a folder that cannot be opened, holding most of the project: nothing is deleted anywhere and the rest still travels', async () => {
     const w = await pair();
     for (let i = 0; i < 30; i++) w.write('A', `d/${i}.txt`, `${i}\n`); await settle(w);
     w.write('A', 'fresh/in.txt', 'x\n');
@@ -65,7 +68,7 @@ describe('a file that cannot be read', () => {
 });
 
 describe('the saved list of what is not syncing', () => {
-  it('a file behind a shortcut and one in a folder that may not be written are listed with why, and leave when they clear', async () => {
+  it.skipIf(!canBlock)('a file behind a shortcut and one in a folder that may not be written are listed with why, and leave when they clear', async () => {
     const w = await pair();
     w.write('A', 'ro/one.txt', '1\n'); await settle(w);
     const out = fs.mkdtempSync(path.join(path.dirname(w.devs.get('A')!.root), 'out-'));
