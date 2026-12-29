@@ -54,6 +54,8 @@ interface HeroSync {
   waitingFor?: string | null;
   /** Who does not have the latest yet, as a sentence for the "Synced" box. */
   stillMissing?: string | null;
+  /** What is not syncing, one line each, for the top of the box. */
+  notSynced?: string[];
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
   // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
@@ -595,11 +597,11 @@ export function ProjectHero({
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
-          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length ? 'w-max' : 'w-80'}`}
+          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length && !sync?.notSynced?.length && !sync?.stillMissing ? 'w-max' : 'w-80'}`}
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
           {notices.map((line) => <p key={line} className="text-xs text-fg-2 leading-relaxed mb-2">{line}</p>)}
-          <SyncBox state={syncPill.box} />
+          <SyncBox state={syncPill.box} notSynced={sync?.notSynced} />
         </OverlayPanel>,
         document.body,
       )}

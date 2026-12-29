@@ -22,6 +22,9 @@ export const PROJECTS: readonly ScreenEntry[] = [
   // "Synced", the box naming a device that is off and has yet to get the latest
   { ...pr('projects#synced-device-off', 'view'), params: { sync: 'missing' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#synced-device-off-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'missing', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  // the box naming what on this device is not syncing
+  { ...pr('projects#not-synced-files', 'view'), params: { sync: 'leftout' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects#not-synced-files-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'leftout', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#sync-problem', 'view'), params: { sync: 'mesh', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows', 'view'), params: { sync: 'mesh', problems: 'windows' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },

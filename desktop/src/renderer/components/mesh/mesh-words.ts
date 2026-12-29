@@ -254,6 +254,16 @@ export const copyWords = {
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
   // DRAFT, the owner has not decided it
   stillMissing: (names: string[]) => (names.length === 1 ? `${names[0]} gets the latest changes when it’s back on.` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} get the latest changes when they’re back on.`),
+  // DRAFT, the owner has not decided these
+  notSynced: {
+    unreadable: (name: string) => `“${name}” can’t be read on this device yet. Close it if it’s open; it carries on by itself.`,
+    unwritable: (name: string) => `“${name}” can’t be updated on this device yet. Close it if it’s open; it carries on by itself.`,
+    blocked: (name: string) => `“${name}” can’t be saved on this device yet. It carries on by itself.`,
+    missing: (name: string) => `“${name}” isn’t on this device yet. It carries on by itself.`,
+    link: (name: string) => `“${name}” is a shortcut, so it isn’t synced.`,
+    repository: (name: string) => `“${name}” is its own Git project, so it isn’t synced.`,
+  },
+  notSyncedMore: (n: number) => (n === 1 ? '1 more file or folder isn’t syncing.' : `${n} more files or folders aren’t syncing.`),
   waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
   // DRAFT: a copy that is queued behind another one, or picked up again after the app restarted (no device is named yet)
   queued: 'Waiting for its turn',

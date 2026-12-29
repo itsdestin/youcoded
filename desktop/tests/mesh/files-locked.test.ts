@@ -38,10 +38,12 @@ const writtenByItself = (b: string, text: string) => vi.waitFor(() => expect(rea
 
 describe('a file that cannot be read or written yet', () => {
   it.skipIf(process.platform === 'win32')('no permission: Waiting on both, written by itself once allowed, then Synced', async () => {
-    const { S, b, rounds, waiting, send } = await pair();
+    const { D, S, b, rounds, waiting, send } = await pair();
     locked.push(path.join(S.B.root, 'sub')); fs.chmodSync(locked[0], 0o500);
     await send('second\n');
     expect([read(b), await waiting()]).toEqual(['first\n', [1, 1]]);
+    // and the box on that computer can name it
+    expect(D.B.svc.notSyncingProjects()).toEqual([{ folder: expect.any(String), files: [{ path: expect.stringMatching(/^sub/), why: expect.stringMatching(/^(unwritable|unreadable)$/) }] }]);
     fs.chmodSync(locked[0], 0o755);
     await writtenByItself(b, 'second\n');
     await W.until(async () => { await rounds(); return (await waiting()).join() === '0,0'; }, 'both say Synced', 120_000);

@@ -2293,6 +2293,8 @@ export class MeshProject {
     }
     return out;
   }
+  /** What this device's folder has that is not syncing, for the project's box. */
+  get notSyncing(): LeftOut[] { return this.state.leftOut ?? []; }
   /** Devices that are off and lack our newest change while it is held for them: the project reads "Synced" and its box names them. */
   missingIt: string[] = [];
   private async heldFor(peer: string, theirs: string, head: string): Promise<boolean> {
