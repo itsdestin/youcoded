@@ -215,6 +215,10 @@ jobs:
         if: failure()
         shell: bash
         run: find "$HOME" -maxdepth 6 -name desktop.log -ipath '*mesh*' -exec sh -c 'echo "== $1"; tail -80 "$1"' _ {} \;
+      - name: Check it finds the tools the normal app installed (throwaway runner only)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-test-copy-tools.ps1
       - name: Upload the Mesh test copy
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:

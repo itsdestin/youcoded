@@ -208,11 +208,12 @@ describe('what a holder will never share on another device\'s say-so', () => {
 
   it('names that differ only by case are the same place on a disk that folds case (home, shared projects)', async () => {
     const base = fs.realpathSync(tmp('fold-')); const home = path.join(base, 'Home'); const lower = path.join(base, 'home'); for (const d of [home, lower]) fs.mkdirSync(d, { recursive: true });   // one folder on a disk that folds case
-    const other = path.join(base, 'Shared'); const otherLower = path.join(base, 'shared'); fs.mkdirSync(path.join(otherLower, 'inner'), { recursive: true }); fs.mkdirSync(other, { recursive: true });
+    const other = path.join(home, 'Shared'); const otherLower = path.join(home, 'shared');   // inside home, so no rule about places outside it answers first
+    fs.mkdirSync(path.join(otherLower, 'inner'), { recursive: true }); fs.mkdirSync(other, { recursive: true });
     const input = (folder: string, platform: NodeJS.Platform) => ({ folder, home, appData: path.join(base, 'app'), shared: [other], otherChatFolders: [], evidence: async () => true, oldSyncOwns: async () => false, platform });
     expect(await checkShareable(input(lower, 'darwin'))).toEqual({ ok: false, why: 'home' });                          // `home` is `Home` on such a disk
     expect(await checkShareable(input(path.join(otherLower, 'inner'), 'win32'))).toEqual({ ok: false, why: 'overlap' });
-    expect(await checkShareable(input(path.join(otherLower, 'inner'), 'linux'))).toMatchObject({ ok: false });          // on Linux it is a different, deeper-than-two-levels place outside home: only the system rules decide
+    expect(await checkShareable(input(path.join(otherLower, 'inner'), 'linux'))).toMatchObject({ ok: true });          // on Linux it is another folder, which is not shared
   });
 });
 
