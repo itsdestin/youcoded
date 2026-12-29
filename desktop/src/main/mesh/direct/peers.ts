@@ -14,6 +14,7 @@
 // "the device(s) it was meant for took it": the receiving link (Link.receiveOffered) saves the frame and its replay record to disk and only
 // THEN does this side get its acknowledgement. No acknowledgement (a dead wifi, a crash) fails the hold, the link keeps the same sealed bytes
 // and offers them again, on this path or another: the receiver's replay table makes the second copy harmless.
+import { createHash } from 'node:crypto';
 import net from 'net';
 import { reportFailure } from '../../report-failure';
 import { peekHeader } from '../crypto/frames';
@@ -98,7 +99,6 @@ export type Acceptor = (group: string, wire: Buffer, writerHex: string) => Promi
 class Peer {
   readonly hex: string;
   lastRx: number;
-  readonly since: number;
   readonly pending = new Map<number, { done: (r: 'kept' | 'retry' | 'skip') => void; timer: NodeJS.Timeout }>();
   nextId = 1;
   chain: Promise<void> = Promise.resolve();
@@ -108,7 +108,7 @@ class Peer {
   stopRec: (() => void) | null = null;
   /** Connected only to be told of removals (`dial` with an older secret). */
   newsOnly = false;
-  constructor(readonly sock: net.Socket, readonly chan: Channel, readonly weDialed: boolean, readonly endpoint: string | null, now: number) { this.hex = chan.peer.toString('hex'); this.lastRx = now; this.since = now; }
+  constructor(readonly sock: net.Socket, readonly chan: Channel, readonly weDialed: boolean, readonly endpoint: string | null, now: number) { this.hex = chan.peer.toString('hex'); this.lastRx = now; }
 }
 
 export class DirectCarrier implements Carrier {
@@ -232,7 +232,7 @@ export class DirectCarrier implements Carrier {
       found: (h, p, older) => this.dial(h, p, older),
     });
     this.#o.knock?.start((from) => this.heardKnock(from));
-    this.#o.knock?.send();
+    this.sayHere();
     // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
     // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
     let ticked = this.now();
@@ -277,7 +277,7 @@ export class DirectCarrier implements Carrier {
     if (sig === this.#hostsSeen || this.now() < this.#retryAt) return;
     // WHY remembered only after a bind that worked (review): storing it first made a failed listen look done, and nothing ever tried again. A failure waits 1 s, then 2, 4 ... up to 30 s before the next try.
     const ok = await this.syncServers();
-    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; this.#change.forEach((cb) => cb('addresses')); this.callNow(); return; }
+    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; this.#change.forEach((cb) => cb('addresses')); this.callNow(); this.sayHere(); return; }
     this.#retryWait = Math.min(30_000, this.#retryWait ? this.#retryWait * 2 : 1_000);
     this.#retryAt = this.now() + this.#retryWait;
     this.log('direct-refresh-failed');
@@ -322,18 +322,24 @@ export class DirectCarrier implements Carrier {
       };
       let s: net.Server;
       try {
-        // WHY a port made from the device's id when none is asked for: the same after every start, so the address the others remember still answers
-        const usual = this.#port || (this.#o.port ?? 21_000 + this.#o.identity.deviceId.readUInt16BE(0) % 10_000);
+        const usual = this.#servers.size ? this.#port : (this.#o.port ?? this.usualPort(h) ?? this.#port);
         try { s = await bind(usual); }
         // WHY a fallback port only when nothing is listening yet (review): the old port may now belong to another program; with no listener left, a fresh one is better than none. With others still bound the announced port must stay.
         catch (e) { if (['EADDRINUSE', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '') && this.#servers.size === 0 && usual !== 0) { this.#port = 0; s = await bind(0); } else throw e; }
       } catch { this.log('direct-listen-failed'); all = false; continue; }
       // WHY checked after the wait: stop() may have run while this listen was in flight; a listener must not outlive it
       if (this.#stopped) { s.close(); continue; }
-      if (!this.#port) this.#port = (s.address() as net.AddressInfo).port;
+      if (!this.#servers.size) this.#port = (s.address() as net.AddressInfo).port;
       this.#servers.set(h, s);
     }
     return all;
+  }
+  /** WHY made and not picked: the same after every start on the same home network, so the address the others remember still answers. WHY from a secret of this device and the network: nobody watching can follow it from one network to another. */
+  private usualPort(host: string): number | null {
+    const mark = networkMark(host); if (!mark) return null;
+    const [ip, mask] = mark.v4.split('/');
+    const range = ip.split('.').map((x, i) => Number(x) & Number(mask.split('.')[i])).join('.');
+    return 21_000 + createHash('sha256').update('youcoded-mesh/v1/listen-port\0').update(this.#o.identity.signSeed).update(`${range}/${mask}`).digest().readUInt16BE(0) % 10_000;
   }
   async stop(): Promise<void> {
     this.#stopped = true;
@@ -469,13 +475,16 @@ export class DirectCarrier implements Carrier {
     this.revive();
     // WHY the listeners are opened again: an iPhone can leave a sleeping app's listener looking open and answering nothing
     // (in turn with any other change to the listeners)
-    this.#syncing = this.#syncing.then(() => true, () => true).then(() => { for (const s of this.#servers.values()) s.close(); this.#servers.clear(); return true; });
+    // (forgotten as seen: a listener that fails to open again is then tried again by the five-second look)
+    this.#syncing = this.#syncing.then(() => true, () => true).then(() => { for (const s of this.#servers.values()) s.close(); this.#servers.clear(); this.#hostsSeen = ''; return true; });
     await this.refreshInterfaces();
+    if (this.#stopped || !this.#active) return;
     this.callNow();
     this.#o.knock?.start((from) => this.heardKnock(from));
-    this.#knocked = this.now();
-    this.#o.knock?.send();
+    this.sayHere();
   }
+  // WHY only with another device remembered: with nobody to call back there is nothing to ask for, and on an iPhone asking brings up the system's home-network question
+  private sayHere(): void { if (this.#last.size) { this.#knocked = this.now(); this.#o.knock?.send(); } }
   #knocked = 0;
   readonly #knockFrom = new Map<string, number>();
   #strangers = { minute: 0, calls: 0 };
@@ -487,22 +496,28 @@ export class DirectCarrier implements Carrier {
     if (at - (this.#knockFrom.get(from) ?? -Infinity) < 700) return;
     if (this.#knockFrom.size >= 64) this.#knockFrom.clear();
     this.#knockFrom.set(from, at);
-    // WHY dropped: a device that says it has just come up no longer holds a connection made before; kept, it would stand in the way of the new one for half a minute
-    for (const p of [...this.#peers.values()]) if (p.sock.remoteAddress?.replace(/^::ffff:/, '') === from && at - p.since > 5_000) this.drop(p, 'came-back');
-    const known = [...this.#last.values()].some((r) => r.where.hosts.includes(from));
+    // WHY the mark, as for the minute calls: only on the network a device was told on; anywhere else a stranger could ask to be called
+    const local = sameNetworkPair(this.hostsQuiet(), [from], this.#o.allowLoopback === true)!.local;
+    const here = networkMark(local);
+    const around = here ? [...this.#last].filter(([, r]) => sameNetworkMark(r.net, here)) : [];
+    if (!around.length) return;
+    // WHY only a silent one: a device that was asleep no longer holds its old connection, which would stand in the way of the new one; a connection that is in use is never cut by a knock
+    for (const p of [...this.#peers.values()]) if (p.sock.remoteAddress?.replace(/^::ffff:/, '') === from && at - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'came-back');
+    const known = around.some(([, r]) => r.where.hosts.includes(from));
     if (!known) {
       // WHY few: an address nobody has told us about is called only in case a device of ours moved there
       if (at - this.#strangers.minute > 60_000) this.#strangers = { minute: at, calls: 0 };
       if (++this.#strangers.calls > 10) return;
     }
-    for (const [hex, r] of this.#last) {
+    for (const [hex, r] of around) {
       if (this.hasPeer(hex) || (known && !r.where.hosts.includes(from))) continue;
       const slot = Math.floor(at / ALONE_RETRY_MS);
-      const ports = r.mine ? portsForMinute(r.where.punch, r.mine, slot) : null;
+      // (no call from the named port to an address nobody told: that try is kept for the real one)
+      const ports = known && r.mine ? portsForMinute(r.where.punch, r.mine, slot) : null;
       this.call(hex, { ...r.where, hosts: [from], punch: ports?.theirs ?? r.where.punch }, ports?.mine);
     }
     // WHY said back (not to every knock): when the other side has a firewall too, both must call at the same moment
-    if (at - this.#knocked > 3_000) { this.#knocked = at; this.#o.knock?.send(); }
+    if (at - this.#knocked > 3_000) this.sayHere();
   }
   /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
   whereFor(peerHex: string, ask: boolean): Where | null {
