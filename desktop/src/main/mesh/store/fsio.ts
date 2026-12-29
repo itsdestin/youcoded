@@ -8,6 +8,7 @@
 import * as fsp from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import * as nodePath from 'node:path';
+import { renameReplacing } from '../../artifacts/cas-write';
 
 export interface FileLike {
   /** Write all of `buf` at absolute `pos`. */
@@ -82,7 +83,8 @@ export const realFs: Fs = {
   // caller (mkdirDurable below) creates one level at a time so it can do exactly that.
   async mkdir(path) { try { await fsp.mkdir(path, { mode: 0o700 }); } catch (e: any) { if (e.code !== 'EEXIST') throw e; } },
   // DESTRUCTIVE-OK(door): the Fs door itself; every caller carries its own reason
-  rename: (a, b) => fsp.rename(a, b),
+  // Windows: a scanner or another program holds a file for a moment; the swap is tried again for 0.8 s
+  rename: (a, b) => renameReplacing(a, b),
   // DESTRUCTIVE-OK(door): the Fs door itself; every caller carries its own reason
   async unlink(path) { try { await fsp.unlink(path); } catch (e: any) { if (e.code !== 'ENOENT') throw e; } },
   async fsyncDir(path) {
