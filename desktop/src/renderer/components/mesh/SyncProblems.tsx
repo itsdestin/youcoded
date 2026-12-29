@@ -38,6 +38,10 @@ function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<strin
   for (const it of p.items) {
     if (it.reason === 'windows-name' && unsavable > 1) {
       if (!seen.has(it.reason)) { seen.add(it.reason); out.push({ key: it.reason, line: W.windowsNames(unsavable), stopped: false }); }
+    } else if (it.reason === 'windows-name') out.push({ key: it.path ?? it.reason, line: problemLine(it.reason, undefined, it), stopped: false });
+    if (it.reason === 'windows-name') {
+      const on = !it.to && it.device ? deviceNames.get(it.device) : undefined;
+      if (on && !seen.has('rename-there')) { seen.add('rename-there'); out.push({ key: 'rename-there', line: W.renameThere(unsavable, on), stopped: false }); }
       continue;
     }
     const line = problemLine(it.reason, it.device ? deviceNames.get(it.device) : undefined, it);

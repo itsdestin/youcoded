@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import type { MeshService } from '../../src/main/mesh/service';
 import { serviceWorld } from './service-world';
@@ -38,7 +38,7 @@ export default { async fetch(req, env) {
 /** Each statement of a migration file (a trigger's body keeps its own semicolons). */
 function statements(sql: string): string[] {
   const out: string[] = []; let cur = '';
-  for (const line of sql.split('\n').map((l) => l.replace(/--.*$/, '').trim()).filter(Boolean)) {
+  for (const line of sql.split(/\r?\n/).map((l) => l.replace(/--.*$/, '').trim()).filter(Boolean)) {
     cur += `${line} `;
     if (line.endsWith(';') && (!/CREATE TRIGGER/.test(cur) || line === 'END;')) { out.push(cur); cur = ''; }
   }
@@ -64,7 +64,9 @@ describe.skipIf(!have)('mesh: the real app against the real relay', () => {
     const dir = path.join(workerDir, 'migrations');
     for (const f of fs.readdirSync(dir).filter((n) => /_mesh_/.test(n)).sort()) for (const s of statements(fs.readFileSync(path.join(dir, f), 'utf8'))) await db.prepare(s).run();
   }, 60_000);
-  afterAll(async () => { await W?.stopAll(); await mf?.dispose(); });
+  // WHY after each test too: the shared clean-up removes the folders right after a test, and Windows refuses while a device still holds its store open
+  afterEach(async () => { await W?.stopAll(); });
+  afterAll(async () => { await mf?.dispose(); });
 
   const until = <T>(f: () => T | Promise<T>): Promise<T> => vi.waitFor(async () => { const v = await f(); expect(v).toBeTruthy(); return v; }, { timeout: 30_000, interval: 50 });
   const rooms = async (table: string): Promise<string[]> => (await db.prepare(`SELECT room FROM ${table}`).all()).results.map((r: { room: string }) => r.room);

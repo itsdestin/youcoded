@@ -12,6 +12,7 @@
 import os from 'os';
 import path from 'path';
 import { runProcess } from '../../proc-runner/proc-runner';
+import { gitWouldOpenInstallWindow } from '../../git/mac-git-stub';
 import { SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
 
 /**
@@ -175,11 +176,23 @@ export class CarrierGit {
   async out(args: string[], o: RunOpts = {}): Promise<string> { return (await this.run(args, o)).out.trim(); }
 }
 
+/** Is there a Git to run at all? Never opens the Mac's "install developer tools" window. An old or broken one is "there": its own failure says so. */
+export async function gitHere(): Promise<boolean> {
+  if (!programsAllowed) return true;
+  if (await gitWouldOpenInstallWindow()) return false;
+  return installedGitVersion().then(() => true, (e: NodeJS.ErrnoException) => e.code !== 'ENOENT');
+}
+
 /** The installed git's version, read with the same neutral environment. */
 export async function installedGitVersion(): Promise<[number, number, number] | null> {
   const g = new CarrierGit({ gitDir: path.join(os.tmpdir(), 'no-such-git-dir'), cwd: os.tmpdir() });
   // `git --version` needs no repository: GIT_DIR pointing nowhere is harmless for it.
-  const r = await g.run(['--version'], { ok: true });
+  // WHY looked for again: on Windows a Git installed while the app runs is not on the path this process started with
+  const r = await g.run(['--version'], { ok: true }).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+    (await import('../../prerequisite-installer')).refreshPath();
+    return g.run(['--version'], { ok: true });
+  });
   const v = parseGitVersion(r.out);
   noteGitVersion(v);
   return v;

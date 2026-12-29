@@ -258,7 +258,7 @@ export class MeshChats {
   reset(): void {
     this.#watching = null; this.#unsubPublish = null; this.#unsubAfterExit = null; this.#chatOfRun.clear(); this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#newest = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear();
     this.#side = null; this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
-    this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
+    this.#hostEntries.clear(); this.#hostWaiting.clear(); this.#hostResult.clear(); this.#noRoom.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear(); this.#newer.clear();
   }
   /** Open the chat store and start the replicator. Loaded lazily so a process without the flag never even imports them. */
   async start(setId: Buffer, link: Link): Promise<void> {
@@ -898,6 +898,8 @@ export class MeshChats {
       const ok = await go() || await go();
       if (ok) { this.clearStartFailed(chat); return { ok: true }; }
       const full = this.#noRoom.get(chat);
+      // (not a failed start: the screen says the messages are still arriving and asks again)
+      if (full === undefined && this.#hostWaiting.has(chat)) return { ok: false, reason: 'chat-arriving' };
       if (full !== undefined) {
         // (kept here as "this device"; the answer goes to another computer, so it names this one)
         await this.noteStartFailed(chat, noRoomWords(full), from);
@@ -1478,9 +1480,21 @@ export class MeshChats {
   attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
   /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only.
-   *  Refuses the resume only when the chat's file is missing and could not be put back: the program would start without its history. */
+   *  Refuses the resume when the program would start without its history: the chat's file is missing and could not be put back, or what was handed over is not written into it. */
   async restoreBeforeStart(chat: string): Promise<void> {
-    if (!(await this.#restoredOrThere(chat))) throw new Error('mesh-start-check-failed');
+    const state = await this.#readyToStart(chat);
+    if (state === 'ready') return;
+    const full = this.#noRoom.get(chat);
+    throw new Error(state === 'no-file' ? 'mesh-start-check-failed' : full === undefined ? 'mesh-chat-arriving' : noRoomWords(full));
+  }
+  /** THE question every program start passes, the app's own resume and the Mesh's starts alike. A program reads the chat's file, so a chat whose write is still owed (tried once more here) does not start: on the
+   *  older file the assistant would answer without the last lines. A session already running the chat is not this question's to stop. */
+  async #readyToStart(chat: string): Promise<'ready' | 'no-file' | 'arriving'> {
+    if (!(await this.#restoredOrThere(chat))) return 'no-file';
+    await this.placeIfHost(chat).catch((cause) => { reportFailure({ what: 'put a chat’s lines into its file before starting it', cause, where: 'mesh.service' }); });
+    const running = moveHost()?.hasSession(chat) === true && !this.isOld(chat);
+    // (a Mesh that is stopped, or a removed device, has no more lines coming: nothing to wait for)
+    return this.#hostWaiting.has(chat) && !running && !this.mesh.stopped && !this.mesh.removedHere() ? 'arriving' : 'ready';
   }
   #knownFile(chat: string): string | null { return this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null; }
   async #fileHere(chat: string): Promise<boolean> {
@@ -1491,8 +1505,9 @@ export class MeshChats {
     return this.restoreSweptFiles(chat).then(() => true, (cause) => { reportFailure({ what: 'put a chat’s files back before starting it', cause, where: 'mesh.service' }); return this.#fileHere(chat); });
   }
   private async startChatHereUnchecked(chat: string): Promise<boolean> {
-    if (await this.#restoredOrThere(chat)) return this.ensureSessionHere(chat);
-    this.#noStart.set(chat, 'This chat’s file could not be put back on this device.');
+    const state = await this.#readyToStart(chat);
+    if (state === 'ready') return this.ensureSessionHere(chat);
+    this.#noStart.set(chat, state === 'no-file' ? 'This chat’s file could not be put back on this device.' : 'This chat’s messages are still being written on this device.');
     return false;
   }
   /** WHY: a computer just started still believes what it knew when it stopped, and a program started on that belief can be the chat's second.

@@ -26,6 +26,7 @@ import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
 import { AgyStore } from '../agy/store';
 import type { MeshChatKind } from '../../shared/mesh-chat-kind';
+import { firstDeviceName } from '../sync-spaces/device-registry';
 
 export interface MeshBootInput {
   userData: string;
@@ -236,7 +237,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const sealer = { get kind() { return under.kind; }, seal: (b: Buffer) => under.seal(b), open: (b: Buffer) => under.open(b) };
     if (dry) {
       // WHY (review S4): the trial start of the switch-over proves the new sync CAN start (the key store opens, the device list reads) without doing any of its work: nothing reads a chat folder, opens a connection, watches a project or places a file.
-      const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
+      const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: await firstDeviceName(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
       started = trial;
       await trial.start();
       return { stop: async () => { await trial.stop(); } };
@@ -262,7 +263,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       onRosterChange: () => { tell?.(); svc.lookAtProjects(); },
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),
-      userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
+      userData: i.userData, sealer, testMode: sw.testMode, deviceName: await firstDeviceName(), platform: i.platform ?? process.platform, log: event,
       // for "Delete this version": the older sync's backup copies of chats, and the chat search index
       transcriptCopies: async () => (await import('../conversations/service')).getConversationStore()?.root() ?? null,
       searchDir: chatsearchDir(os.homedir()),

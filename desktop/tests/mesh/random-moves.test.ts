@@ -173,3 +173,10 @@ describe('a press that takes the chat onward while it is still arriving', () => 
     expect(opens, 'the closed tab is named, so the window swaps it').toHaveBeenCalledWith(expect.stringMatching(/^claude-code:/), expect.anything(), expect.stringMatching(/^app-/));
   }, 300_000);
 });
+
+// The chat arrives, and writing it into the file the assistant reads is refused for a moment (a file held by another program, a full disk): no program may start on the older file
+describe('a chat file that cannot be written while the app runs', () => {
+  it.each(['claude', 'native'] as const)('starts no program on the older text, and the chat moves once the write works (%s chat)', async (kind) => {
+    await run({ seed: 2, devices: 3, both: 'same', kind, steps: [step('say', 0), { k: 'write-fail', d: 1, chat: true, after: 0, times: 8, settle: true }, step('continue', 1), step('say', 1), step('continue', 1), step('say', 1)] });
+  }, 120_000);
+});

@@ -8,6 +8,8 @@ import { copyFailure } from './project-copy-failure';
 import { SameProjectCard } from './SameProjectCard';
 import { CopyConfirmCard, CopyOfferButton, TalkOnlyOffer, hintFor } from './TalkOnlyOffer';
 
+// WHY: the Git sentence says "this computer", and here the missing Git is the other device's
+const theirs = (f: MeshFetchFailure): MeshFetchFailure => (f.reason === 'git-missing' ? { reason: 'error' } : f);
 type Facts = { kind: 'loading' } | { kind: 'ok'; facts: MeshFetchFacts } | { kind: 'no'; failure: MeshFetchFailure };
 
 export function SendAwayOffer({ chatId, to, name, from, selfName, onWithoutFiles, onCopying, onClose }: {
@@ -23,7 +25,7 @@ export function SendAwayOffer({ chatId, to, name, from, selfName, onWithoutFiles
   useEffect(() => {
     let live = true;
     const no = (): void => { if (live) setFacts({ kind: 'no', failure: { reason: 'error' } }); };
-    void window.claude.mesh?.fetchProjectFacts?.({ chatId, to }).then((r) => { if (live) setFacts(r.ok ? { kind: 'ok', facts: { ...r.facts, holderName: from } } : { kind: 'no', failure: r.failure }); }, no);
+    void window.claude.mesh?.fetchProjectFacts?.({ chatId, to }).then((r) => { if (live) setFacts(r.ok ? { kind: 'ok', facts: { ...r.facts, holderName: from } } : { kind: 'no', failure: theirs(r.failure) }); }, no);
     return () => { live = false; };
   }, [chatId, to, from, asked]);
 
@@ -38,7 +40,7 @@ export function SendAwayOffer({ chatId, to, name, from, selfName, onWithoutFiles
     setBusy(true); setError(undefined);
     const r = await window.claude.mesh!.fetchProject!({ chatId, to, ...(existing ? { existing } : {}) }).catch(() => ({ ok: false as const, failure: { reason: 'error' as const } }));
     setBusy(false);
-    if (r.ok) onCopying({ name: facts.facts.name }); else setError(r.failure);
+    if (r.ok) onCopying({ name: facts.facts.name }); else setError(theirs(r.failure));
   };
 
   if (step === 'confirm' && facts.kind === 'ok' && facts.facts.existing) {

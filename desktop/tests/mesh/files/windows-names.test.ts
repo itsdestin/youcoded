@@ -1,5 +1,7 @@
 // WHY: a name that is ordinary on Linux or a Mac but that Windows cannot write ("what?.txt", "CON", "notes.") made the whole update be refused on a Windows
 // device, and the project stopped syncing there. Now that one file is left out on that device, everything else arrives, and leaving it out is never a deletion.
+import fs from 'fs';
+import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { FilesWorld } from './world';
 
@@ -36,27 +38,46 @@ describe('file names Windows cannot write', () => {
     expect(w.events('B').filter((e) => e.type === 'refused' || e.type === 'blocked' || e.type === 'folder-mismatch')).toEqual([]);
   });
 
-  it.skipIf(process.platform === 'win32')('one such file is named to the person on the device that has it, with a name Windows can save', async () => {
-    const w = new FilesWorld(['A']);
-    let windowsHasIt = false;
-    await w.device('A', { windowsNames: false, windowsPeer: async () => windowsHasIt });
-    const project = (w as any).devs.get('A').project;
-    const listed = () => project.attentionNow().filter((a: { reason: string }) => a.reason === 'windows-name');
-    w.write('A', 'What? notes.md', 'x');
+  // The real try on a clean Windows 11: 13 files, 4 arrived, both computers said "Synced". The Windows device's own list of what it lacks is what both say it from
+  it.skipIf(process.platform === 'win32')('are said on both devices as soon as the Windows one has the project, from its own list, with no further change', async () => {
+    const w = new FilesWorld(['A', 'B']);
+    await w.device('A');
+    for (const p of ['plain.txt', 'What? notes.md', 'b: c.md']) w.write('A', p, p);
     w.write('A', 'What notes.md', 'taken');
-    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
-    // no Windows device has sync on for this project: nothing to say
-    expect(listed()).toEqual([]);
-    // one turns it on later
-    windowsHasIt = true;
-    w.write('A', 'more.md', 'z');
-    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
-    expect(listed()).toMatchObject([{ path: 'What? notes.md', to: 'What notes 2.md' }]);
-    // several: each is listed, with a name of its own
-    w.write('A', 'b: c.md', 'y'); w.write('A', 'a?.md', '1'); w.write('A', 'a*.md', '2');
-    expect(await w.quiesce({ cap: 40 })).not.toBeNull();
-    const many = listed() as Array<{ path: string; to: string }>;
-    expect(many.map((a) => a.path).sort()).toEqual(['What? notes.md', 'a*.md', 'a?.md', 'b: c.md']);
-    expect(new Set(many.map((a) => a.to.toLowerCase())).size).toBe(4);
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    // Windows gets the project only now, and nothing is changed afterwards
+    await w.device('B', { windowsNames: true, foldsNames: true });
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    const B = () => w.devs.get('B')!.project; const A = () => w.devs.get('A')!.project;
+    const said = (p: ReturnType<typeof A>) => p.attentionNow().filter((a) => a.reason === 'windows-name').map((a) => ({ path: a.path, to: a.to, device: a.device })).sort((x, y) => x.path!.localeCompare(y.path!));
+    const a8 = w.hexOf('A').slice(0, 8);
+    expect(said(B())).toEqual([{ path: 'b: c.md', to: undefined, device: a8 }, { path: 'What? notes.md', to: undefined, device: a8 }]);
+    expect(said(A())).toEqual([{ path: 'b: c.md', to: 'b- c.md', device: undefined }, { path: 'What? notes.md', to: 'What notes 2.md', device: undefined }]);
+    expect(A().behind).toEqual([w.hexOf('B')]);
+    // it is kept: the one with the files says it again after a restart, though the Windows one is off
+    w.offline.add('B');
+    await w.device('A'); expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(said(A()).map((x) => x.path)).toEqual(['b: c.md', 'What? notes.md']);
+    expect(A().behind).toEqual([w.hexOf('B')]);
+    // one that stopped syncing the project lacks nothing of it
+    await w.device('A', { peerHas: async () => false }); expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(said(A())).toEqual([]); expect(A().behind).toEqual([]);
+    await w.device('A'); expect(await w.quiesce({ cap: 40 })).not.toBeNull();
+    expect(said(A())).toHaveLength(2);
+    w.offline.delete('B');
+    // renamed there: the list empties on both
+    fs.renameSync(path.join(w.devs.get('A')!.root, 'b: c.md'), path.join(w.devs.get('A')!.root, 'b- c.md'));
+    fs.renameSync(path.join(w.devs.get('A')!.root, 'What? notes.md'), path.join(w.devs.get('A')!.root, 'What notes 2.md'));
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    expect(said(A())).toEqual([]); expect(said(B())).toEqual([]); expect(A().behind).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('two names that differ only in capitals are on the same list, so neither device reads them as all there', async () => {
+    const w = new FilesWorld(['A', 'B']);
+    await w.device('A'); await w.device('B', { windowsNames: true, foldsNames: true });
+    w.write('A', 'Readme.txt', '1'); w.write('A', 'readme.txt', '2');
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    expect(w.devs.get('B')!.project.cantHave.map((x) => x.why)).toEqual(['capitals']);
+    expect(w.devs.get('A')!.project.behind).toEqual([w.hexOf('B')]);
   });
 });

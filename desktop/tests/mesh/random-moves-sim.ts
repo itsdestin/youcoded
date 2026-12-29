@@ -81,6 +81,8 @@ export type Step =
   // 'lag': what this device sends arrives late and out of order (0 = on time again). 'kill': its app dies just before its n-th write to disk from now, and is started again after that step.
   | { k: 'lag'; d: number; ms: number; settle: boolean }
   | { k: 'kill'; d: number; after: number; settle: boolean }
+  // 'write-fail': writes of this device are refused and its app runs on: the next `times` of the chat's own files, or one other write after `after` of them
+  | { k: 'write-fail'; d: number; chat: boolean; after: number; times: number; settle: boolean }
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
 /** `both`: B already had the chat before pairing (the same lines, fewer or more). */
@@ -129,13 +131,16 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
     const k = (kind: 'continue' | 'shut' | 'offline' | 'online', d: number): Step => ({ k: kind, d, settle: true });
     out.splice(Math.floor(four() * (out.length + 1)), 0, k('continue', b), k('continue', a), k('shut', a), k('offline', a), k('continue', b), k('continue', b), k('online', a));
   }
+  // (from its own numbers again) a disk that refuses a write while the app keeps running: the chat's own file a few times in a row, or any one write
+  const five = rng(seed ^ 0x4e9d);
+  if (!focus && five() < 0.4) { const chat = five() < 0.6; out.splice(Math.floor(five() * (out.length + 1)), 0, { k: 'write-fail', d: five() < 0.5 ? -1 : Math.floor(five() * devices), chat, after: chat ? 0 : Math.floor(five() * 30), times: chat ? 1 + Math.floor(five() * 4) : 1, settle: five() < 0.6 }); }
   // half the sequences have wrong clocks
   const skew = r() < 0.5 ? Array.from({ length: devices }, () => SKEWS[n(SKEWS.length)]) : undefined;
   const both = !focus && r() < 0.3 ? (['same', 'less', 'more'] as const)[n(3)] : undefined;
   return { seed, devices, steps: out, skew, both };
 }
 const whom = (i: number): string => (i < 0 ? 'the running device' : NAMES[i]);
-export const describeStep = (s: Step): string => (s.k === 'both' ? `at once: move to ${NAMES[s.to]} on the running device, Continue here on ${whom(s.d)}` : s.k === 'move' ? `move to ${NAMES[s.to]} asked on ${whom(s.by)}${s.fault ? ` (fails: ${s.fault})` : ''}` : `${s.k} ${s.k === 'wait' ? '' : whom(s.d)}${s.k === 'kill' ? ` before write ${s.after}` : s.k === 'lag' ? ` by ${s.ms} ms` : ''}`) + (s.settle ? '' : ' [no wait]');
+export const describeStep = (s: Step): string => (s.k === 'both' ? `at once: move to ${NAMES[s.to]} on the running device, Continue here on ${whom(s.d)}` : s.k === 'move' ? `move to ${NAMES[s.to]} asked on ${whom(s.by)}${s.fault ? ` (fails: ${s.fault})` : ''}` : `${s.k} ${s.k === 'wait' ? '' : whom(s.d)}${s.k === 'kill' ? ` before write ${s.after}` : s.k === 'lag' ? ` by ${s.ms} ms` : s.k === 'write-fail' ? (s.chat ? ` the chat's file, ${s.times} times` : ` after ${s.after}`) : ''}`) + (s.settle ? '' : ' [no wait]');
 
 // ---------------------------------------------------------------- which device a call into the app belongs to (the same way move-late-news.test.ts does it)
 const who = new AsyncLocalStorage<string>();
@@ -184,7 +189,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   let broke: Broken | null = null;
   const breaks = (kind: string, detail: string): void => { broke ??= new Broken(kind, detail); };
   /** Faults: the device whose app dies before its n-th write; the devices that are dead until restarted. */
-  const armed: Record<string, number> = {}; const dead = new Set<string>();
+  const armed: Record<string, number> = {}; const refusing: Record<string, { chat: boolean; after: number; times: number }> = {}; const dead = new Set<string>();
   /** The devices that have started writing a hand-over during this move. */
   const handed = new Set<string>();
   /** The session that was ended during the current step: what its file held when it exited. */
@@ -380,7 +385,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     await drive(by, `the window of ${by} follows its move`, () => followMove({
       moveChat: async () => ({ ok: true as const, chatId: CHAT }), oldSessionId: old, gapMs: 1, tries: 3,
       openChat: async (c) => { const r = await new MeshDevicesUi(dev[by].svc).openChat(c); if (r.ok) opened = r.sessionId; return r; },
-      destroyOld: () => { why(`${by} old tab destroyed (opened ${opened === old ? 'the same' : opened})`); if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
+      destroyOld: () => { why(`${by} old tab destroyed (opened ${opened === old ? 'the same' : opened})`); if (opened === old) app[by].tab = null;
+        // the window ends the program it replaces: a copy left open from pairing has nobody else to end it (its chat named no computer, so nothing was handed over)
+        else if (extra.has(by) && held(by)) emptied(by); }, shown: () => false, onMoveFailed: () => undefined,
       onOpenFailed: () => undefined, onDone: () => undefined,
     }, { chatId: CHAT }));
   };
@@ -522,7 +529,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   };
   const note = (d: string, kind: 'p' | 'r', num: number): string => { const id = `«${kind}${num}»`; written.push({ id, on: d }); return id; };
   /** What the last move or "Continue here" told the person, checked once the world is quiet. */
-  let told: { what: string; on: string; ok: boolean; wasOpen: boolean; owner: string | null; run: string; /** the refusal says the chat went there all the same (it would not start) */ went?: boolean } | null = null;
+  let told: { what: string; on: string; ok: boolean; wasOpen: boolean; owner: string | null; run: string; /** the refusal says the chat went there all the same (it would not start, or is still arriving) */ went?: boolean } | null = null;
   const honest = async (): Promise<void> => {
     // (an app killed AFTER it answered runs nothing when it comes back: that says nothing about the answer)
     if (!told || live().some((d) => !online(d)) || removed.has(told.on) || dead.has(told.on) || runOf(told.on) !== told.run) return;
@@ -603,7 +610,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if ((ok || lost || (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
-      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck' };
+      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: ['cannot-start', 'chat-arriving'].includes((r as { reason?: string }).reason ?? '') || app[to].fault === 'old-stuck' };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
       return;
     }
@@ -703,7 +710,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           if (had.has(m) && !lagged.size && online(d)) breaksNow('press-lost-a-line', `${d} continued without ${m}, which ${from}, connected to it, showed in the chat`);
           inMain.delete(m);
         }
-        told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d) };
+        told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d), /* ("still arriving": the chat came and its file is not written yet) */ went: (r as { failure?: { reason?: string } }).failure?.reason === 'chat-arriving' };
         return;
       }
       case 'probe': {
@@ -769,11 +776,19 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       }
       case 'lag': lag(d, s.ms); return;
       case 'kill': if (online(d)) armed[d] = s.after; return;
+      case 'write-fail': refusing[d] = { chat: s.chat, after: s.after, times: s.times }; return;
       case 'wait': await W.elapse(1_000 * (1 + Math.max(0, s.d) * 7), 1_000); return;
     }
   };
 
   try {
+    hooks.fails = (file) => {
+      const d = names.find((x) => file.startsWith(W.dirs[x] + path.sep)); const r = d ? refusing[d] : undefined;
+      if (!d || !r || (r.chat && !(path.dirname(file) === recordDir(d) && /\.jsonl/.test(path.basename(file)))) || r.after-- > 0) return false;
+      if (--r.times <= 0) delete refusing[d];
+      trace?.(`    ${d} cannot write ${path.relative(W.dirs[d], file)}`);
+      return true;
+    };
     // a kill: from the armed write on, nothing this device writes reaches its disk, and it is off the network until it is started again
     hooks.dropped = (file) => {
       const d = names.find((x) => file.startsWith(W.dirs[x] + path.sep));
@@ -844,6 +859,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
 
     // ---- everyone back and quiet: everything holds, and the chat can still be moved and written to
     for (const d of Object.keys(armed)) delete armed[d];
+    for (const d of Object.keys(refusing)) delete refusing[d];
     await revive();
     for (const d of live()) { dev[d].carrier.setOnline(true); app[d].fault = null; app[d].waiting = false; if (app[d].replying) await step({ k: 'finish', d: live().indexOf(d), settle: true }); }
     trace?.('--- everyone back');
@@ -894,7 +910,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (e instanceof Error) Object.assign(e, { traffic });
     throw e;
   } finally {
-    hooks.dropped = null;
+    hooks.dropped = null; hooks.fails = null;
     HostChange.prototype.handOver = realHandOver;
     // WHY woken: a program still "coming up" when a run fails would stay coming up into the next seed (one chat id, one list of starts in this process)
     for (const wake of asleep) wake();
