@@ -38,7 +38,7 @@ export default { async fetch(req, env) {
 /** Each statement of a migration file (a trigger's body keeps its own semicolons). */
 function statements(sql: string): string[] {
   const out: string[] = []; let cur = '';
-  for (const line of sql.split('\n').map((l) => l.replace(/--.*$/, '').trim()).filter(Boolean)) {
+  for (const line of sql.split(/\r?\n/).map((l) => l.replace(/--.*$/, '').trim()).filter(Boolean)) {
     cur += `${line} `;
     if (line.endsWith(';') && (!/CREATE TRIGGER/.test(cur) || line === 'END;')) { out.push(cur); cur = ''; }
   }
