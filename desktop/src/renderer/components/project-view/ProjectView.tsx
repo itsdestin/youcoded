@@ -39,7 +39,7 @@ import { GoneFolderRow } from './GoneFolderRow';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
-import { ONLY_HERE, syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn, stillMissingSentence } from '../sync-dot-state';
+import { ONLY_HERE, syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn, stillMissingSentence, notSyncedLines } from '../sync-dot-state';
 import { useReach } from '../mesh/reach';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
@@ -819,6 +819,7 @@ export function ProjectView(props: ProjectViewProps) {
         stopped: (heroSpace as any)?.state === 'stopped',
         waitingFor: heroDot.color === 'gray' ? waitingOn(activeProject!.path, syncStatus) : null,
         stillMissing: stillMissingSentence(activeProject!.path, syncStatus),
+        notSynced: notSyncedLines(activeProject!.path, syncStatus),
       }
     : null;
 
