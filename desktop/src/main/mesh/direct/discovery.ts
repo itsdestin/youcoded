@@ -99,7 +99,7 @@ export const isTailnetRange = (ip: string): boolean => { const a = v4(ip.replace
 /** This device's own Tailscale IPv4 addresses (on an interface that also holds a Tailscale IPv6 address). */
 export function tailnetAddresses(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = deviceInterfaces()): string[] {
   const out: string[] = [];
-  for (const list of Object.values(ifaces)) if (list?.some((i) => i.family === 'IPv6' && TAILNET_V6.test(i.address))) for (const i of list) if (i.family === 'IPv4' && isTailnetRange(i.address)) out.push(i.address);
+  for (const list of Object.values(ifaces)) if (list?.some((i) => i.family === 'IPv6' && TAILNET_V6.test(i.address))) for (const i of list) if (i.family === 'IPv4' && isTailnetRange(i.address) && (!i.netmask || i.netmask === '255.255.255.255')) out.push(i.address);
   return out;
 }
 

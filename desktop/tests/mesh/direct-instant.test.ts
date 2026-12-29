@@ -3,7 +3,7 @@ import os from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tailnetAddresses } from '../../src/main/mesh/direct/discovery';
 import { isKnock, knockPacket, type Knock } from '../../src/main/mesh/direct/knock';
-import { tailnetPair } from '../../src/main/mesh/direct/where';
+import { networkMark, tailnetPair } from '../../src/main/mesh/direct/where';
 import { DirectCarrier, type Remembered } from '../../src/main/mesh/direct/peers';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { until } from './join-world';
@@ -35,7 +35,7 @@ describe('the knock', () => {
     let heard!: (from: string) => void;
     const ear: Knock = { start: (h) => { heard = h; }, send: () => undefined, stop: () => undefined };
     const b = make(B); const port = await b.start();
-    const remembered: Remembered = { where: { hosts: ['127.0.0.1'], port, punch: 40_000, ask: false }, mine: undefined, net: { v4: 'elsewhere', v6: [] }, at: Date.now() };
+    const remembered: Remembered = { where: { hosts: ['127.0.0.1'], port, punch: 40_000, ask: false }, mine: undefined, net: networkMark('127.0.0.1')!, at: Date.now() };
     // a recheck far longer than the test: only the knock can cause the call
     const a = make(A, { knock: ear, remembered: { list: [[B.deviceId.toString('hex'), remembered]], save: () => undefined }, limits: { recheckMs: 3_600_000 } });
     await a.start();
@@ -44,9 +44,40 @@ describe('the knock', () => {
     await until(() => a.connected && b.connected, 'connected', 3_000);
   });
 
-  it('is sent at the start and when the device comes back', async () => {
+  it('calls nobody for a device told on another network, whatever address asks', async () => {
+    let heard!: (from: string) => void;
+    const b = make(B); const port = await b.start();
+    const elsewhere: Remembered = { where: { hosts: ['127.0.0.1'], port, punch: 40_000, ask: false }, mine: undefined, net: { v4: '192.168.77.2/255.255.255.0', v6: [] }, at: Date.now() };
+    const a = make(A, { knock: { start: (h) => { heard = h; }, send: () => undefined, stop: () => undefined }, remembered: { list: [[B.deviceId.toString('hex'), elsewhere]], save: () => undefined }, limits: { recheckMs: 3_600_000 } });
+    await a.start();
+    heard('127.0.0.1');
+    await new Promise((r) => setTimeout(r, 400));
+    expect(a.connected || b.connected).toBe(false);
+  });
+
+  it('never cuts a connection that is in use', async () => {
+    let heard!: (from: string) => void;
+    const b = make(B); const port = await b.start();
+    const here: Remembered = { where: { hosts: ['127.0.0.1'], port, punch: 40_000, ask: false }, mine: undefined, net: networkMark('127.0.0.1')!, at: Date.now() };
+    const dropped: string[] = [];
+    let now = Date.now();
+    const a = make(A, { knock: { start: (h) => { heard = h; }, send: () => undefined, stop: () => undefined }, remembered: { list: [[B.deviceId.toString('hex'), here]], save: () => undefined }, limits: { recheckMs: 3_600_000 }, now: () => now, log: (e, f) => { if (e === 'direct-disconnected') dropped.push(String(f?.why)); } });
+    await a.start(); heard('127.0.0.1');
+    await until(() => a.connected && b.connected, 'connected', 3_000);
+    now += 8_000; heard('127.0.0.1');
+    expect(dropped).toEqual([]);
+    now += 20_000; heard('127.0.0.1');   // silent for longer than the pings allow: it is gone
+    expect(dropped).toEqual(['came-back']);
+  });
+
+  it('is sent at the start and when the device comes back, and never by a device that knows of no other', async () => {
     let sent = 0;
-    const a = make(A, { knock: { start: () => undefined, send: () => { sent++; }, stop: () => undefined } });
+    const knock: Knock = { start: () => undefined, send: () => { sent++; }, stop: () => undefined };
+    const alone = make(B, { knock });
+    await alone.start(); await alone.wake();
+    expect(sent).toBe(0);
+    const known: Remembered = { where: { hosts: ['127.0.0.1'], port: 1, punch: 40_000, ask: false }, mine: undefined, net: { v4: 'elsewhere', v6: [] }, at: Date.now() };
+    const a = make(A, { knock, remembered: { list: [[B.deviceId.toString('hex'), known]], save: () => undefined } });
     await a.start();
     expect(sent).toBe(1);
     await a.wake();
