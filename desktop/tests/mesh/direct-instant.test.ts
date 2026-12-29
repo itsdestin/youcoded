@@ -51,6 +51,7 @@ describe('the knock', () => {
     const a = make(A, { knock: { start: (h) => { heard = h; }, send: () => undefined, stop: () => undefined }, remembered: { list: [[B.deviceId.toString('hex'), elsewhere]], save: () => undefined }, limits: { recheckMs: 3_600_000 } });
     await a.start();
     heard('127.0.0.1');
+    // settle: what follows is that nothing connected
     await new Promise((r) => setTimeout(r, 400));
     expect(a.connected || b.connected).toBe(false);
   });
