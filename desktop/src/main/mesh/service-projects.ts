@@ -688,7 +688,7 @@ export class MeshProjects {
     // (before the folder is marked as the Mesh's: after a stop or a switch of set nothing would take the mark off again)
     if (this.#closed || this.#files !== files) throw new Error('project files restarted while this folder was being shared');
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), notes: () => this.settleProjectNotes(projectId, space.root), onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.#otherProjects?.anyHas(projectId, this.mesh.roster.activeDevices().filter((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.mesh.id.deviceId)).map((d) => toHex(d.deviceId))) ?? false, ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { run: async () => runOf((await this.mesh.settingsOf(stopKey(projectId))).onAgain), notes: () => this.settleProjectNotes(projectId, space.root), onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, peerHas: async (d) => this.#otherProjects?.anyHas(projectId, [d]) ?? true, oldSyncTwoWay: async () => (await (this.mesh.o.oldSyncTwoWay?.() ?? true)), ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       const had = await fs.promises.access(path.join(space.root, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history yet */);
@@ -903,7 +903,7 @@ export class MeshProjects {
     return [...this.#sharedProjects.values()].flatMap((h) => {
       const off = h.project.waitingForOff()[0] ?? h.project.behindOff();
       const joining = off ? [{ folder: h.folder, device: named(off) }] : h.project.behind.length ? [{ folder: h.folder, device: '' }] : [];
-      return joining.length || !(missing(h.id) || h.project.anyLocked) ? joining : [{ folder: h.folder, device: holder }];
+      return joining.length || !(missing(h.id) || h.project.anyLocked || h.project.cantHave.length) ? joining : [{ folder: h.folder, device: holder }];
     });
   }
   async retryProject(folder: string): Promise<void> {
