@@ -1,5 +1,7 @@
 // Two names that differ only in capitals ("report.txt" and "Report.txt") cannot both be on a Mac or Windows. There, one is renamed, on every
 // device, and nothing is lost. Real git, real carrier; B is told to fold names (this machine does not).
+import fs from 'fs';
+import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { FilesWorld } from './world';
@@ -34,5 +36,22 @@ describe('names that differ only in capitals', () => {
     }
     expect(w.files('A')).toEqual(w.files('B'));
     expect(w.devs.get('B')!.project.attentionNow()).toEqual([]);
+  }, 600_000);
+});
+
+// Sync set up again on a folder that holds the SECOND of two names: made here by letting B hold both, leaving only the second, and then folding.
+describe('a history holding a pair, taken over where the folder has the second name', () => {
+  it.each([['as it was', 'lower\n'], ['edited', 'lower, edited\n']])('%s: the second moves to its new name, the first is written, nothing is lost or repeated', async (_how, onDisk) => {
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B');
+    w.write('A', 'Notes.md', 'capital\n'); w.write('A', 'notes.md', 'lower\n'); w.write('A', 'Docs/x.md', 'x\n'); w.write('A', 'docs/y.md', 'y\n');
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    w.rm('B', 'Notes.md'); fs.rmSync(path.join(w.devs.get('B')!.root, 'Docs'), { recursive: true });
+    fs.writeFileSync(path.join(w.devs.get('B')!.root, 'notes.md'), onDisk);
+    await w.device('B', { foldsNames: true });
+    expect(await w.quiesce({ cap: 80 })).not.toBeNull();
+    for (const d of ['A', 'B']) {
+      expect(w.files(d)).toEqual(['Docs/x.md', 'Notes.md', 'docs 2/y.md', 'notes 2.md']);
+      expect([w.read(d, 'Notes.md'), w.read(d, 'notes 2.md'), w.read(d, 'Docs/x.md'), w.read(d, 'docs 2/y.md')]).toEqual(['capital\n', onDisk, 'x\n', 'y\n']);
+    }
   }, 600_000);
 });

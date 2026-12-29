@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, caseRenames, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, caseRenames, foldComponent, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -1457,6 +1457,42 @@ export class MeshProject {
     return names.size ? this.hist.renamed(commit, names) : commit;
   }
 
+  /**
+   * A history taken over with a pair (as when sync is set up again) can meet a folder that holds the SECOND of the two. That file goes to the name the
+   * second one now has, edits and all, and the first is written under its own spelling: left in place it would be saved as the first's new text.
+   * Answers new name -> the version it came from. Safe to run again after a stop part way.
+   */
+  private async respell(from: string, to: ReadonlyMap<string, { oid: string; mode: string }>, skip: ReadonlySet<string>, copies: string[]): Promise<Map<string, string>> {
+    const had = await this.hist.treeEntries(from);
+    const names = caseRenames([...had].filter(([p, e]) => e.mode.startsWith('100') && !this.neverHere(p)).map(([p]) => p));
+    // WHY the listing and not a look-up: here both spellings find the same file
+    const spelled = async (rel: string): Promise<boolean> => {
+      let dir = this.root;
+      for (const part of rel.split('/')) { if (!(await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no such folder */)).includes(part)) return false; dir = path.join(dir, part); }
+      return true;
+    };
+    const moved = new Map<string, string>();
+    for (const [p, name] of names) {
+      if (to.has(p) || !to.has(name) || !(await spelled(p)) || await this.cannotTouch(p)) continue;
+      const full = path.join(this.root, name);
+      await this.gone(() => this.mkdirBelowRoot(path.dirname(full)));
+      if (await this.lstatOrNull(full)) continue;
+      await fs.promises.rename(path.join(this.root, p), full);
+      await this.pruneEmptyDirs(path.dirname(path.join(this.root, p)));
+      moved.set(name, had.get(p)!.oid);
+    }
+    // the names that kept theirs, where this folder has not got them yet
+    const fold = (rel: string): string[] => rel.split('/').map(foldComponent);
+    const other = [...names.keys()].map((p) => ({ parts: p.split('/'), key: fold(p) }));
+    for (const [p, e] of to) {
+      const parts = p.split('/'); const key = fold(p);
+      const twin = other.some((o) => key.some((_, i) => o.key.slice(0, i + 1).join('/') === key.slice(0, i + 1).join('/') && o.parts.slice(0, i + 1).join('/') !== parts.slice(0, i + 1).join('/')));
+      if (!twin || skip.has(p) || had.get(p)?.oid !== e.oid || await this.lstatOrNull(path.join(this.root, p))) continue;
+      await this.put(p, e, '', true, copies);
+    }
+    return moved;
+  }
+
   // (a large file's note costs nothing here: the file comes later, and is checked against the room then)
   // WHY all the files TOGETHER against the room left: each file is under the size cap, but their sum was never looked at, and git keeps identical content
   // once, so a transfer of a few kilobytes can unpack into more than the disk holds. Small updates always go through (a nearly full disk still syncs notes).
@@ -1496,6 +1532,7 @@ export class MeshProject {
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
     // WHY: a name never written here because another takes its place reaches that other file, which its deletion must not take
     const notMine = new Set(from ? (await this.ownScanOf(from)).unwritable : []);
+    const moved = notMine.size ? await this.respell(from!, toEntries, skip, copies) : new Map<string, string>();
     for (const c of changes) {
       if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path)) continue;
       const was = held[c.path]?.base || c.base;
@@ -1511,7 +1548,7 @@ export class MeshProject {
     for (const c of changes) {
       if (skip.has(c.path) || c.next === null) continue;
       // (a file that comes back to the name of one still waiting to go replaces that old version, not a person's edit of it)
-      const base = held[c.path]?.base ?? c.base ?? toTrash[c.path] ?? '';
+      const base = held[c.path]?.base ?? c.base ?? toTrash[c.path] ?? moved.get(c.path) ?? '';
       const done = await this.put(c.path, c.next, base, true, copies);
       if (done === 'written' || done === 'kept') delete held[c.path]; else held[c.path] = { base, why: done };
       if (done === 'kept') keptLocal.push(c.path);
