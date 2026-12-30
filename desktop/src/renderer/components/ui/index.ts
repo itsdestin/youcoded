@@ -72,3 +72,5 @@ export { StatusStrip } from './StatusStrip';
 
 export { DocumentTabs } from './DocumentTabs';
 export type { DocumentTab } from './DocumentTabs';
+
+export { VersionRow } from './VersionRow';
