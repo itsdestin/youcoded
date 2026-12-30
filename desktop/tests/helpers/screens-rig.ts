@@ -33,6 +33,8 @@ export interface Rig {
   parse: () => void;
   /** How many times the screens told the queue that input became safe. */
   wakes: () => number;
+  /** How many of those came while a message could really be typed. */
+  safeWakes: () => number;
 }
 
 export function makeRig(opts: { started?: boolean; claude?: boolean } = {}): Rig {
@@ -51,9 +53,9 @@ export function makeRig(opts: { started?: boolean; claude?: boolean } = {}): Rig
   });
   const live = new SessionLiveFacts({ publish, records, isClaude: () => opts.claude !== false, now: () => t });
   const timers: Array<{ at: number; fn: () => void; dead?: boolean; every?: number }> = [];
-  let wakes = 0;
-  const screens = new SessionScreens({
-    onQueueInputReady: () => { wakes++; },
+  let wakes = 0; let safeWakes = 0;
+  const screens: SessionScreens = new SessionScreens({
+    onQueueInputReady: () => { wakes++; if (screens.queueInputSafe(S)) safeWakes++; },
     records, live, isClaude: () => opts.claude !== false, now: () => t,
     setTimer: (fn, ms) => { const e = { at: t + ms, fn }; timers.push(e); return e; },
     clearTimer: (h) => { if (h) (h as any).dead = true; },
@@ -102,6 +104,7 @@ export function makeRig(opts: { started?: boolean; claude?: boolean } = {}): Rig
     parse: () => { const all = held ?? []; held = null; for (const go of all) go(); },
     note: (type, payload) => { records.note(S, type, payload); },
     wakes: () => wakes,
+    safeWakes: () => safeWakes,
   };
 }
 
