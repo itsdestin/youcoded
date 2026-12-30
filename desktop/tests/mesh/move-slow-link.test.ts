@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatMover } from '../../src/main/mesh/move-chat';
 import { SideFiles } from '../../src/main/mesh/side-files/sync';
 import { cc } from './support/store/fixtures';
-import { serviceWorld } from './service-world';
+import { FetchClient } from '../../src/main/mesh/files/fetch';
+import { moveAsAsked, serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
@@ -103,4 +104,66 @@ describe('a move over a link that leaves questions unanswered', () => {
     release();
     await W.until(there, 'the files arrived after all', 120_000);
   }, 180_000);
+
+  it('files that have not changed since they were fetched are not asked for again after the hand-over', async () => {
+    const { A, B, there, to } = await world();
+    const after = sinceHandOver(A.svc.status().deviceId, to);
+    expect(await moveAsAsked(W, B, to, CHAT, 'p1', 'the move answered', { start: false })).toEqual({ ok: true });
+    await W.until(there, 'the helper file is on B', 60_000);
+    expect(after()).not.toContain('file list');
+  }, 180_000);
+
+  it('a file whose content changed is asked about again, though its size and time did not', async () => {
+    const { A, B, to } = await world();
+    // (a rewritten file: a .jsonl changed in place counts as a second version and is set aside)
+    const file = path.join(A.claudeDir, '-synthetic-project', ID, 'subagents', 'agent-a1.meta.json');
+    fs.writeFileSync(file, '{"a":1}\n');
+    const after = sinceHandOver(A.svc.status().deviceId, to);
+    const real = ChatMover.prototype.prepare;
+    // changed once B has its copy, before A closes the chat
+    vi.spyOn(ChatMover.prototype, 'prepare').mockImplementation(async function (this: ChatMover, ...a) {
+      const said = await real.apply(this, a);
+      if (said === null) { const was = fs.statSync(file); fs.writeFileSync(file, '{"a":2}\n'); fs.utimesSync(file, was.atime, was.mtime); }
+      return said;
+    });
+    expect(await moveAsAsked(W, B, to, CHAT, 'p1', 'the move answered', { start: false })).toEqual({ ok: true });
+    await W.until(() => after().includes('file list'), 'B asked A what it has now', 60_000);
+  }, 180_000);
+
+  it('asks the computer that has the chat while the files are still coming, not after them', async () => {
+    const { A, B, to, runsOn } = await world();
+    let release!: () => void; const gate = new Promise<void>((done) => { release = done; });
+    const real = SideFiles.prototype.prefetchSideFiles;
+    vi.spyOn(SideFiles.prototype, 'prefetchSideFiles').mockImplementation(function (this: SideFiles, ...a) { return gate.then(() => real.apply(this, a)); });
+    const roles = heardBy(A.svc.status().deviceId);
+    // pressed on B, the computer the chat is going to
+    const pressed = B.svc.moveChatTo(to, CHAT, false, undefined, { press: 'p1', start: false });
+    await W.until(() => roles.includes('give'), 'A was asked while B still waits for the files', 4_000);
+    expect(await runsOn()).toBe(A.svc.status().deviceId);
+    release();
+    expect(await W.during(pressed, 'the move answered')).toEqual({ ok: true });
+  }, 180_000);
 });
+
+/** What B hears from A and asks of A about the files, in order. */
+function sinceHandOver(a: string, b: string) {
+  const seen: string[] = heardBy(b);
+  const proto = FetchClient.prototype as unknown as { prepare(to: string, kind: string, ...rest: unknown[]): Promise<unknown> };
+  const real = proto.prepare;
+  vi.spyOn(proto, 'prepare').mockImplementation(function (this: unknown, to, kind, ...rest) {
+    if (to === a && kind === 'fetch.side') seen.push('file list');
+    return real.call(this, to, kind, ...rest);
+  });
+  return () => { expect(seen).toContain('yours'); return seen.slice(seen.indexOf('yours') + 1); };
+}
+
+/** The requests the device `id` hears, by role. */
+function heardBy(id: string): string[] {
+  const roles: string[] = [];
+  const serve = ChatMover.prototype.serve;
+  vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(function (this: ChatMover, from, a) {
+    if (from !== id) roles.push(a.role);
+    return serve.call(this, from, a);
+  });
+  return roles;
+}

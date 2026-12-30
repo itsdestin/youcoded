@@ -55,6 +55,18 @@ describe('a synced project costs about twice its size, not three times', () => {
   }, 300_000);
 });
 
+describe('git does not tidy the history by itself', () => {
+  // WHY: its background tidy-up beside the app's own gathering left two whole copies of the history (seen in about half of runs on a busy computer)
+  it('a save starts no background tidy-up', async () => {
+    const trace = path.join(tmp('trace-'), 'git.txt'); const before = process.env.GIT_TRACE2; process.env.GIT_TRACE2 = trace;
+    try { const w = new FilesWorld(['A', 'B']); await w.all(); w.write('A', 'a.txt', 'x\n'); expect(await w.quiesce()).not.toBeNull(); }
+    finally { if (before === undefined) delete process.env.GIT_TRACE2; else process.env.GIT_TRACE2 = before; }
+    const ran = fs.readFileSync(trace, 'utf8');
+    expect(ran).toMatch(/ start .* commit /);
+    expect(ran).not.toMatch(/ start .* maintenance run /);
+  }, 120_000);
+});
+
 describe('what a refused update can reach', () => {
   it('nothing: no name points at it, the history and the folder are as they were; a truncated one leaves nothing either', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();

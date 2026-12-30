@@ -164,6 +164,9 @@ export interface ProjectOptions {
   brakeMaxMs?: number;
 }
 
+// WHY: after a commit git starts its own tidy-up in the background. It rewrites the whole history, and beside the app's own gathering (consolidateSoon) each keeps
+// the copy it wrote: the project then takes about three times its size. The app tidies for itself, so git's waits its turn in the queue (gcLocked) or does not run.
+const NO_BACKGROUND_TIDY = ['-c', 'maintenance.auto=false', '-c', 'gc.autoDetach=false'];
 // How many rounds in a row the tidy-up may be skipped while other work waits (see gcLocked). It is not a hard cost: the tidy-up only counts a round and runs `git gc --auto`, which does nothing until a repack is really due.
 const GC_MAX_SKIPS = 20;
 /** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
@@ -330,7 +333,7 @@ export class MeshProject {
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
       madeByProgram: (rels) => generatedAmong(this.root, rels, async (dir) => (await this.sgit.run(['ls-files', '-z', '--', dir])).out !== ''),
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
-    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: () => [...oldGitFlush(), ...longPaths()], travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: () => [...oldGitFlush(), ...longPaths(), ...NO_BACKGROUND_TIDY], travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
       extraIgnores: this.ignores = ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
@@ -2176,7 +2179,7 @@ export class MeshProject {
   // The tidy-up is a "once every N rounds" job, so skipping one under load only moves it to a quieter round; the alternative (letting it run beside a snapshot) is what made a snapshot fail with "cannot lock ref" (live run 10).
   // WHY it still runs after GC_MAX_SKIPS skips in a row (review T8): on a project that is never quiet the counter that decides when the tidy-up is due only advances when it runs, so skipping for ever would mean it never ran.
   #gcSkipped = 0;
-  gcLocked(): Promise<void> { return this.serial(async () => { if (this.#pending > 1 && this.#gcSkipped < GC_MAX_SKIPS) { this.#gcSkipped++; return; } this.#gcSkipped = 0; await this.inner.maybeGc(this.o.space); }); }
+  gcLocked(): Promise<void> { return this.serial(async () => { if (this.consolidating) return; if (this.#pending > 1 && this.#gcSkipped < GC_MAX_SKIPS) { this.#gcSkipped++; return; } this.#gcSkipped = 0; await this.inner.maybeGc(this.o.space); }); }
   /** Does that device already hold this commit (its last reported head is the commit or builds on it)? Used to let go of a prepared copy of the whole project once the device that asked for it has the project. */
   peerHolds(device: string, tip: string): Promise<boolean> {
     return this.serial(async () => {

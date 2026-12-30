@@ -960,6 +960,7 @@ export class MeshChats {
         await this.onControlChanged(chat);
         return entry;
       },
+      sideMark: async (chat) => (await this.#side?.mark(chat)) ?? null,
       reopen: async (chat) => { await this.startChatHere(chat); },
       gone: (chat, to, windowId, sessionId, askedHere) => {
         this.noteLeft(chat, to);
@@ -1055,7 +1056,7 @@ export class MeshChats {
           // a move is a person's press: a copy left open here must not keep the chat waiting for it to close
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
           step('readyMs');
-          const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from });
+          const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from, same: wish.side });
           step('sideFilesMs');
           // WHY the "can you run it" yes is counted from now: the asker asks again, and that start is still the one it expects
           if (!inPlace && wish.start) return { ok: false, reason: 'chat-checking' };
@@ -1152,7 +1153,7 @@ export class MeshChats {
     return ahead.doneAt === undefined || !ahead.passing || ahead.tries >= SIDE_AHEAD_TRIES || this.mesh.now() - ahead.since >= SIDE_AHEAD_LIMIT_MS;
   }
   /** Helpers' work and attachments, fetched before the program starts. False: still coming, so the start waits. After the limit it goes on; the fetch does too. */
-  private async sideFilesBeforeStart(chat: string, waitMs: number, began?: { entry: string; from: string }): Promise<boolean> {
+  private async sideFilesBeforeStart(chat: string, waitMs: number, began?: { entry: string; from: string; same?: string }): Promise<boolean> {
     let coming = this.#sideComing.get(chat);
     // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
     if (began && coming?.entry !== began.entry) {
@@ -1162,7 +1163,7 @@ export class MeshChats {
       // WHY stopped: it only fills our own copy and holds the turn; the fetch below is written down as owed and puts files in place, keeping what has arrived
       if (waitedOut) ahead.stop.abort();
       const next = { entry: began.entry, done: false, until: this.mesh.now() + SIDE_CATCH_UP_MS, gone: Promise.resolve() };
-      next.gone = this.fetchSideFiles(chat, began.from)
+      next.gone = this.fetchSideFiles(chat, began.from, { same: began.same })
         .then((r) => {
           if (r.ok) return;
           this.mesh.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files });
@@ -1619,6 +1620,7 @@ export class MeshChats {
     try {
       // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
       let press: string | undefined;
+      let ahead: ReturnType<ChatMover['askAhead']> | undefined;
       if (!check) {
         press = o.press ?? randomBytes(12).toString('hex');
         const p = this.presses.of(chat, press, true); p.to = deviceHex;
@@ -1630,11 +1632,14 @@ export class MeshChats {
           const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };
           // WHY before the move: the move holds the chat, and a fetch can take minutes. A Cancel or a close ends the wait at once
           const ended = new Promise<null>((done) => { p.ended.signal.addEventListener('abort', () => done(null), { once: true }); });
-          const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), press }), ended]);
+          const wanted = { ...o, ...(model ? { model } : {}), press };
+          const fetching = this.#mover.prepare(deviceHex, chat, wanted);
+          ahead = this.#mover.askAhead(deviceHex, chat, wanted);
+          const coming = await Promise.race([fetching, ended]);
           const off = this.presses.refusal(press) ?? coming; if (off) { if (off !== 'chat-arriving') this.mesh.bg('let waiting messages go', this.#mover.release(chat)); return { ok: false, reason: off }; }
         }
       }
-      const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}) });
+      const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}), ...(ahead ? { ahead } : {}) });
       if (!check && !r.ok && !['reply-running', 'message-waiting', 'chat-arriving'].includes(r.reason)) this.mesh.bg('let waiting messages go', this.#mover.release(chat));
       if (!check) this.mesh.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
     } finally { if (!check) { this.#initiated.delete(chat); this.#showOwed(chat); } }
@@ -2220,7 +2225,7 @@ export class MeshChats {
     return out;
   }
   /** THE MOVE'S STEP (side-files/sync.ts `fetchSideFiles`): after the chat's file is placed here, before its program starts. `signal` = "go on without". */
-  async fetchSideFiles(chat: string, from: string, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<SideResult> { return this.#side ? this.#side.fetchSideFiles(chat, from, o) : { ok: false, reason: 'error', missing: { files: 0, bytes: 0 } }; }
+  async fetchSideFiles(chat: string, from: string, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; same?: string }): Promise<SideResult> { return this.#side ? this.#side.fetchSideFiles(chat, from, o) : { ok: false, reason: 'error', missing: { files: 0, bytes: 0 } }; }
   async sideSweep(): Promise<void> { await this.#side?.sweep(); }
   get watchOpens() { return this.#watchOpens; }
   get repNow() { return this.#rep; }
