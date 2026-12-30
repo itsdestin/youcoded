@@ -647,7 +647,7 @@ export const goneWords = {
 };
 
 /** DRAFT words: in the open chat, when its file can no longer be followed. */
-export const chatStoppedWords = { line: 'This chat has stopped syncing. Your other devices may not have its newest messages.' };
+export const chatStoppedWords = { line: 'This chat isn’t syncing to your other devices.' };
 
 /** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
 export const sameProjectWords = {
