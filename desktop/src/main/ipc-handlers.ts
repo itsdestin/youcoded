@@ -2028,6 +2028,8 @@ export function registerIpcHandlers(
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
       log: (line) => log('WARN', 'Mesh', line),
+      viewOpened: (sessionId, chatId, provider, instance) => welcomeBackStore?.trackView(sessionId, chatId, provider, instance),
+      viewClosed: (sessionId) => welcomeBackStore?.untrackView(sessionId),
       focusTab: (id, sessionId) => {
         const target = webContents.fromId(id);
         if (!target) return;
@@ -2068,6 +2070,7 @@ export function registerIpcHandlers(
     start: (opts) => createSession(null, opts),
     past: async () => listPastSessions(undefined, await nativeHost?.listAsync(), undefined, await runtime?.agy.listSaved()),
     showElsewhere: async (chat) => activeMeshUi()?.openChat(chat, undefined, undefined, undefined, true),
+    restoreView: async (chat, tab, place) => (await activeMeshUi()?.restoreView(chat, tab, place)) ?? { ok: false, reason: 'not-available' },
   }))
     .catch((cause) => { log('ERROR', 'Reopen', 'the chats open at quit could not be reopened', { error: String(cause) }); return []; }));
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {

@@ -30,6 +30,8 @@ import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
+import { readStoredPage } from './preview-page';
+import type { TranscriptPageResult } from '../../shared/types';
 import { kindOfChatId, providerOfKind, type MeshChatKind, byKind, needsModelSetUpHere } from '../../shared/mesh-chat-kind';
 import { defaultProjectFolder } from './transcript-place';
 
@@ -463,6 +465,34 @@ export class MeshDevicesUi {
     if (!r.ok && r.sessionId && !look && !stillWanted) { app.front?.(r.sessionId, windowId); return { ok: true, sessionId: r.sessionId, alreadyShown: true }; }
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
+    return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
+  }
+  /** The newest page of a chat from the copy stored here, stamped with a tab's id, or null when nothing whole is stored. */
+  async storedPage(chatId: string, tab: string): Promise<TranscriptPageResult | null> {
+    const kind = kindOfChatId(chatId);
+    const source = await this.previewSource(kind, chatId.slice(chatId.indexOf(':') + 1), false);
+    if (!source || 'waiting' in source) return null;
+    return readStoredPage(this.copyLines, { version: source.version, lines: source.lines, sessionId: tab, before: null, format: kind === 'claude-code' ? 'claude' : 'native' });
+  }
+  /**
+   * Put back, at launch, a tab that only showed a chat another computer runs. Never starts it there (`watchChat` with false) and never moves it. With that computer off the tab shows the copy stored here and the
+   * offline state, and fills when it is back.
+   */
+  async restoreView(chatId: string, tab: string, place: number): Promise<MeshOpenChatResult> {
+    const svc = this.#svc;
+    const f = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
+    if (!f) return { ok: false, reason: 'no-such-chat' };
+    if (f.flags?.complete) return { ok: false, reason: 'closed' };
+    if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
+    const row = (await svc.chats(chatId)).find((r) => r.chatId === chatId);
+    const version = (row?.versions.find((v) => v.version === row.mainVersion) ?? row?.versions.find((v) => v.writer === f.device))?.version;
+    const app = meshWatcher();
+    if (!app) return { ok: false, reason: 'not-available' };
+    if (!version) return { ok: false, reason: 'copy-not-here-yet' };
+    const proxy = svc.watchChat(f.device, version, false);
+    const r = await app.show(proxy, { name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), restored: { tab, place, page: () => this.storedPage(chatId, tab) } });
+    if (!r.ok && proxy.chatClosed) return { ok: false, reason: 'closed' };
+    if (r.ok) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
   }
   // ---- a new chat that runs on another device (new-chat.ts). The form's choices come from the offer of the device picked.

@@ -54,3 +54,19 @@ describe('a press on a chat that already has a tab here', () => {
     expect(seam.active).toBe(AGY_ID);
   });
 });
+
+describe('a view tab put back at launch', () => {
+  it('goes to its old place and leaves the chat on screen alone', async () => {
+    const listening: Array<(info: unknown) => void> = [];
+    const announce = (info: unknown): void => { listening.forEach((cb) => cb(info)); };
+    await mountAgyApp({ beforeRender: () => {
+      const c = window.claude as any; const on = c.on;
+      c.on = new Proxy(on, { get: (t, k) => (k === 'sessionCreated' ? (cb: (info: unknown) => void) => { listening.push(cb); return t.sessionCreated(cb); } : Reflect.get(t, k)) });
+    } });
+    await waitFor(() => expect(seam.sessions.map((s) => s.id)).toEqual([AGY_ID]));
+    await act(async () => { announce({ id: 'viewed', name: 'There', cwd: '/p', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1, provider: 'claude', restored: { place: 0 } }); });
+    expect(listening.length).toBeGreaterThan(0);
+    await waitFor(() => expect(seam.sessions.map((s) => s.id)).toEqual(['viewed', AGY_ID]));
+    expect(seam.active).toBe(AGY_ID);
+  });
+});
