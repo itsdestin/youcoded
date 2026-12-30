@@ -24,6 +24,7 @@ describe.each(['Stop syncing', 'Remove from the list', 'the Mesh stopping'])('%s
     void (seen[0] as unknown as { serial(fn: () => Promise<void>): Promise<void> }).serial(() => gate);   // (a change being written, a save running)
     let done = false;
     const stopping = (how === 'the Mesh stopping' ? A.svc.stop() : A.svc.stopFolder(folder, how === 'Stop syncing')).then(() => { done = true; });
+    // settle: what follows is that the stop has not returned
     for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 10));
     expect(done).toBe(false);
     release();
