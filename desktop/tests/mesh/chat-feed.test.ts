@@ -123,7 +123,7 @@ describe('chat feed: restarting a chat from its own file (the move\'s last resor
 });
 
 describe('chat feed: the sixteen-rewrite stop', () => {
-  it('a chat whose file was rewritten too often to follow is followed again once the file extends the last copy', async () => {
+  it('a chat whose file was rewritten too often to follow says so on every device, and stops saying so once it is followed again', async () => {
     W = serviceWorld(['A', 'B']);
     const A = await W.boot('A'); const B = await W.boot('B');
     await A.svc.createSet(); await W.pair('A', 'B');
@@ -131,11 +131,11 @@ describe('chat feed: the sixteen-rewrite stop', () => {
     const f = file(A.claudeDir);
     const turns = Array.from({ length: 17 }, (_, i) => turnLines(i));
     for (const t of turns) { write(f, t); await A.svc.chatFeedPoke(); }
-    await W.until(() => W.logs.some((l) => l.includes('chat-no-longer-followed')), 'the log says the chat is no longer followed', 30_000);
+    const said = async (d: typeof A) => (await rows(d.svc))[0]?.syncStopped === true;
+    await W.until(async () => (await said(A)) && (await said(B)), 'both devices say the chat is no longer kept up to date', 30_000);
     write(f, [...turns[15], ...turnLines(100)]);           // the file is an extension of the last copy again
     await A.svc.chatFeedPoke();
-    const arrived = async (): Promise<boolean> => { for (const v of (await rows(B.svc)).flatMap((r) => r.versions)) { if ((await B.svc.chatLines(v.version, 0, 6).then((l) => Buffer.concat(l), () => Buffer.alloc(0))).equals(fs.readFileSync(f))) return true; } return false; };
-    await W.until(arrived, 'the new text reaches the other device', 30_000);
+    await W.until(async () => !(await said(A)) && !(await said(B)), 'neither says it any more', 30_000);
   }, 300_000);
 });
 

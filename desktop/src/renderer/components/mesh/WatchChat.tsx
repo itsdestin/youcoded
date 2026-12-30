@@ -28,6 +28,7 @@ import { followMeshState } from './mesh-state';
 import { useSessionChat, useSessionTab } from './session-chat';
 import { useSyncProblems } from '../../state/sync-problems';
 import { SyncProblemNotice } from './SyncProblems';
+import { ChatStoppedNotice } from './ChatStopped';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -146,14 +147,15 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
   if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
-  if (watch) return sessionId ? <><ProjectProblem sessionId={sessionId} /><WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /></> : null;
+  if (watch) return sessionId ? <><ProjectProblem sessionId={sessionId} watched={watch.chatId} /><WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /></> : null;
   return sessionId ? <><ProjectProblem sessionId={sessionId} /><NewerFilesElsewhere sessionId={sessionId} /></> : null;
 }
 
-function ProjectProblem({ sessionId }: { sessionId: string }) {
+function ProjectProblem({ sessionId, watched }: { sessionId: string; /** a watched tab has no conversation of its own */ watched?: string }) {
   const tab = useSessionTab(sessionId);
-  const chatId = useSessionChat(sessionId);
-  return <SyncProblemNotice projectPath={tab?.cwd ?? ''} chatId={chatId ?? undefined} />;
+  const own = useSessionChat(sessionId);
+  const chatId = watched ?? own;
+  return <><ChatStoppedNotice chatId={chatId} /><SyncProblemNotice projectPath={tab?.cwd ?? ''} chatId={chatId ?? undefined} /></>;
 }
 
 /** This chat's project has newer files on a device that is off (owner q10#Q-2). Not a fault: nothing to do but turn that device on. */

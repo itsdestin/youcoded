@@ -317,7 +317,6 @@ export class MeshService {
     return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => { this.projectOwner.flushFiles(); return this.chatFeedPoke(); }, waiting: () => (this.link?.unsentLines() ?? 0) + this.projectOwner.filesUnsent(), filesLeft: () => this.projectOwner.filesUnsent() > 0, connected: () => carrier()?.connected === true,
       nobodyToReach: async () => (!this.o.relayUrl || !(await this.cloudCaching())) && this.keepers().length === 0 && !carrier()?.peersOn?.().length };
   }
-  /** Are this chat's newest lines still only on this computer? WHY not at once: a line just written is always on its way for a moment. */
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.link?.outboxSize() ?? 0; }
   /** Messages and holds this device sent in the relay's current window (file pieces share it). */
