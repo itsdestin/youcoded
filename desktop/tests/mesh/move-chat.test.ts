@@ -104,6 +104,34 @@ describe('moving a chat to another device', () => {
     expect(await settle(b.move(B, CHAT, false, { ahead }))).toEqual({ ok: true });
     expect(w.host).toBe(B);
   });
+  it('two devices press "bring it here": the one whose move comes second hears it from the computer that had the chat, and starts nothing', async () => {
+    const sentOn: string[][] = []; const held: string[] = [];
+    const w = new World(); w.add(A, { pauseWaiting: async () => { held.push('m1'); return ['m1']; }, resumeWaiting: async (_c, ids) => { sentOn.push(ids); } }); const b = w.add(B); const c = w.add(C);
+    w.waiting.add(A);
+    await b.pressedOn(CHAT, 'press-b'); await c.pressedOn(CHAT, 'press-c');
+    w.waiting.clear();
+    expect(await settle(b.move(B, CHAT, false, { press: 'press-b' }))).toEqual({ ok: true });
+    expect(await settle(c.move(C, CHAT, false, { press: 'press-c' }))).toEqual({ ok: false, reason: 'stale' });
+    expect(w.host).toBe(B);
+    expect(w.events.filter((e) => e === 'started')).toHaveLength(1);
+    expect(w.runs.has(C)).toBe(false);
+    expect(sentOn, 'what was held for the winner went with the chat: the loser does not have it sent on the old computer').toEqual([]);
+  });
+  it('the computer that had the chat at the press cannot be reached afterwards: the move goes to whoever has it now, as before', async () => {
+    const w = new World(); w.add(A); w.add(B); const c = w.add(C);
+    await c.pressedOn(CHAT, 'press-c');
+    w.host = B; w.runs = new Set([B]); w.movers.delete(A);
+    expect(await settle(c.move(C, CHAT, false, { press: 'press-c' }))).toEqual({ ok: true });
+    expect(w.host).toBe(C);
+  });
+  it('who had the chat is not known at the press: the move goes to whoever has it now, as before', async () => {
+    const w = new World(); w.add(A); w.add(B); const c = w.add(C);
+    w.host = 'pending';
+    await c.pressedOn(CHAT, 'press-c');
+    w.host = B; w.runs = new Set([B]);
+    expect(await settle(c.move(C, CHAT, false, { press: 'press-c' }))).toEqual({ ok: true });
+    expect(w.host).toBe(C);
+  });
   it('asked by a third device', async () => {
     const { w } = two(); const c = w.add(C);
     expect(await settle(c.move(B, CHAT))).toEqual({ ok: true });
