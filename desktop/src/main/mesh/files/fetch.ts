@@ -328,7 +328,7 @@ export class FetchHolder {
       // WHY the room is checked before the bundle is written: the bundle is about as large as the history, and a disk that fills up under the owner's own work is worse than a refusal with numbers
       const need = Math.ceil(offer.historyBytes * 1.1) + 1_000_000; const free = await (this.#o.freeBytes ?? freeBytesNear)(held.project.outDir);
       if (free < need) return refuse('no-room', { need, free });
-      const cut = await held.project.cutWholeBundle(file, ctl.signal);
+      const cut = await held.project.cutWholeBundle(file, ctl.signal, offer.head);
       const total = (await fs.promises.stat(file)).size;
       if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
       const sha = await sha256OfFile(file, ctl.signal);
