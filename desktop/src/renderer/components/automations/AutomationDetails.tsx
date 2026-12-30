@@ -218,7 +218,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
         <div className="min-w-0 flex-1 flex flex-col gap-1.5">
           {isNew
             ? <TextInput value={job.name} placeholder="Name" onChange={(e) => onChange({ name: e.target.value })} aria-label="Name" />
-            : <div className="flex items-center gap-2"><span className="text-base font-semibold text-fg leading-snug break-words">{job.name}</span>{!job.enabled && !job.offHere && <Pill>Paused</Pill>}</div>}
+            : <div className="flex items-center gap-2"><span className="text-base font-semibold text-fg leading-snug break-words">{job.name}</span>{!job.enabled && <Pill>Paused</Pill>}</div>}
           <div className="flex min-w-0"><ChipRow>
             {job.links.map((l) => <Chip key={l.id}>{l.name}</Chip>)}
             <Chip>{scheduleWords(job.start)}</Chip>
@@ -230,7 +230,6 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
           <span><Toggle checked={job.enabled} onChange={(on) => onChange({ enabled: on })} aria-label={job.enabled ? 'Pause' : 'Turn on'} /></span>
         </Tooltip>}
       </div>
-      {job.offHere && <div className="text-xs text-fg-2">{job.offHere}</div>}
       {job.waiting && (
         <Callout tone="warning" actionsPlacement="below"
           actions={<>

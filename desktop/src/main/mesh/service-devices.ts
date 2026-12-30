@@ -166,7 +166,7 @@ export class MeshDevices {
   #relay: RelayClient | null = null;
   serverFull(): boolean { return this.#relay?.full ?? false; }
   /** The server's time now, or null when it has not told it. */
-  serverTime(): number | null { const ahead = this.#relay?.serverAheadMs; return ahead === null || ahead === undefined ? null : Date.now() + ahead; }
+  serverTime(): number | null { const ahead = this.#relay?.serverAheadMs; return ahead === null || ahead === undefined ? null : this.mesh.now() + ahead; }
   #host: PairingHost | null = null;
   #joiner: { j: PairingJoiner; identity: DeviceIdentity } | null = null;
   /** The meeting this device opened as host, and the guest connection (relay `gen`) the host is currently talking to. */
