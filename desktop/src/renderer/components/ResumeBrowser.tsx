@@ -58,7 +58,7 @@ import { SignInHere } from './mesh/MoveChat';
 import { dropWanted, onWanted, takeWanted } from './mesh/resume-elsewhere';
 import { refusedHere } from './mesh/refused-here';
 import { beginOpening } from './mesh/chat-opening';
-import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
+import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, promptAfterFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
 import { continueWhenArrived, stopFlag } from './mesh/continue-wait';
 import type { MeshContinueResult } from '../../shared/mesh-devices-types';
 import { reportFailure } from '../utils/report-failure';
@@ -1094,7 +1094,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     if (!r?.ok && mine.stopped) return;
     // WHY the offer instead of the dead end: the chat can still continue here without its project
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ chatId: p.fact.chatId }); return; }
-    if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
+    if (!r?.ok) { setMeshPrompt(promptAfterFailure(p, r?.failure ?? { reason: 'error' })); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
     // WHY the engine's model unless the box was changed: it names one picked a moment ago, and the box's default may be a model this computer lacks

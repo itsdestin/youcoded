@@ -149,3 +149,10 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
 }
 
 export { continueFailure };
+/** The popup after a refused "Continue here". A full server leaves one thing to do, turn the other device on: the popup becomes the one that says so, with OK. */
+export function promptAfterFailure(prompt: MeshPrompt, failure: MeshFailure): MeshPrompt {
+  // a removed device will never be on
+  if (failure.reason === 'server-full' && !prompt.fact.needsContinue) return { kind: 'away', fact: prompt.fact };
+  return { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) };
+}
+
