@@ -219,7 +219,7 @@ export class RemoteChats {
    * Show a chat that runs on another device in a window: waits for the host's first fill, then announces the chat to the window as an ordinary new session. Fails by name
    * when the host will not serve it (not hosted, gone, too old, unreachable) and closes the proxy so nothing keeps listening.
    */
-  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean; /** a tab open at quit: with its computer off it is put back under `tab`, filled from the copy stored here */ restored?: { tab: string; place: number; page: () => Promise<TranscriptPageResult | null> } } = {}): Promise<ShowResult> {
+  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean; /** a tab open at quit: with its computer off it is put back under `tab`, filled from the copy stored here */ restored?: { tab: string; place: number; instance?: string; page: () => Promise<TranscriptPageResult | null> } } = {}): Promise<ShowResult> {
     const windowId = o.windowId ?? this.#d.defaultWindowId();
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
     // WHY first (one tab per chat): the watching client hands out the SAME proxy for a version it already watches. A second show of it ("Open chat" and the automatic open of a moved chat racing) would wait for a fill that never comes again, and must never announce a second tab.
@@ -243,7 +243,7 @@ export class RemoteChats {
     let stored = false;
     if (!reply && o.restored && 'reason' in filled && (filled.reason === 'host-offline' || filled.reason === 'not-hosted') && !proxy.chatClosed) {
       const page = await o.restored.page().catch(() => null /* benign: the tab is shown with its state and fills when the computer is back */);
-      reply = { ok: true, epoch: '', headSeq: 0, facts: { working: false }, resume: 'page', before: [], page, after: [], hostSessionId: o.restored.tab } as unknown as Extract<OpenReply, { ok: true }>;
+      reply = { ok: true, epoch: '', headSeq: 0, facts: { working: false }, resume: 'page', before: [], page, after: [], hostSessionId: o.restored.tab, ...(o.restored.instance ? { hostInstance: o.restored.instance } : {}) } as unknown as Extract<OpenReply, { ok: true }>;
       stored = true;
     }
     if (!reply) { proxy.close(); return { ok: false, reason: (filled as { reason: string }).reason }; }

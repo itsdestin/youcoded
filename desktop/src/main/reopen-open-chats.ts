@@ -18,7 +18,7 @@ export interface ReopenDeps {
   /** The chat runs on another device now: show it here as a view of it. */
   showElsewhere: (chatId: string) => Promise<unknown>;
   /** A tab that only showed a chat another computer runs: put the view back, under its old id. Starts nothing. */
-  restoreView?: (chatId: string, tab: string, place: number) => Promise<{ ok?: boolean; reason?: string }>;
+  restoreView?: (chatId: string, tab: string, place: number, instance?: string) => Promise<{ ok?: boolean; reason?: string }>;
 }
 
 /** Answers after which a view is over: the chat was deleted or closed, or this computer runs it now (and shows it as its own). */
@@ -43,7 +43,7 @@ export async function reopenOpenChats(
   await Promise.all(entries.map(async (e, place) => {
     if (e.view) {
       // WHY not waited for: another computer can be slow to answer, and the chats that could not start are told to the window only when this run ends
-      void deps.restoreView?.(e.view.chat, e.view.tab, place).then((r) => {
+      void deps.restoreView?.(e.view.chat, e.view.tab, place, e.instance).then((r) => {
         if (r.ok || VIEW_OVER.has(r.reason ?? '')) store.forget([e.conversationId]);
         else log('WARN', 'Reopen', 'a chat running on another device could not be shown', { conversationId: e.conversationId, reason: r.reason });
       }).catch((cause) => log('WARN', 'Reopen', 'a chat running on another device could not be shown', { conversationId: e.conversationId, error: String(cause) }));

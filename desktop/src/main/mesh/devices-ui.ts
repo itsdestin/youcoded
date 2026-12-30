@@ -478,9 +478,12 @@ export class MeshDevicesUi {
    * Put back, at launch, a tab that only showed a chat another computer runs. Never starts it there (`watchChat` with false) and never moves it. With that computer off the tab shows the copy stored here and the
    * offline state, and fills when it is back.
    */
-  async restoreView(chatId: string, tab: string, place: number): Promise<MeshOpenChatResult> {
+  async restoreView(chatId: string, tab: string, place: number, /** which open of the chat the tab was: with that computer off, only this lets a close reach it */ instance?: string): Promise<MeshOpenChatResult> {
     const svc = this.#svc;
-    const f = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
+    const facts = await this.chatFacts(chatId);
+    // WHY not 'no-such-chat': no list means nothing is known (not in the set just now), and a chat that answer is given for is forgotten
+    if (!facts) return { ok: false, reason: 'not-available' };
+    const f = facts.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
     if (f.flags?.complete) return { ok: false, reason: 'closed' };
     if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
@@ -490,7 +493,7 @@ export class MeshDevicesUi {
     if (!app) return { ok: false, reason: 'not-available' };
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     const proxy = svc.watchChat(f.device, version, false);
-    const r = await app.show(proxy, { name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), restored: { tab, place, page: () => this.storedPage(chatId, tab) } });
+    const r = await app.show(proxy, { name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), restored: { tab, place, instance, page: () => this.storedPage(chatId, tab) } });
     if (!r.ok && proxy.chatClosed) return { ok: false, reason: 'closed' };
     if (r.ok) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };

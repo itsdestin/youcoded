@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { RemoteChats } from '../../src/main/mesh-remote-chats';
+import { noteMeshStarting, restoreViewWhenLoaded, setActiveMeshUi } from '../../src/main/mesh/active';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { IPC } from '../../src/shared/types';
 
@@ -34,6 +35,16 @@ function world(proxy: ReturnType<typeof proxyIn>, fact: Record<string, unknown> 
 }
 
 describe('putting a view tab back', () => {
+  it('is kept, not forgotten, while this computer cannot say whether the chat exists', async () => {
+    const w = world(proxyIn('live')); w.ui.chatFacts = (async () => null) as never;
+    expect(await w.ui.restoreView('claude-code:c1', 'old-tab', 0)).toEqual({ ok: false, reason: 'not-available' });
+  });
+  it('restored while the other computer is off, it still knows which open it is, so closing it reaches the chat', async () => {
+    const w = world(proxyIn('host-offline'));
+    await w.ui.restoreView('claude-code:c1', 'old-tab', 0, 'open-1');
+    expect(w.remote.instanceOf('old-tab')).toBe('open-1');
+    expect(w.views[0]).toEqual(['old-tab', 'claude-code:c1', 'claude', 'open-1']);
+  });
   it('shows it as a view, marked with its old place, and asks the other computer to start nothing', async () => {
     const w = world(proxyIn('live'));
     expect(await w.ui.restoreView('claude-code:c1', 'old-tab', 2)).toEqual({ ok: true, sessionId: 'host-now' });
@@ -70,5 +81,19 @@ describe('putting a view tab back', () => {
     const w = world(proxy);
     expect(await w.ui.restoreView('claude-code:c1', 'old-tab', 0)).toEqual({ ok: false, reason: 'closed' });
     expect(w.created()).toEqual([]);
+  });
+});
+
+describe('at launch', () => {
+  it('waits for the Mesh to finish loading before the view is put back', async () => {
+    let loaded: () => void = () => undefined;
+    noteMeshStarting(new Promise<void>((res) => { loaded = res; }));
+    const restoreView = vi.fn(async () => ({ ok: true as const, sessionId: 't' }));
+    const answer = restoreViewWhenLoaded('claude-code:c1', 't', 1, 'open-1');
+    await new Promise((res) => setImmediate(res));
+    setActiveMeshUi({ restoreView } as never); loaded();
+    expect(await answer).toEqual({ ok: true, sessionId: 't' });
+    expect(restoreView).toHaveBeenCalledWith('claude-code:c1', 't', 1, 'open-1');
+    setActiveMeshUi(null);
   });
 });
