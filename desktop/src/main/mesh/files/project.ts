@@ -1180,11 +1180,13 @@ export class MeshProject {
     this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
     this.cant.push(...(this.folderHeld?.files ?? []).map((p) => ({ path: p, why: 'capitals' as const })));
     await this.saveHeld(this.state.held ?? {});
-    await this.noteNames(this.folderHeld ? [...new Set([...names, ...this.folderHeld.names])] : names);
+    await this.noteNames(names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
   /** The files a Windows device cannot save: here, this device's own list (named with a device that has them), else each other device's list, with a name to give the file. */
   private async noteNames(names: string[]): Promise<void> {
+    // WHY here: every caller passes our own names, and the pair of an update held back is only in the update's
+    if (this.folderHeld) names = [...new Set([...names, ...this.folderHeld.names])];
     const has = new Set(names);
     const want = new Map<string, { to?: string; device?: string }>();
     // one that no longer keeps the project has no files missing from it (its list is kept, in case it takes the project up again)
