@@ -18,3 +18,6 @@ export function tabRunsChat(tab: { resumeSessionId?: string; chatId?: string }, 
   if (!tab.resumeSessionId) return false;
   return tab.resumeSessionId === bare(name) || (!!tab.chatId && bare(tab.chatId) === bare(name));
 }
+
+/** Whether a chat is here is the Mesh's answer, never whether a file of it is: it is missing only on the device that runs it, while its lines are still coming (resume writes the file again from what is held). */
+export const notHereYet = (f: { isThisDevice: boolean; contents?: string }): boolean => f.isThisDevice && f.contents !== 'here';

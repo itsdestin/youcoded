@@ -5,6 +5,7 @@
 //
 // WHAT IT DOES: a chat this device already has a transcript for keeps its row and gains the facts; a chat only another device has gets a row of its own, built
 // from what the mesh knows (title, project, last used), so search, the Projects and Tags filters, sort and "Show complete" treat it like any other row.
+import { notHereYet } from '../../shared/chat-identity';
 import type { PastSession } from '../../shared/types';
 import type { MeshChatFact } from '../../shared/mesh-devices-types';
 import { defaultProjectFolder } from './transcript-place';
@@ -36,8 +37,6 @@ const localFact = (s: PastSession): MeshChatFact => ({
   runtime: meshKindOf(s.provider), device: '', deviceName: '', isThisDevice: true, deviceOnline: true, contents: 'here', bytesHere: s.size, bytesTotal: s.size, heldOn: null,
 });
 
-/** Whether a chat is here is the Mesh's answer, never whether a file of it is: it is missing only on the device that runs it, while its lines are still coming (resume writes the file again from what is held). */
-export const notHereYet = (f: Pick<MeshChatFact, 'isThisDevice' | 'contents'>): boolean => f.isThisDevice && f.contents !== 'here';
 
 export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null, openIds?: ReadonlySet<string>): PastSession[] {
   if (!facts) return rows;
