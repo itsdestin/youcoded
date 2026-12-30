@@ -44,13 +44,14 @@ export async function assertOwnHiddenFolder(root: string): Promise<void> {
     const st = await look(dir);
     if (st && !st.isDirectory()) refuse();
   }
+  // (the listing says what each entry is: no look per file, and a history has many)
   const walk = async (dir: string): Promise<void> => {
-    for (const name of await fs.promises.readdir(dir).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return [] as string[]; throw e; })) {
-      const p = path.join(dir, name); const st = await look(p);
-      if (st?.isSymbolicLink()) refuse();
-      if (st?.isDirectory()) await walk(p);
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT') return [] as fs.Dirent[]; throw err; })) {
+      if (e.isSymbolicLink()) refuse();
+      if (e.isDirectory()) await walk(path.join(dir, e.name));
     }
   };
+  await walk(path.join(hidden, 'sync.git'));
   await walk(path.join(hidden, 'mesh-files'));
 }
 
