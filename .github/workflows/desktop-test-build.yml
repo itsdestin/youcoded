@@ -89,7 +89,7 @@ jobs:
           WHICH: ${{ inputs.mesh_os }}
           SHARDS: ${{ inputs.mesh_shards }}
         run: |
-          node -e 'const w=process.env.WHICH,n=Number(process.env.SHARDS)||1;const os=w==="linux"?["ubuntu-latest"]:[w!=="macos"&&"windows-latest",w!=="windows"&&"macos-latest"].filter(Boolean);console.log("os="+JSON.stringify(os));console.log("shard="+JSON.stringify(Array.from({length:n},(_,i)=>i+1)))' >> "$GITHUB_OUTPUT"
+          node -e 'const w=process.env.WHICH,n=Number(process.env.SHARDS)||1;const os=w==="linux"?["ubuntu-latest"]:[w!=="macos"&&"windows-latest",w!=="windows"&&"macos-latest"].filter(Boolean);console.log("os="+JSON.stringify(os));console.log("shard="+JSON.stringify([...Array.from({length:n},(_,i)=>i+1),"quiet"]))' >> "$GITHUB_OUTPUT"
 
   mesh-tests:
     needs: [mesh-plan, version]
@@ -144,14 +144,14 @@ jobs:
         run: |
           set -f
           [ "$TEST_ARGS" = all ] && TEST_ARGS=
-          rc=0; SKIP=
-          # WHY: newest.test's disk-heavy case passes its limit only beside other files on Windows, so in a sharded run it goes first, alone.
-          if [ "$RUNNER_OS" = Windows ] && [ "${SHARD#*/}" -gt 1 ] && [[ " $TEST_ARGS " == *" tests/mesh "* || -z "$TEST_ARGS" ]]; then
-            SKIP=1
-            if [ "${SHARD%/*}" = 1 ]; then npx vitest run tests/mesh/newest.test.ts --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs || rc=1; fi
+          R="--reporter=default --reporter=./scripts/mesh-ci-reporter.mjs"
+          # WHY: tests with a time limit are only honest with nothing beside them, so they get a machine and one worker; the rest run two at a time.
+          if [ "${SHARD%/*}" = quiet ]; then
+            FILES=$(node -e 'const a=process.argv.slice(1);console.log(require("fs").readFileSync("scripts/mesh-quiet-files.txt","utf8").split(/\s+/).filter(f=>f&&(!a.length||a.some(x=>f.includes(x)))).join(" "))' -- $TEST_ARGS)
+            npx vitest run $FILES --maxWorkers=1 $R
+          else
+            MESH_SKIP_QUIET=1 npx vitest run $TEST_ARGS --maxWorkers=2 --shard="$SHARD" $R
           fi
-          MESH_SKIP_NEWEST=$SKIP npx vitest run $TEST_ARGS --shard="$SHARD" --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs || rc=1
-          exit $rc
       - name: Failures and totals
         if: always()
         run: node scripts/mesh-ci-summary.mjs

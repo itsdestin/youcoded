@@ -158,7 +158,7 @@ export default defineConfig({
         // WHY: Destin's hand-installed Home and Money pages never ship in the app (decision 2026-11-01), so their
         // tests don't run on every app change. They run with `npm run test:personal-pages`
         // (vitest.personal-pages.config.ts).
-        exclude: [...configDefaults.exclude, PERSONAL_PAGES, ...(process.env.MESH_SKIP_NEWEST ? ['tests/mesh/newest.test.ts'] : [])],
+        exclude: [...configDefaults.exclude, PERSONAL_PAGES, ...(process.env.MESH_SKIP_QUIET ? fs.readFileSync(path.join(__dirname, 'scripts/mesh-quiet-files.txt'), 'utf8').split(/\s+/).filter(Boolean) : [])],
       }),
     ],
   },
