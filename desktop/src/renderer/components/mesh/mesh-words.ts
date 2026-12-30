@@ -257,7 +257,7 @@ export const copyWords = {
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
   // DRAFT, the owner has not decided these: the box behind a project's label, one row per device or per file (the row's title names it)
   missingHint: 'Gets the latest changes when it’s back on.',
-  waitingHint: 'This carries on by itself when it is back on.',
+  waitingHint: 'This carries on by itself when it’s back on.',
   notSynced: {
     unreadable: 'Can’t be read yet. Close it if it’s open.',
     unwritable: 'Can’t be updated yet. Close it if it’s open.',
@@ -339,6 +339,7 @@ export const problemWords = {
   renameAll: 'Rename all',
   renameOne: 'Rename',
   renameTitle: (n: number) => `Rename ${n} ${n === 1 ? 'file' : 'files'}`,
+  renameNewName: (to: string) => `New name: ${to}`,
   // DRAFT: the window's second title line
   renameBody: 'Links to the old names will stop working.',
   // DRAFT: the ones that were left out

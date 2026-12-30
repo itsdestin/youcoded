@@ -81,7 +81,7 @@ export function RenameNamesDialog({ project, onClose }: { project: MeshSyncProbl
       footer={problem ? undefined : <Button className="w-full" onClick={() => void go()} disabled={busy}>{W.renameTitle(changes.length)}</Button>}>
       <div className="space-y-2">
         {problem && <ErrorState variant="inline" message={problem} onRetry={() => void go()} busy={busy} />}
-        {changes.slice(0, shown).map((c) => <SettingRow key={c.path} variant="item" title={<span className="break-all">{c.path}</span>} description={<span className="break-all">→ {c.to}</span>} />)}
+        {changes.slice(0, shown).map((c) => <SettingRow key={c.path} variant="item" title={<span className="break-all">{c.path}</span>} description={<span className="break-all">{W.renameNewName(c.to)}</span>} />)}
         {changes.length > shown && <Button className="w-full" variant="secondary" onClick={() => setShown((n) => n + PROBLEM_CHUNK)}>Show more</Button>}
       </div>
     </Dialog>
