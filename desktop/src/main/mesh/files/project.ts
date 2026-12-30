@@ -2644,7 +2644,7 @@ export class MeshProject {
    *  only through async calls, and stops early when `signal` fires. WHY the snapshot first: files edited a moment ago must be in the copy, and the list of files that were
    *  left out for size (`oversize`) only exists after staging. */
   offer(signal?: AbortSignal): Promise<ProjectOffer> {
-    return this.serial(async () => {
+    return this.serial(() => this.sgit.readingListsOnce(async () => {
       await this.loadState();
       const snap = await this.snapshot();
       const head = await this.head();
@@ -2660,14 +2660,16 @@ export class MeshProject {
         ...(largeBytes ? { largeBytes } : {}), head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (notes.has(e.path) ? 0 : e.size ?? 0), 0),
         historyBytes: await this.inner.gitDirSizeBytes(this.o.space), dropped: [...dropped], oversize: snap.oversize, issues: scan.issues.slice(0, 20),
       };
-    });
+    }));
   }
 
-  /** Write one bundle of the WHOLE history (what a device with nothing needs) to `file`. Returns the head it holds and how many commits. The same snapshot-then-cut a normal send does. */
-  cutWholeBundle(file: string, signal?: AbortSignal): Promise<{ tip: string; count: number }> {
+  /** Write one bundle of the WHOLE history (what a device with nothing needs) to `file`. Returns the head it holds and how many commits. The same snapshot-then-cut a normal send does.
+   *  `offered`: the head an offer() just saved and checked. While it is still the head, no second snapshot is taken (a dozen program starts on Windows); a change
+   *  made since goes out as any later change does. */
+  cutWholeBundle(file: string, signal?: AbortSignal, offered?: string): Promise<{ tip: string; count: number }> {
     return this.serial(async () => {
       await this.loadState();
-      await this.snapshot();
+      if (!offered || (await this.head()) !== offered) await this.snapshot();
       const head = await this.head(); if (!head) throw new Error('this project has no history to copy yet');
       await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
       const count = await this.hist.count(head);

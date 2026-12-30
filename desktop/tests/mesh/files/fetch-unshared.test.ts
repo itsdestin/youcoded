@@ -153,17 +153,17 @@ describe('the holder shares the project when the other device turns sync on', ()
     ctl.abort(); await p;
     await until(() => undone.length === 1); expect(undone).toEqual([r.folderA]);
   }, 120_000);
-  it('a cancel that arrives while the real packing step is taking its snapshot undoes a sharing made only for that request', async () => {
+  it('a cancel that arrives inside the real packing step undoes a sharing made only for that request', async () => {
     const { r, kept, undone, held } = await unshared();
-    // the real offer, the real snapshot and the real bundle step; the only addition is that the asker cancels INSIDE the snapshot and the snapshot waits until the holder has heard it (its own signal, handed to the packing step)
-    const project = held.project as unknown as { cutWholeBundle: (f: string, s: AbortSignal) => Promise<unknown>; snapshot: () => Promise<unknown> };
-    const realCut = project.cutWholeBundle.bind(project); const realSnapshot = project.snapshot.bind(project);
+    // the real offer and the real bundle step; the only addition is that the asker cancels INSIDE it, at its first step, which waits until the holder has heard it (its own signal, handed to the packing step)
+    const project = held.project as unknown as { cutWholeBundle: (f: string, s: AbortSignal) => Promise<unknown>; head: () => Promise<unknown> };
+    const realCut = project.cutWholeBundle.bind(project); const realHead = project.head.bind(project);
     let cutSignal: AbortSignal | null = null; let inCut = false; let cancelledInside = false;
     const ctl = new AbortController();
     project.cutWholeBundle = (f, sig) => { cutSignal = sig; inCut = true; return realCut(f, sig); };
-    project.snapshot = async () => {
+    project.head = async () => {
       if (inCut && !cancelledInside) { cancelledInside = true; ctl.abort(); await until(() => cutSignal?.aborted === true); }
-      return realSnapshot();
+      return realHead();
     };
     const p = r.client.begin(A_HEX, 'p1', CHAT, ctl.signal);
     await p;
