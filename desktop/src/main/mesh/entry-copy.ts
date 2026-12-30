@@ -43,15 +43,17 @@ async function valueAt(store: Store, c: { local: Buffer; lines: number; hash: st
 }
 
 /** Line types that are neither a message, a reply or part of one, nor a tool call or its result. A type not named here counts. */
-const HOUSEKEEPING: ReadonlySet<string> = new Set(['custom-title', 'agent-name', 'summary', 'turn-complete', 'subagent-usage', 'model-switch', 'agy-set', 'agy-ignore']);
+const HOUSEKEEPING: ReadonlySet<string> = new Set(['custom-title', 'agent-name', 'summary', 'turn-complete', 'subagent-usage', 'model-switch', 'agy-set', 'agy-ignore', 'data-flow-records']);
+/** What Claude Code notes about a reply's end, and attaches to tell the model about itself. WHY named one by one: an attachment can also be a file or picture a person added, and a kind not named counts. */
+const CC_SYSTEM: ReadonlySet<string> = new Set(['stop_hook_summary', 'turn_duration', 'away_summary']);
+const CC_CONTEXT = /_reminder$|^hook_|^(prompt_snapshot|environment|model|auto_mode|skill_listing|agent_listing_delta|deferred_tools_delta|mcp_instructions_delta)$/;
 /** Would nobody miss this line? Only where a copy ENDS: a copy that goes on past another in such lines alone is not a second version. WHY the deny-list of combine-chain.ts underneath: showing an extra version is acceptable, hiding one is not. */
 function leftOver(line: Buffer): boolean {
   if (!countsForCombine(line)) return true;
   try {
     const o = JSON.parse(line.toString('utf8')) as { type?: unknown; subtype?: unknown; attachment?: { type?: unknown } };
-    if (o.type === 'system') return o.subtype === 'stop_hook_summary';
-    // only the program's own reminders and its hooks' output: an attachment can also be a file or picture a person added
-    if (o.type === 'attachment') return /_reminder$|^hook_/.test(String(o.attachment?.type));
+    if (o.type === 'system') return CC_SYSTEM.has(o.subtype as string);
+    if (o.type === 'attachment') return CC_CONTEXT.test(String(o.attachment?.type));
     return HOUSEKEEPING.has(o.type as string);
   } catch { return false; /* benign: a line that cannot be read counts */ }
 }

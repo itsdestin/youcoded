@@ -94,7 +94,7 @@ export function noteGitVersion(v: readonly number[] | null): void { flushByOldNa
 export class CarrierGit {
   // WHY a `workTree` for every call of a project's history: without it git reads the folder from the repository's own config, which can name a folder that is gone (a copy is
   // built in a temporary folder; a project gets moved), and then index calls fail for good.
-  constructor(private readonly o: { gitDir: string; cwd: string; workTree?: string; timeoutMs?: number }) {}
+  constructor(private readonly o: { gitDir: string; cwd: string; workTree?: string; timeoutMs?: number; stopSignal?: (args: string[]) => AbortSignal | undefined }) {}
   get gitDir(): string { return this.o.gitDir; }
 
   private listings: Map<string, GitBytesResult> | null = null;
@@ -175,7 +175,7 @@ export class CarrierGit {
       // WHY the pipes are closed too: a program git started (and that outlived it) can hold them open, and the call must still end
       destroyPipes: true,
       maxStdout: o.maxStdout ?? MAX, maxStderr: 64 * 1024, stderrOverflow: 'drop',
-    }, o.signal);
+    }, o.signal ?? this.o.stopSignal?.(args));
     if (r.spawnError) throw Object.assign(new Error(r.spawnError.message), { code: r.spawnError.code, errno: r.spawnError.errno });
     // WHY a failure and not an answer: the program's own result is unknown, and a caller that treats a non-zero exit as an answer (`ok`) must not read this as one
     if (r.lost) throw new CarrierGitError(args, 1, 'git was not finished: the helper that runs it stopped');

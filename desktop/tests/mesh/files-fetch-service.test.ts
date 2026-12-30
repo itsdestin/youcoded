@@ -224,7 +224,8 @@ describe('copy a chat\'s project through two real services', () => {
     fs.writeFileSync(path.join(folderA, 'a.txt'), 'new\n');
     await live(() => read(onC.dest) === 'new\n', 'C has the newer file');
     await W.stop('A');
-    fs.rmSync(onC.dest, { recursive: true, force: true });
+    // WHY retried: C is still syncing, and Windows refuses while its git is running in the folder ("in use"); it lets go by itself
+    await fs.promises.rm(onC.dest, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
     // as a person: the button is pressed only once the app says "Folder missing"
     await W.elapse(150_000, 10_000);
     expect((await settle(C.svc.projectAttention(), 'the problems')).flatMap((p) => p.attention.map((x) => x.reason))).toContain('project-root-gone:missing');

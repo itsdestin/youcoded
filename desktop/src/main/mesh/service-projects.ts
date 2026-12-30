@@ -170,8 +170,13 @@ export class MeshProjects {
     // (only a stop for good: a switch of set waits for no registration, which may itself be waiting for the switch; one that ends late throws on the restart)
     if (this.mesh.halted) await soon(Promise.allSettled([...this.#starting]));
     // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
+    // (at a quit a round gets its moment first: a short save still goes out)
+    const stopping = [...this.#sharedProjects.values()]; const endSaves = (): void => { for (const h of stopping) h.project.endSave(); };
+    if (!this.mesh.quitting) endSaves();
     const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
-    await soon(rounds);
+    // (work from the other devices is not the watch's: each project's own queue is waited for too)
+    await soon(Promise.all([rounds, ...[...this.#sharedProjects.values()].map((h) => this.within(h.project.idle(), 60_000, undefined))]));
+    endSaves();
     this.#superProjects?.stop(); this.#superProjects = null; this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
   }
   stopFiles(): void {
@@ -885,6 +890,7 @@ export class MeshProjects {
   async unshareFolder(folder: string, space?: SyncSpace): Promise<void> {
     const real = await realOrResolved(folder);
     const held = this.heldAt(real);
+    held?.project.endSave();
     this.#sharedProjects.delete(held?.folder ?? path.resolve(real));
     this.#sharedFolders.delete(real); this.#sharedFolders.delete(folder); setMeshRoot(real, false);
     const w = this.#projectWatchers.get(this.foldKey(real)); this.#projectWatchers.delete(this.foldKey(real)); await w?.stop();
@@ -892,6 +898,8 @@ export class MeshProjects {
     // WHY the gathering of packs is waited for before the project is let go (review): it rewrites the history's own store, and what follows may delete the hidden folder
     await held?.project.storeIdle();
     if (sp) { this.#files?.unregister(sp); await this.mesh.link?.unfollow(sp.id); }
+    // WHY last (nothing new is queued now), and bounded: a hung drive must not hold a person's Stop for ever
+    if (held) await this.within(held.project.idle(), 60_000, undefined);
     this.lookAtProjects();
   }
   /** Start the folder watcher of a shared folder (once). */
@@ -1056,6 +1064,11 @@ export class MeshProjects {
   }
   /** `seenThen`: the switch-ons known when the stop was decided. WHY: one that arrives while the stop is being carried out must still count as new, or the project is never taken up again. */
   private async stopHere(folder: string, removed = false, seenThen?: string[]): Promise<void> {
+    // WHY first: everything below waits its turn behind a save under way, which can be minutes on a big project
+    const running = this.heldAt(await realOrResolved(folder))?.project; running?.endSave();
+    await this.carryOutStop(folder, removed, seenThen).catch((cause) => { running?.resumeSaving(); throw cause; });
+  }
+  private async carryOutStop(folder: string, removed: boolean, seenThen?: string[]): Promise<void> {
     // (offline it cannot be taken back; the run number keeps it from being read after a new start)
     if (!removed) await this.#sharedProjects.get(folder)?.project.dropStored().catch((cause) => reportFailure({ what: 'take back a change stored for a device that is off, at a stop', cause, where: 'mesh.service' }));
     const ids = this.#projectIds!;

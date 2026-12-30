@@ -192,6 +192,8 @@ export class GitTransport implements SyncTransport {
   private readonly commitBytes?: number;
   /** Mesh only: more `-c` settings for every call (an old git's way of flushing to disk, mesh/files/git-run.ts). */
   private readonly moreConfig: () => string[];
+  /** Asked at each git call: once fired, the program is ended (a person's Stop does not sit out a long save). */
+  private readonly stopSignal?: () => AbortSignal | undefined;
   /** Mesh project files only. Given the files this save would record as deleted, those that must KEEP their entry (files/here.ts). */
   private readonly keepEntries?: (deleted: string[]) => Promise<string[]>;
   /** Mesh project files only: paths whose history entry is a note about a large file (files/large.ts), so the size limit does not apply to the file behind it. */
@@ -211,7 +213,8 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; travelsApart?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[]; alsoStage?: () => Promise<Array<{ path: string; about: string }>> }) {
+  constructor(opts: { stopSignal?: () => AbortSignal | undefined; deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; travelsApart?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[]; alsoStage?: () => Promise<Array<{ path: string; about: string }>> }) {
+    this.stopSignal = opts.stopSignal;
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -275,12 +278,12 @@ export class GitTransport implements SyncTransport {
   /** Remove orphaned git `*.lock` files: a git killed mid-write (timeout, quit, sleep) leaves
    *  one, and every later write then fails. Age-gated, because a fresh lock may belong to a
    *  live second app copy and deleting it would corrupt its write. Sync and best-effort. */
-  reapStaleLocks(space: SyncSpace): void {
+  reapStaleLocks(space: SyncSpace, olderThanMs = this.lockStaleMs): void {
     const gd = this.gitDir(space);
     const now = Date.now();
     const reapIfStale = (p: string): void => {
       try {
-        if (now - fs.statSync(p).mtimeMs > this.lockStaleMs) fs.rmSync(p, { force: true });
+        if (olderThanMs === 0 || now - fs.statSync(p).mtimeMs > olderThanMs) fs.rmSync(p, { force: true });
       } catch { /* vanished or unreadable between listing and here — nothing to do */ }
     };
     // Any top-level *.lock. gc.pid is left alone: git manages its staleness itself.
@@ -320,7 +323,7 @@ export class GitTransport implements SyncTransport {
       // WHY through the runner, not execFile (card #377): starting a program inside the main process stands the whole window still for a moment, and a sync tick starts hundreds.
       // The runner gives back the same result and the same error shape (`code`, `stdout`, `stderr`), so nothing below changes.
       const { stdout, stderr } = await execFileViaRunner('git', inv.args,
-        { cwd: space.root, env: inv.env, timeout: GIT_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
+        { cwd: space.root, env: inv.env, timeout: GIT_TIMEOUT, maxBuffer: 64 * 1024 * 1024, signal: this.stopSignal?.() });
       return { code: 0, stdout, stderr, tokenUsed: token != null };
     } catch (e: any) {
       const r: ExecResult = { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout || '', stderr: e.stderr || String(e), tokenUsed: token != null };
