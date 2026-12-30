@@ -11,7 +11,7 @@ import { ChatMover } from '../../src/main/mesh/move-chat';
 import { ChatFiles } from '../../src/main/mesh/chat-files';
 import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
-import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { bindMoveHost, moveHost } from '../../src/main/mesh/move-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
@@ -87,17 +87,44 @@ describe('two presses at the same moment, through the real services', () => {
 
   it('OPPOSING presses ("Move to B" on A, "Continue here" on C): the chat ends on exactly one device, whole, and a press that lost is told so', async () => {
     const { A, B, C, uiOf } = await world3();
-    const [moved, continued] = await together<{ ok: boolean; reason?: string }>([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(C).continueHere({ chatId: CHAT })]);
-    // WHY both may succeed: a press whose own request goes out after the other move finished is simply the next move (known limit, NEWS.md)
-    expect(moved.ok || continued.ok, 'at least one press won').toBe(true);
-    if (!continued.ok) expect(continued).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'B' } });
+    const [moved, continued] = await together<{ ok: boolean }>([() => uiOf(A).moveChat({ press: 'press-on-a', to: B.svc.status().deviceId, chatId: CHAT }), () => uiOf(C).continueHere({ chatId: CHAT })]);
+    expect([moved, continued].filter((r) => r.ok), 'exactly one press won').toHaveLength(1);
     const winner = continued.ok ? 'C' : 'B';
+    expect(moved.ok ? continued : moved, 'the other is told where the chat went').toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: winner } });
     await settle([A, B, C], winner);
     const devs = { A, B, C };
     expect(Object.entries(devs).filter(([, d]) => (d.svc as unknown as { chatOwner: { runsHere(c: string): boolean } }).chatOwner.runsHere(CHAT)).map(([n]) => n), 'exactly one device runs it').toEqual([winner]);
     const row = (await rowOf(devs[winner]))!;
     expect(row.logicalVersions, 'nothing was split').toHaveLength(1);
     expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'every line, none twice').toBe(6);
+  }, 600_000);
+
+  it('two "Continue here"s where C\'s own request only goes out after B has the chat: C is still told it moved to B first', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const hex = C.svc.status().deviceId;
+    // C's fetch (which its request waits behind) ends only when B's press has been answered
+    let go = (): void => {}; const bHasIt = new Promise<void>((done) => { go = done; });
+    const prepare = ChatMover.prototype.prepare;
+    vi.spyOn(ChatMover.prototype, 'prepare').mockImplementation(async function (this: ChatMover, target, chat, o) { const r = await prepare.call(this, target, chat, o); if (target === hex) await bHasIt; return r; });
+    const starts = vi.spyOn(moveHost()!, 'startSession');
+    const [rb, rc] = await together([() => uiOf(B).continueHere({ chatId: CHAT }).finally(() => go()), () => uiOf(C).continueHere({ chatId: CHAT })]);
+    expect(rb).toMatchObject({ ok: true });
+    expect(rc).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'B' } });
+    await settle([A, B, C], 'B');
+    expect(starts, 'one program: the winner\'s').toHaveBeenCalledTimes(1);
+    expect((C.svc as unknown as { chatOwner: { runsHere(c: string): boolean } }).chatOwner.runsHere(CHAT)).toBe(false);
+  }, 600_000);
+
+  it('"Move to B" on A whose own request only goes out after C has the chat: A is told it moved to C first', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const hex = B.svc.status().deviceId;
+    let go = (): void => {}; const cHasIt = new Promise<void>((done) => { go = done; });
+    const prepare = ChatMover.prototype.prepare;
+    vi.spyOn(ChatMover.prototype, 'prepare').mockImplementation(async function (this: ChatMover, target, chat, o) { const r = await prepare.call(this, target, chat, o); if (target === hex) await cHasIt; return r; });
+    const [ra, rc] = await together<{ ok: boolean }>([() => uiOf(A).moveChat({ press: 'press-on-a', to: hex, chatId: CHAT }), () => uiOf(C).continueHere({ chatId: CHAT }).finally(() => go())]);
+    expect(rc).toMatchObject({ ok: true });
+    expect(ra).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'C' } });
+    await settle([A, B, C], 'C');
   }, 600_000);
 
   // The window that asks "move it?" first asks whether it could. That question changes nothing, so nothing may wait for it or be refused because of it.
