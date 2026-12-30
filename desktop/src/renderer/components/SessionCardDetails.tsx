@@ -9,6 +9,7 @@ import { ProviderIcon } from './ProviderIcon';
 import { Tooltip } from './ui';
 import { formatBytes } from '../../shared/format-bytes';
 import { ProjectName } from './ProjectName';
+import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { formatFullDateTime, formatRelativeTime } from '../utils/format-time';
 
 // Shared raised-card surface. BASE is separate because the Resume card swaps its border colour.
@@ -57,6 +58,9 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
   const project = s.projectPath.replace(/\\/g, '/').split('/').pop() ?? '';
   // WHY: the Mesh's own shrink rules apply only where it adds something to the row (a device chip, or "(Not Available)"); otherwise names cut off as they do without the Mesh
   const kept = !!device || !!s.missingProject;
+  const narrow = useNarrowViewport();
+  // with a device on a phone, both names give way further so that both still show on the one line
+  const keep = device && narrow ? 5 : 12;
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
       {!s.open && (s.folderGone || s.notSyncedYet) ? (
@@ -73,19 +77,19 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // WHY min width on the project (U7): with a long name + "(Not Available)" + size + age the name shrank to nothing; it now keeps room for about 8 letters (8ch, so short names are not padded) and the size gives way first
             showProject ? (
               // WHY the project gives way first (flexShrink 100 against the device's 1: the long name shortens, never below its minimum, and only then the device label; size and age never shrink) — a plain equal shrink cut the device label while the name still had room to give
-              // WHY a computed minimum instead of shrink-0 (R5a, live: "323KE" and "This computer · 2" clipped on WIDE rows): shrink-0 made the project block push the size and device out of the row; now it keeps room for up to 12 letters (plus the mark, plus the folder icon) and every other segment may give way
-              <span key="project" className={`flex items-center gap-1${kept ? '' : ' min-w-0'}`} data-meta-segment="project" style={kept ? { flexShrink: 100, minWidth: `${Math.min(project.length, 12) + (s.missingProject ? 16 : 0) + 2}ch` } : undefined}>
+              // WHY no computed minimum: counted in ch it left gaps after short names and cut "(offline)" off the row; the block's own content minimum (the name's floor plus the mark) is exact
+              <span key="project" className={`flex items-center gap-1${kept ? '' : ' min-w-0'}`} data-meta-segment="project" style={kept ? { flexShrink: 100 } : undefined}>
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
-                <ProjectName name={project} missing={s.missingProject} />
+                <ProjectName name={project} missing={s.missingProject} keep={kept ? keep : undefined} />
               </span>
             ) : null,
             // Last model this conversation actually RAN on. Rendered only when
             // the record has one — showing the app default here would be a
             // guess dressed as history (see PastSession.lastUsedModel).
             // WHY (Mesh, owner deck chats C-1, answered: "hide the model from the main row and instead show the device name next to a monitor icon styled kinda like the folder. model would just show in the expanded view"): with a device chip the model leaves the row; the chip pairs with the project chip.
-            device ? <span key="device" data-meta-segment="device" style={{ flexShrink: 1 }} className="flex items-center min-w-0 max-w-3/5 overflow-hidden">{device}</span> : null,
+            device ? <span key="device" data-meta-segment="device" style={{ flexShrink: 1 }} className="flex items-center">{device}</span> : null,
             // Only the recorded model; the app default would be a guess.
             s.lastUsedModel && !device ? (
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
@@ -105,7 +109,8 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
               </Tooltip>
             ) : null,
             // The side panel's search index records no size (0).
-            s.size > 0 ? <span key="size" className="shrink-0">{formatSize(s.size)}</span> : null,
+            // WHY not on a phone beside a device: the row stays one line, and of everything on it the size is what nobody picks a chat by
+            s.size > 0 && !(device && narrow) ? <span key="size" className="shrink-0">{formatSize(s.size)}</span> : null,
           ]
             .filter(Boolean)
             // No dangling dot.

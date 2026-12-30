@@ -1,4 +1,3 @@
-import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 // Fixed by the interim: a file the chat is bound to is its own file (chat-feed), and a move names a copy only when it is not behind the chat's file (service.finalTranscriptOf).
 // Replays live run 13 (resumed in place, as every reported session id showed; a big first message so the taker's look at the placed file overlaps its re-pointing, which is what the real 500 KB transcripts did):
 // the taker's feed sees the placed file as a SECOND file of the chat (log: chat-in-two-places, kept) and writes it into a separate root copy, so the chat's own copy stops growing and the next taker resumes a stale one. Was: Replays live run 12 (two computers, a chat moved back and forth, four of the moves made mid-reply) through the REAL services, in one process, and asks the only question that matters:

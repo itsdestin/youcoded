@@ -59,14 +59,12 @@ export function meshChatsPast(variant: string): PastSession[] {
     row('wb-mc-2', 'sync health primary system', 'notes', 2 * H, { contents: left >= 30_100_000 ? 'here' : 'arriving', bytesHere: left, bytesTotal: 30_100_000 }, { size: 30_100_000 }),
     row('wb-mc-3', 'ask-about-this reference UX', 'themes', 4 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false }, { tags: ['tag_idea', 'tag_work'] }),
     row('wb-mc-4', 'weekly budget review', 'finances', 6 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false }, { size: 9 * MBS }),
-    row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }),
+    row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }, { missingProject: true }),
   ];
   const patch = (id: string, o: Partial<MeshChatFact>) => rows.map((r) => (r.sessionId === id && r.mesh ? { ...r, mesh: { ...r.mesh, ...o } } : r));
   if (variant === 'chats-unsettled') return patch('wb-mc-3', { needsContinue: 'unsettled' });
   // `chats-elsewhere`: a device with no chat of its own, just paired with one that has some
   if (variant === 'chats-elsewhere') return rows.filter((r) => !r.mesh!.isThisDevice);
-  // `&notAvailable`: the chats' projects are not on this device, so each row also carries "(Not Available)" where space is short
-  if (param('notAvailable')) return rows.map((r, i) => ({ ...r, missingProject: true, projectPath: i % 2 ? '/home/destin/Trip planning' : r.projectPath }));
   if (variant === 'chats-removed') return patch('wb-mc-3', { needsContinue: 'removed' });
   if (variant !== 'chats-project') return rows;
   const off = row('wb-mc-6', 'plan the release notes', 'youcoded', 10 * 60_000, { chatId: 'native:wb-mc-6', runtime: 'native', device: 'phone', deviceName: 'Phone', deviceOnline: false }, { provider: 'native', lastUsedModel: undefined });

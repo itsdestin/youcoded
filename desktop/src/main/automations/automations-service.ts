@@ -86,7 +86,7 @@ export class AutomationsService {
     });
     this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now, total: async (id, own, quick) => this.mesh?.total(id, own, quick) ?? own });
     if (deps.mesh) this.mesh = new MeshRuns({
-      mesh: deps.mesh, store: this.store, now: this.now, runs: (id) => this.store.runs(id),
+      mesh: deps.mesh, store: this.store, runs: (id) => this.store.runs(id),
       counts: (id) => this.store.counts(id, this.now()),
       question: (id) => this.question(id),
       transcript: (id, run, before) => this.transcriptHere(id, run, before),
@@ -153,7 +153,6 @@ export class AutomationsService {
   async save(job: AutomationSummary): Promise<AutomationSummary[]> {
     const checked = checkJob(stored(job));
     if (!checked) throw new Error('This automation could not be saved.');
-    if (checked.enabled) delete checked.offHere;
     try { await this.store.save(checked); await this.mesh?.saved(job.id); } finally { await this.runner.refresh(job.id); this.changed(); }
     return this.list();
   }
@@ -161,7 +160,7 @@ export class AutomationsService {
   async setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]> {
     const job = await this.store.get(id);
     // WHY finally: a failed write still changed the list in memory, which runs follow and screens must show.
-    if (job) { try { await this.store.save({ ...job, enabled, offHere: undefined }); await this.mesh?.saved(id); } finally { await this.runner.refresh(id); this.changed(); } }
+    if (job) { try { await this.store.save({ ...job, enabled }); await this.mesh?.saved(id); } finally { await this.runner.refresh(id); this.changed(); } }
     return this.list();
   }
 

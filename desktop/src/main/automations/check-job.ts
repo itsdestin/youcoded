@@ -65,8 +65,7 @@ const job = shape({
   maxRunsPerDay: orNull(amount),
   limit: orNull(amount),
   enabled: bool,
-  offHere: text(1000),
-}, ['runsOn', 'fallback', 'lateAt', 'lateFallback', 'maxRunsPerDay', 'limit', 'offHere']);
+}, ['runsOn', 'fallback', 'lateAt', 'lateFallback', 'maxRunsPerDay', 'limit']);
 
 /** Null when any part of it is not something the app's own screens can make. */
 export function checkJob(raw: unknown): StoredAutomation | null {
