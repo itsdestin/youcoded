@@ -2190,6 +2190,11 @@ export class MeshProject {
   private consolidating: Promise<void> | null = null;
   /** Resolves when no gathering of the history's packs is running. */
   storeIdle(): Promise<void> { return this.consolidating ?? Promise.resolve(); }
+  /** Resolves when nothing queued for this project is still running. WHY a stop waits for it: its git calls run inside the folder, and Windows will not move or delete a folder a program is in. */
+  async idle(): Promise<void> {
+    for (let seen: Promise<unknown> | null = null; seen !== this.chain;) { seen = this.chain; await seen; }
+    await this.storeIdle();
+  }
   /** Gather the history's packs and prune loose copies OUTSIDE the project's queue (review S8).
    *  WHY that is safe: git's own repack is built to run beside other git commands on the same repository. `git repack -A -d` (git-repack(1)) only removes the packs it just combined, turns unreachable objects of those packs into loose files instead of deleting them, and
    *  never touches objects written after it started (a commit or fetch running at the same time writes new loose files or a new pack); `git prune-packed` (git-prune-packed(1)) removes only loose files that a pack already holds; readers re-scan the pack list when a pack goes away (the
