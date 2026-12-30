@@ -825,16 +825,20 @@ function AppInner() {
         registry.dispatch({ type: 'add', listed: false, arriving: [arrival] });
       } else {
         // A chat nobody started here takes the screen by itself. A replayed announcement, or one that may not take the screen, changes nothing.
-        if (!asked && !mine && !info.pageId && mayTakeScreen() && !registry.has(info.id)) screenMoved(info.id);
+        if (!asked && !mine && !info.pageId && !info.restored && mayTakeScreen() && !registry.has(info.id)) screenMoved(info.id);
         // WHY first: a resume's first page needs a chat state to land in. A replay changes nothing.
         dispatch({ type: 'SESSION_INIT', sessionId: info.id });
         const known = registry.has(info.id);
         registry.dispatch({ type: 'add', rename: true, arriving: [arrival] });
         moves.takePlaceOf(info);
+        const at = info.restored ? registry.get().sessions.findIndex((s) => s.id === info.id) : -1;
+        if (at > info.restored?.place!) registry.dispatch({ type: 'reorder', from: at, to: info.restored!.place });
         // Only a genuinely new chat takes focus, and on a remote client not before its place is decided: the restore
         // sends every chat as session:created ahead of the hydrate.
         // WHY not a page's chat: it opened in the page's own chat panel, so it is listed, never switched to.
-        if (!known && shown && !info.pageId && !takesPlace) selectCreatedSession(info.id);
+        // (a view put back at launch can arrive late: it takes the screen only when nothing is on it)
+        if (info.restored) setSessionId((id) => id ?? info.id);
+        else if (!known && shown && !info.pageId && !takesPlace) selectCreatedSession(info.id);
       }
       // A shell session is made by Settings' "Run in terminal" button, which sits
       // on top of the app — without closing Settings the user would never see the

@@ -6,6 +6,7 @@ import { packSessions, PILL_GAP, type SessionMeasurement, type PackResult } from
 import { type PillMetrics } from '../header/pill-metrics';
 import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffsets, mapToSettled, DRAG_TUNE, type PillRect } from '../header/drag-order';
 import { chooseTearOffModel, dragCarriesSession, readSessionDrag, writeSessionDrag, beginLocalSessionDrag, endLocalSessionDrag, localSessionDrag } from '../../session-drag-model';
+import { isWatchedChat } from '../../state/watch-state';
 import { dragNeverStarted } from '../../stuck-drag';
 import { type SessionEntry } from './session-marks';
 import { flowDots, COLLAPSED_PILL_PX, VEIL_PX } from './pill-flow';
@@ -332,7 +333,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       if (!draggedSession) return;
       // Not on 'html-drag': that ticker streams SCREEN coordinates to peer
       // windows, which are all zero there — the browser drag tells them itself.
-      if (tearOffModel !== 'html-drag') (window as any).claude?.detach?.dragStarted?.({ sessionId: draggedSession.id });
+      if (tearOffModel !== 'html-drag' && !isWatchedChat(dragId)) (window as any).claude?.detach?.dragStarted?.({ sessionId: draggedSession.id });
     }
 
     // The pill in hand floats over the row tracking the cursor 1:1 (no transition or snapping), clamped to the row.
@@ -363,7 +364,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     const bar = pillBarRef.current;
     // Never tear off a window's only session (as Chrome). Never on 'html-drag': the browser already carries the
     // pill out, and a drop on a window's body (SessionDropZone) or strip moves it.
-    const canLeave = sessions.length > 1 && tearOffModel !== 'html-drag' && !sessions.find((x) => x.id === dragId)?.ended;
+    const canLeave = sessions.length > 1 && tearOffModel !== 'html-drag' && !sessions.find((x) => x.id === dragId)?.ended && !isWatchedChat(dragId);
     if (!liveDetachPending.current && bar && dragId !== null && canLeave) {
       const stripRect = bar.getBoundingClientRect();
       const outsideOwnWindow = e.clientY < 0 || e.clientY > window.innerHeight;
@@ -536,7 +537,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
 
     // If detach IPC isn't available (remote-shim / Android), fall back to
     // the legacy local-only behavior.
-    if (!det?.dropResolve) { commitLocal(); return; }
+    if (!det?.dropResolve || isWatchedChat(releasedSession.id)) { commitLocal(); return; }
 
     // Resolve across peer windows: main hit-tests each [data-session-strip] against the cursor. A hit re-docks
     // there; no hit and above or below our viewport detaches to a new window; else local reorder. Sideways is not
@@ -619,7 +620,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     try {
       dt.setDragImage(blankDragImage(), 0, 0);
     } catch { /* jsdom, or a platform without setDragImage: the browser's default picture */ }
-    beginLocalSessionDrag({ sessionId, lone: sessions.length <= 1 });
+    beginLocalSessionDrag({ sessionId, lone: sessions.length <= 1 || isWatchedChat(sessionId) });
     htmlDragActive.current = true;
     suppressClick.current = true;
     dragStartX.current = e.clientX;   // see dragStartX

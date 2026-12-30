@@ -27,6 +27,11 @@ export const meshSettled = (limitMs?: number): Promise<void> => new Promise((res
   const t = limitMs === undefined ? undefined : setTimeout(resolve, limitMs);
   void starting.then(() => { clearTimeout(t); resolve(); });
 });
+/** Put back a view tab at launch. WHY the wait: the launch only knows the Mesh has STARTED loading, and unlike a chat start nothing on this path waits for it to finish. */
+export async function restoreViewWhenLoaded(chat: string, tab: string, place: number, instance?: string): Promise<{ ok: boolean; reason?: string }> {
+  await meshSettled();
+  return (await current?.restoreView(chat, tab, place, instance)) ?? { ok: false, reason: 'not-available' };
+}
 // Loading reads only this device's disk: one that takes this long has failed as far as a waiting person is concerned.
 export const MESH_LOAD_LIMIT_MS = 10_000;
 /** What a chat start waits for. Past the limit it goes on as offline and `mesh:state` says the Mesh could not start,
