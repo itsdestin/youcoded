@@ -20,7 +20,7 @@ import { Replicator } from '../../src/main/mesh/replicator';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import type { Clock } from '../../src/main/mesh/replicator';
 import { tmp, rosterIn } from './helpers';
-import { countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
+import { counted, countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
 import { dropLockAsIfProcessDied } from '../../src/main/mesh/store/lock';
 
 export const CHAT = 'claude-code:synthetic-chat-1';
@@ -135,6 +135,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       now: () => clock.now(), budget: new SendBudget(() => clock.now()), timer: (fn, ms) => clock.setTimeout(fn, ms),
       log: (event) => { linkEvents[n][event] = (linkEvents[n][event] ?? 0) + 1; },
     });
+    // WHY counted too: the link saves its read position before it acknowledges, through its own file calls. Uncounted, a slow disk let the virtual clock run for minutes while one save was still being written.
+    { const l = link as unknown as { persist(): Promise<void> }; const persist = l.persist.bind(link); l.persist = () => counted(persist()); }
     await link.start([]);
     const crypto = {
       self: ids[n].deviceId, sign: (m: Buffer) => signWith(ids[n], m), knows: (d: Buffer) => roster.signKeyFor(d) !== undefined && !roster.isRemoved(d),

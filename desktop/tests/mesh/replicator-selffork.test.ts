@@ -59,6 +59,49 @@ describe('a writer restored from a backup that chats before it hears the others'
     expect((await world.append('A', v2, lineSet(1, 'again2', 8))).result).toBe('saved');
   }, 300_000);
 
+  // The pull of the peers' lines can be arbitrarily late. Whatever the restored writer is told "saved" meanwhile must survive, and so must what the peers hold.
+  it.each([[false, 3], [true, 3], [false, 8]])('the pull of the other history stalls while the restored writer writes on (restart in between: %s, %i lines alone): nothing is lost on either device', async (restart, alone) => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId(`sf-stall-${restart}-${alone}`);
+    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+    const bk = nodePath.join(world.dirs.A, '..', `bk-sf-stall-${restart}-${alone}`); snap(world, 'A', bk);
+    await world.append('A', V, lineSet(5, 'mid', 5)); await world.settle();
+    const peers = await world.readAll('B', V);
+    await down(world, 'A'); restore(world, 'A', bk);
+    world.devs.B.carrier.setOnline(false);
+    await world.restart('A'); await world.elapse(8_000, 1_000, true);
+
+    let stalled = true;
+    const stall = (): void => { const c = world.devs.A.carrier; const real = c.fetchAfter.bind(c); c.fetchAfter = async (g, seq, max) => { if (stalled) throw new Error('offline'); return real(g, seq, max); }; };
+    stall();
+    const saved: string[] = []; const answers: string[] = []; let written = 5;
+    const write = async (n: number): Promise<void> => {
+      const lines = lineSet(n, 'NEW', written);
+      // (a refusal is fine: the person keeps the words in the box. Only what was answered "saved" is promised.)
+      const got = await world.append('A', V, lines).then((r) => r.result, (e: Error) => e.message);
+      answers.push(got);
+      if (got === 'saved') { saved.push(...lines.map(String)); written += n; }
+    };
+    await write(alone);                                        // with 8 it holds more lines than B
+    world.devs.B.carrier.setOnline(true);
+    await world.elapse(60_000, 10_000, true); await write(4);  // B is heard, its lines are not: past B's own count
+    if (restart) { await down(world, 'A'); await world.restart('A'); stall(); await world.elapse(8_000, 1_000, true); }
+    await write(2);
+    await world.elapse(700_000, 50_000, true); await write(1);  // an unproven claim of more lines is given up on
+    expect(saved.length).toBeGreaterThanOrEqual(3);
+    expect(world.devs.A.rep.selfForks()).toEqual([]);
+
+    stalled = false; world.devs.A.carrier.setOnline(true);
+    // waits for the move itself, however long the pulls take
+    for (let i = 0; i < 60 && !world.devs.A.rep.selfForks().length; i++) await world.elapse(10_000, 10_000, true);
+    await world.elapse(180_000, 10_000, true);
+    const moved = world.devs.A.rep.selfForks();
+    expect(moved.map((m) => m.from)).toEqual([5]);
+    for (const n of ['A', 'B']) {
+      expect(await world.readAll(n, V), n).toEqual(peers);
+      expect((await world.readAll(n, moved[0].movedTo)).slice(5).map(String), n).toEqual(saved);
+    }
+  }, 400_000);
+
   it('a device that held ONLY the newer lines gives them up under the chat once they live, verified, in the second version', async () => {
     w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); const world = w; const V = wireId('sf-three');
     await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
