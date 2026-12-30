@@ -5,11 +5,11 @@ import { boundChat, useCopyVersion } from '../../state/project-copy';
 import { useSyncProblems } from '../../state/sync-problems';
 import { meshKindOf } from '../../../shared/mesh-chat-kind';
 
-export interface SessionChatInfo { id: string; provider?: string; resumeSessionId?: string; projectNotHere?: string; cwd?: string; awaitingStart?: boolean; status?: string }
+export interface SessionChatInfo { id: string; provider?: string; resumeSessionId?: string; /** The Mesh's id for the chat, when its file here is named otherwise. */ chatId?: string; projectNotHere?: string; cwd?: string; awaitingStart?: boolean; status?: string }
 /** The Mesh's chat id for a tab (mesh-chat-kind.ts), or null for a tab that is no resumed chat. */
-export function chatIdOf(s: Pick<SessionChatInfo, 'provider' | 'resumeSessionId'> | undefined): string | null {
+export function chatIdOf(s: Pick<SessionChatInfo, 'provider' | 'resumeSessionId' | 'chatId'> | undefined): string | null {
   if (!s?.resumeSessionId) return null;
-  return `${meshKindOf(s.provider)}:${s.resumeSessionId}`;
+  return s.chatId ?? `${meshKindOf(s.provider)}:${s.resumeSessionId}`;
 }
 /** The live tab list, once. */
 export async function listTabs(): Promise<SessionChatInfo[]> {

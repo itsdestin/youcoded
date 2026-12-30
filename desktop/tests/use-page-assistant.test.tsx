@@ -107,3 +107,18 @@ describe('a page’s assistant and the default model', () => {
     expect(result.current.error).toContain('isn’t signed in');
   });
 });
+
+describe('a page’s chat that moved to another device and back', () => {
+  it('is found in the list under its newer file when picked from Earlier chats', async () => {
+    bridge([]);
+    const chatId = 'claude-code:own';
+    (window as any).claude.session.browse = async () => [{ sessionId: 'now-file', projectSlug: 's', projectPath: '/w', provider: 'native', mesh: { chatId, sessionId: 'own', placedAs: 'now-file' } }];
+    const asked: string[] = [];
+    const onResume = (e: Event) => asked.push((e as CustomEvent).detail.claudeSessionId);
+    window.addEventListener('youcoded:resume-session', onResume);
+    const { result } = renderHook(() => usePageAssistant(page('p-moved')));
+    await act(() => result.current.openChat({ pageId: 'p-moved', conversationId: 'own', live: false, provider: 'native', cwd: '/w', startedAt: 1, usedAt: 2 } as PageAssistantChat));
+    window.removeEventListener('youcoded:resume-session', onResume);
+    expect(asked).toEqual(['now-file']);
+  });
+});

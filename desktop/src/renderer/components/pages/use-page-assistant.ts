@@ -22,6 +22,7 @@ import { claudeUnavailableReason } from '../../../shared/claude-account-types';
 import { getCapabilities } from '../../platform';
 import { networkOnlineNow } from '../../hooks/useNetworkOnline';
 import { pagesBridge as bridge } from './pages-bridge';
+import { rowForChat } from '../../../shared/chat-identity';
 
 export type PageAssistantStatus = 'idle' | 'starting' | 'ready' | 'failed';
 
@@ -186,7 +187,7 @@ export function usePageAssistant(page: PageSummary | null) {
     const mine = epoch.current;
     const rows = await window.claude.session.browse().catch(() => []) as Array<{ sessionId: string; projectSlug?: string; projectPath?: string; provider?: string }>; // benign: no conversation list means nothing to match; a new chat is started instead
     if (mine !== epoch.current) return;
-    const row = rows.find((r) => r.sessionId === chat.conversationId);
+    const row = rowForChat(rows, chat.conversationId);
     if (row?.projectSlug && row.projectPath) {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: {
         claudeSessionId: row.sessionId, projectSlug: row.projectSlug, projectPath: row.projectPath, provider: row.provider,

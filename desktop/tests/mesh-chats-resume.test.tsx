@@ -476,3 +476,29 @@ describe('Resume for a chat that already has a tab here', () => {
     expect(leave).toHaveBeenCalled();
   });
 });
+
+// there -> here -> there -> other off -> here: the row is named by the file of the earlier takeover, the Mesh names the chat by its own id.
+describe('a chat that has been here before', () => {
+  const back = (o: Partial<MeshChatFact>) => ({ ...row('p-file', 'been around'), mesh: fact('a', { title: 'been around', placedAs: 'p-file', ...o }) });
+  it('its computer off: Continue here reaches the engine, by the chat’s id', async () => {
+    const { onResume, mesh } = mount([back({ deviceOnline: false })]);
+    await open('been around');
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' }));
+    await waitFor(() => expect(onResume).toHaveBeenCalled());
+    expect(screen.queryByText(/Could not continue/)).toBeNull();
+  });
+  it('its computer on: Resume opens it there, by the chat’s id', async () => {
+    const { mesh } = mount([back({})]);
+    await open('been around');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(mesh.openChat).toHaveBeenCalledWith('claude-code:a'));
+  });
+  it('its computer removed: Resume continues it', async () => {
+    const { mesh } = mount([back({ deviceOnline: false, needsContinue: 'removed' })]);
+    await open('been around');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' }));
+  });
+});

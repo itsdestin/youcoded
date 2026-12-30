@@ -20,6 +20,7 @@ import { openTerminalView } from '../../utils/open-terminal-view';
 import type { SessionInfo } from '../../../shared/types';
 import type { PageAssistantStatus } from './use-page-assistant';
 import { pagesBridge } from './pages-bridge';
+import { rowForChat } from '../../../shared/chat-identity';
 
 // WHY 'slim' (Destin, 2026-11-05: "i don't like '1 Step/2 Steps' for the tool cards"): each step as its own one-line
 // card that says what it did ("Read a file and edited a file"), not the buddy's single counted line.
@@ -280,12 +281,12 @@ function PageVersionsList({ page, onClose, beforePutBack, afterPutBack }: { page
 /** This page's chats, the one used last first; pick one to continue it. Names come from Resume's list. */
 function PageChatsList({ page, chats, current, onPick, onClose }: { page: PageSummary; chats: PageAssistantChat[]; current: string | null; onPick: (c: PageAssistantChat) => void; onClose: () => void }) {
   useEscClose(true, onClose);
-  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [rows, setRows] = useState<Array<{ sessionId: string; name?: string }>>([]);
   useEffect(() => {
     let gone = false;
     void (async () => {
-      const rows = await window.claude.session.browse().catch(() => []) as Array<{ sessionId: string; name?: string }>; // benign: no conversation list means no names to match; the chats still open
-      if (!gone) setNames(new Map(rows.filter((r) => r.name).map((r) => [r.sessionId, r.name!])));
+      const listed = await window.claude.session.browse().catch(() => []) as Array<{ sessionId: string; name?: string }>; // benign: no conversation list means no names to match; the chats still open
+      if (!gone) setRows(listed);
     })();
     return () => { gone = true; };
   }, []);
@@ -298,7 +299,7 @@ function PageChatsList({ page, chats, current, onPick, onClose }: { page: PageSu
       {chats.length === 0 && <p className="px-2 py-2 text-xs text-fg-muted">No other chats yet.</p>}
       {chats.map((c) => {
         const isCurrent = !!current && c.sessionId === current;
-        const name = (c.conversationId && names.get(c.conversationId)) || 'New chat';
+        const name = rowForChat(rows, c.conversationId)?.name || 'New chat';
         return (
           <button key={c.conversationId ?? c.sessionId ?? c.startedAt} type="button" disabled={isCurrent}
             onClick={() => onPick(c)}

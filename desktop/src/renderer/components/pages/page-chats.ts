@@ -6,6 +6,7 @@ import type { PageChat, PageChatScope, PageChatsAnswer, PageConnectionStatus, Pa
 import { PAGE_CHATS_REFUSED } from '../../../shared/pages-types';
 import type { PastSession } from '../../../shared/types';
 import type { TagRecord } from '../../../shared/tags';
+import { rowForChat } from '../../../shared/chat-identity';
 
 type ChatsLine = Extract<PageConnectionStatus, { kind: 'chats' }>;
 
@@ -152,7 +153,7 @@ export async function answerPageChats(raw: unknown, ctx: PageChatsContext): Prom
   if (req.op === 'list') return { ok: true, chats: visible.map((r) => toChat(r, tagsById)) };
 
   // Below, only a chat this page may see.
-  const row = visible.find((r) => r.sessionId === req.chat);
+  const row = rowForChat(visible, req.chat);
   if (!row) return { ok: false, reason: PAGE_CHATS_REFUSED.outOfScope };
 
   if (req.op === 'resume') {

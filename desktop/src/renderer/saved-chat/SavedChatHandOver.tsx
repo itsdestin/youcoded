@@ -9,6 +9,7 @@ import { anotherChatOnScreen, forgetLastChat } from '../android-local-bridge';
 import { drawsBeforeBackend } from '../phone-backend';
 import { saveLastChat } from './capture';
 import { endSavedChat, holdReadersPlace, savedChatHeld, savedChatIs, savedConversation, takenOver, useSavedChatShown } from './saved-chat';
+import { rowForChat } from '../../shared/chat-identity';
 
 /** A chat with nothing to draw (or one that will not load) is shown as it is after this. */
 const GIVE_UP_MS = 4_000;
@@ -90,8 +91,8 @@ export function SavedChatHandOver({ sessionId, sessions, chatView, listed, noCha
         if (asked) return;
         asked = true;
         void Promise.resolve(window.claude.session.browse() as Promise<PastChat[]>).then((rows) => {
-          const row = Array.isArray(rows) ? rows.find((r) => r.sessionId === savedConversation() && !r.notSyncedYet) : undefined;
-          if (row) openPastChat(row, { keepMenu: true }); else keepWords();
+          const row = Array.isArray(rows) ? rowForChat(rows, savedConversation()) : undefined;
+          if (row && !row.notSyncedYet) openPastChat(row, { keepMenu: true }); else keepWords();
         }).catch(keepWords);
         return;
       }

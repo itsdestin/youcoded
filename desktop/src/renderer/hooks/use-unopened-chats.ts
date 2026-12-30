@@ -7,6 +7,7 @@ import type { SessionRegistry } from './useSessionRegistry';
 import { useChatDispatch } from '../state/chat-context';
 import { sayableReason } from '../utils/sayable-reason';
 import { withReason } from '../utils/ipc-error';
+import { tabRunsChat } from '../../shared/chat-identity';
 
 const PREFIX = 'unopened:';
 const conversationOf = (id: string): string | null => (id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null);
@@ -23,7 +24,7 @@ export function forgetUnopened(info: EndedInfo | undefined): void {
 
 export function useUnopenedChats({ ready, sessions, registry, select, remove }: {
   ready: boolean;
-  sessions: ReadonlyArray<{ id: string; resumeSessionId?: string }>;
+  sessions: ReadonlyArray<{ id: string; resumeSessionId?: string; chatId?: string }>;
   registry: SessionRegistry;
   /** Puts it on screen only when nothing is. */ select: (id: string) => void;
   remove: (id: string) => void;
@@ -37,7 +38,7 @@ export function useUnopenedChats({ ready, sessions, registry, select, remove }: 
       for (const row of Array.isArray(rows) ? rows : []) {
         const id = PREFIX + row.id;
         const open = registry.get().sessions;
-        if (open.some((s) => s.id === id || s.id === row.id || s.resumeSessionId === row.id)) continue;
+        if (open.some((s) => s.id === id || s.id === row.id || tabRunsChat(s, row.id))) continue;
         const info = { id, name: row.name || 'Untitled', cwd: row.cwd, provider: row.provider, skipPermissions: row.skipPermissions, permissionMode: 'normal', status: 'idle', createdAt: Date.now() } as never;
         dispatch({ type: 'SESSION_INIT', sessionId: id });
         registry.dispatch({ type: 'add', arriving: [arriving(info, { started: true })] });
@@ -56,7 +57,7 @@ export function useUnopenedChats({ ready, sessions, registry, select, remove }: 
   useEffect(() => {
     for (const s of sessions) {
       const chat = conversationOf(s.id);
-      if (chat && sessions.some((o) => o !== s && (o.id === chat || o.resumeSessionId === chat))) remove(s.id);
+      if (chat && sessions.some((o) => o !== s && (o.id === chat || tabRunsChat(o, chat)))) remove(s.id);
     }
   }, [sessions, remove]);
 }

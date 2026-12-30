@@ -3,6 +3,7 @@ import { appendDraft } from '../../state/chat-draft';
 import { isRemoteMode } from '../../platform';
 import { reportFailure } from '../../utils/report-failure';
 import { openAfterMove } from './open-after-move';
+import { tabRunsChat } from '../../../shared/chat-identity';
 
 export interface Words { text: string; paths: string[] }
 
@@ -24,8 +25,8 @@ export async function showWhereItRuns(chatId: string, words?: Words): Promise<vo
 /** A second try worked: the words go into the tab that now runs the chat here. */
 export async function putBackInHere(conversationId: string, words: Words): Promise<void> {
   try {
-    const list = ((await window.claude.session.list()) ?? []) as Array<{ id: string; resumeSessionId?: string; status?: string }>;
-    const tab = list.find((s) => s.status !== 'destroyed' && s.resumeSessionId === conversationId);
+    const list = ((await window.claude.session.list()) ?? []) as Array<{ id: string; resumeSessionId?: string; chatId?: string; status?: string }>;
+    const tab = list.find((s) => s.status !== 'destroyed' && tabRunsChat(s, conversationId));
     if (tab) appendDraft(tab.id, words.text, words.paths);
     else carried.set(conversationId, words);
   } catch (cause) { carried.set(conversationId, words); reportFailure({ what: 'put your typed words back in the box', cause, where: 'start-failed.putBackInHere', show: 'log-only' }); }

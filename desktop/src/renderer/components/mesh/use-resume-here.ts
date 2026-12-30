@@ -14,12 +14,13 @@ import { isClaudeCode } from '../../../shared/session-capabilities';
 import { meshKindOf } from '../../../shared/mesh-chat-kind';
 import { noteCarried } from './start-failed';
 import { keepDraftForReplace, planStashDelivery } from './project-copy-switch';
+import { tabRunsChat } from '../../../shared/chat-identity';
 
 interface Deps {
   registry: SessionRegistry;
   dispatch: Dispatch<ChatAction>;
   chatStore: ReturnType<typeof useChatStore>;
-  sessions: ReadonlyArray<{ id: string; provider?: string; resumeSessionId?: string }>;
+  sessions: ReadonlyArray<{ id: string; provider?: string; resumeSessionId?: string; chatId?: string }>;
   inputBarRef: RefObject<InputBarHandle | null>;
   openSessionIdRef: MutableRefObject<string | null>;
   setSessionId: (id: string) => void;
@@ -38,7 +39,7 @@ export function useResumeHere({ registry, dispatch, chatStore, sessions, inputBa
   const [replaced, setReplaced] = useState<{ old: string; to: string } | null>(null);
   const takePlaceOf = useCallback((info: any) => {
     const r = replacingRef.current;
-    if (!r || info.resumeSessionId !== r.chat || info.id === r.old || info.id === r.to) return;
+    if (!r || !tabRunsChat(info, r.chat) || info.id === r.old || info.id === r.to) return;
     r.to = info.id;
     dispatch({ type: 'SESSION_STATE_MOVE', from: r.old, to: info.id, keep: true });
     const ids = registry.get().sessions.map((s: any) => s.id);
@@ -122,8 +123,8 @@ export function useResumeHere({ registry, dispatch, chatStore, sessions, inputBa
         // the new chat is "started" once Claude Code ran its first hook (its folder-trust question is behind it); gone or destroyed first = it was declined
         started: async () => {
           for (;;) {
-            const l = (await window.claude.session.list()) as Array<{ id: string; provider?: string; resumeSessionId?: string; awaitingStart?: boolean; status?: string }>;
-            const t = l.find((x) => x.id !== d.oldId && isClaudeCode(x.provider) && x.resumeSessionId && `claude-code:${x.resumeSessionId}` === d.chat);
+            const l = (await window.claude.session.list()) as Array<{ id: string; provider?: string; resumeSessionId?: string; chatId?: string; awaitingStart?: boolean; status?: string }>;
+            const t = l.find((x) => x.id !== d.oldId && isClaudeCode(x.provider) && tabRunsChat(x, d.chat));
             if (!t || t.status === 'destroyed') return false;
             newTabId = t.id;
             if (!t.awaitingStart) return true;
