@@ -631,7 +631,7 @@ export class SideFiles {
     };
     const asked = new Set<string>();
     // nothing to ask `from` for: what was fetched ahead of the move is, byte for byte, what it has now
-    if (p.same && p.same === await contentMark((await this.#holds(chat, splitChatId(chat)!.runtime, from)).list, splitChatId(chat)!.runtime)) {
+    if (p.same && p.same === await contentMark((await this.#holds(chat, splitChatId(chat)!.runtime, from)).list, splitChatId(chat)!.runtime).catch(() => null /* benign: a file went while it was read: `from` is asked */)) {
       asked.add(from); answered = true; result = { ok: true, files: 0, bytes: 0 };
       note.owes = note.owes?.filter((d) => d !== from); note.paid = [...new Set([...(note.paid ?? []), from])];
       if (note.from === from) note.missing = { ...nothing };

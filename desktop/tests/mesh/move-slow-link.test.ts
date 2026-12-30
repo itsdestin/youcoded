@@ -115,7 +115,9 @@ describe('a move over a link that leaves questions unanswered', () => {
 
   it('a file whose content changed is asked about again, though its size and time did not', async () => {
     const { A, B, to } = await world();
-    const file = path.join(A.claudeDir, '-synthetic-project', ID, 'subagents', 'agent-a1.jsonl');
+    // (a rewritten file: a .jsonl changed in place counts as a second version and is set aside)
+    const file = path.join(A.claudeDir, '-synthetic-project', ID, 'subagents', 'agent-a1.meta.json');
+    fs.writeFileSync(file, '{"a":1}\n');
     const after = sinceHandOver(A.svc.status().deviceId, to);
     const real = ChatMover.prototype.prepare;
     // changed once B has its copy, before A closes the chat
