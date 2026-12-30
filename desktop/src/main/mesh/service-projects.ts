@@ -469,8 +469,10 @@ export class MeshProjects {
     // WHY only now: a look before the sweep could take a half-placed copy for someone else's folder and make another beside it
     this.#superProjects?.start();
     // WHY caught: an unreadable list is left exactly as it is, and the step below still marks the projects it named
-    for (const [id, folder] of await ids.all().catch((cause) => { reportFailure({ what: 'read the list of projects this device syncs', cause, where: 'mesh.service' }); return [] as Array<[string, string]>; })) {
+    for (const [id, listedAt] of await ids.all().catch((cause) => { reportFailure({ what: 'read the list of projects this device syncs', cause, where: 'mesh.service' }); return [] as Array<[string, string]>; })) {
       if (id === THEMES_ID) continue;   // the switch decides: its owner asks again at every start
+      // WHY asked again for each one: this list was read before a long loop, and a chat may have moved a record since
+      const folder = (await this.folderNow(ids, id)) ?? listedAt;
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
       { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
@@ -480,6 +482,7 @@ export class MeshProjects {
       const stop = this.#reconciling.then(async () => { const seen = await this.stopDecided(id); if (seen) await this.stopHere(folder, false, seen); return !!seen; });
       this.#reconciling = stop.then(() => undefined, () => undefined /* benign: the caller gets the failure from `stop` */);
       if (await stop) continue;
+      if (folder !== (await ids.folderOf(id))) await this.claimId(ids, id, folder).catch((cause) => reportFailure({ what: 'note where a moved project folder is now', cause, where: 'mesh.service' }));
       // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => { this.#unsynced.set(id, folder); this.#tellAttention(); reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }); });
     }
@@ -523,13 +526,14 @@ export class MeshProjects {
     })(), 10_000, 'unreadable' as const);
   }
   /** One look at every running project, and at the ones that were told as absent. Never two at once (a second caller gets the run in progress, so nothing is reported twice). */
-  recheckAbsent(): Promise<void> {
+  /** `follow` false: a press is being handled (releaseGone). WHY: taking up a renamed folder first made Locate fail and "copy here" skip its "same project?" question. */
+  recheckAbsent(follow = true): Promise<void> {
     if (this.#absentRun) return this.#absentRun;
-    const run = this.recheckAbsentOnce().finally(() => { this.#absentRun = null; });
+    const run = this.recheckAbsentOnce(follow).finally(() => { this.#absentRun = null; });
     this.#absentRun = run; return run;
   }
   /** A registered project whose folder is back (the same one: mesh's marker and history, naming this project) is picked up again; a different folder at that path is never adopted and is said so, once. */
-  private async recheckAbsentOnce(): Promise<void> {
+  private async recheckAbsentOnce(follow: boolean): Promise<void> {
     // running projects first: one look each (all at once); a root that is gone or is not this project's is noted (said once) and stays registered
     // WHY here too: a prepared copy of a project is let go within a minute of the asking device having it (see FetchHolder.sweepHeld)
     // WHY not awaited (review S8): one busy project's queue must not hold up the absent-folder check for all the others
@@ -538,6 +542,14 @@ export class MeshProjects {
     const seen = await Promise.all(running.map(async (h) => ({ h, r: await this.lookAt(h.id, h.folder) })));
     for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r === 'missing' ? undefined : r);
     for (const [id, a] of [...this.#absent]) {
+      const ids = this.#projectIds;
+      // WHY within: a hung drive must not end the minute look for good, and one bad record must not stop the others
+      const now = follow && ids ? await this.within(this.folderNow(ids, id).catch(() => null /* benign: the old place is still looked at below */), 10_000, null) : null;
+      // WHY the mark is read again: only this project's own folder is taken up, wherever the record says it is
+      if (now && path.resolve(now) !== path.resolve(a.folder) && (await this.lookAt(id, now)) === 'ok') {
+        await this.shareFolder(now).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
+        continue;
+      }
       const r = await this.lookAt(id, a.folder);
       if (r === 'missing' || r === 'unreadable') continue;
       // WHY: a folder that was told as empty or unreadable is back only when it has files / can be read again (else it would be "found" and reported again every minute)
@@ -558,7 +570,7 @@ export class MeshProjects {
   }
   /** Before a person's copy: a project whose folder is gone lets go of its running registration, which would otherwise hold its own old place against the copy. It stays on record, and is taken up again if the folder returns. */
   private async releaseGone(): Promise<void> {
-    await this.recheckAbsent();
+    await this.recheckAbsent(false);
     for (const a of [...this.#absent.values()]) if (a.told === 'missing' && this.heldAt(a.folder)) await this.unshareFolder(a.folder);
   }
   private async goneFolder(id: string): Promise<string | null> {
@@ -1218,13 +1230,19 @@ export class MeshProjects {
       catch (cause) { reportFailure({ what: 'sync a project again after it was switched back on (the next start tries again)', cause, where: 'mesh.service' }); }
     }
   }
+  /** WHERE IS THIS PROJECT NOW: the one answer for the start, the once-a-minute look and the list check. The record; when that folder is gone, the one listed folder
+   *  carrying the project's own mark (never a folder picked by name, never another project's). null: not recorded. */
+  private async folderNow(ids: ProjectIds, id: string): Promise<string | null> {
+    const at = await ids.folderOf(id);
+    // WHY the old parent must be here: a drive that is merely unplugged takes it along, and a second copy must not take the project over
+    if (!at || INTERNAL_PROJECT_IDS.has(id) || (await projectFolderIsHere(at)) || !(await projectFolderIsHere(path.dirname(at))) || (await this.readStop(id))) return at;
+    return (await this.markedFolder(id)) ?? at;
+  }
   /** A synced folder the person moved by hand, still on the list, goes on syncing from where it is now. */
   private async followMoved(ids: ProjectIds): Promise<void> {
     for (const [id, at] of await ids.all()) {
-      // WHY the old parent must be here: a drive that is merely unplugged takes it along, and a second copy must not take the project over
-      if (INTERNAL_PROJECT_IDS.has(id) || (await projectFolderIsHere(at)) || !(await projectFolderIsHere(path.dirname(at))) || (await this.readStop(id))) continue;
-      const moved = await this.markedFolder(id);
-      if (moved) await this.shareFolder(moved).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
+      const now = await this.folderNow(ids, id);
+      if (now && now !== at) await this.shareFolder(now).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
     }
   }
   /** A project this device has synced (its save counter is in the app's own state) that the list no longer names is taken up again from the mark in its folder. An ordinary restart of its history: both sides' changes merge. */

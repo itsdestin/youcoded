@@ -9,6 +9,8 @@ interface Press {
   to?: string;
   /** When it was pressed (only on the computer that asked). */
   at?: number;
+  /** Which computer had the chat when this was pressed (only on the computer that asked; set once, kept through retries). */
+  from?: string;
   /** This computer has said it can run the chat this press hands it. */
   ready: boolean;
   /** What that yes was about (model, folder, sign-in were asked then): the same question is not asked twice for one press. */

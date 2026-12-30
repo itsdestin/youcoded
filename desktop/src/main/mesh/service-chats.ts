@@ -1627,6 +1627,7 @@ export class MeshChats {
         // (above any close already read here, so a computer whose clock is ahead cannot end what is pressed after its close arrived)
         p.at ??= Math.max(this.mesh.now(), (this.#closeRead.get(chat) ?? 0) + 1);
         o = { ...o, act: p.at };
+        await this.#mover.pressedOn(chat, press);
         // WHY not for a chat already handed over: it has moved, and a Cancel that came late does not stop it starting
         if (!(this.presses.refusal(press) && await this.handedOver(chat, press))) {
           const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };

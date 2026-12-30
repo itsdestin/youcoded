@@ -305,6 +305,14 @@ export class ChatMover {
     try { owner = await this.#o.port.hostNow(chat); } catch { this.#o.log?.('move-host-read-failed'); return { ok: false, reason: 'error' }; }
     if (owner === 'pending') return { ok: false, reason: 'chat-checking' };
     if (owner === null) return this.outcome(target === this.#o.self ? await this.take(this.newId(), chat, wish) : await this.call(target, { id: this.newId(), chat, role: check ? 'ready' : 'take', check, wish }, o));
+    // WHY asked of the computer that had it at the press: if it has given the chat away since, another press won, and this one is told so rather than taking the chat from the winner
+    const held = this.#presses.get(o.press)?.from;
+    if (held && held !== owner && held !== target && owner !== target) {
+      if (held === this.#o.self) return { ok: false, reason: 'stale' };
+      const said = await this.call(held, { id: this.newId(), chat, role: 'give', check: true, to: target, wish }, o);
+      // (no answer from it: nothing to go by, so the move goes on with whoever has the chat now)
+      if (said && said !== 'offline' && !said.ok) return this.outcome(said);
+    }
     if (owner === this.#o.self) return this.outcome(await this.give(this.newId(), chat, target, check, wish, this.#o.self));
     // WHY a number is fetched first: it is how the owner tells this request from a late or replayed one without comparing clocks
     const early = await o.ahead;
@@ -320,6 +328,11 @@ export class ChatMover {
     // WHY the log is read before "no answer": the owner may have written the hand-over and lost only its answer
     try { if ((await this.#o.port.hostNow(chat)) === target) return { ok: true }; } catch { this.#o.log?.('move-host-read-failed'); /* benign: the log could not be read, so "moved" is not claimed */ }
     return { ok: false, reason: 'no-answer' };
+  }
+  /** Note who has the chat as `press` is made: `move` then hears it from that computer if another press has won meanwhile. Unreadable or unsettled: nothing is noted. */
+  async pressedOn(chat: string, press: string): Promise<void> {
+    const owner = await this.#o.port.hostNow(chat).catch(() => null /* benign: not known: the move goes by who has it then */);
+    if (owner && owner !== 'pending') this.#presses.of(chat, press).from ??= owner;
   }
   /** `move`'s first question, sent early so it shares the wait with the target's fetch. It changes nothing on either device. Null: there is nobody else to ask. */
   async askAhead(target: string, chat: string, o: AskOptions = {}): Promise<Ahead | null> {

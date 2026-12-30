@@ -338,7 +338,7 @@ export const problemWords = {
   // DRAFT
   capitalsName: (a: string, b: string) => `Windows and Mac can’t keep both “${a}” and “${b}”.`,
   // DRAFT: the device that cannot hold both folders
-  capitalsFolders: (a: string, b: string) => `Not syncing: folders “${a}” and “${b}” clash.`,
+  capitalsFolders: (a: string, b: string) => `This project isn't syncing: folders “${a}” and “${b}” clash.`,
   // (on the Windows device itself, which has no such file to rename; the second line is a DRAFT)
   windowsNameHere: (name: string) => `Windows can’t save “${name}”.`,
   renameThere: (n: number, device: string) => `You can rename ${n > 1 ? 'them' : 'it'} on ${device}.`,

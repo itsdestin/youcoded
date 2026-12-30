@@ -630,6 +630,10 @@ export class MeshDevicesUi {
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
     const before = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
+    // the computer that had the chat when this was pressed; the screen's retries keep the first
+    const pressed = svc.presses.of(chatId, press, true);
+    if (before?.device) pressed.from ??= before.device;
+    const held = pressed.from ?? before?.device;
     // WHY projectIsHereFor and not a plain stat: a project copied here lives at this device's own place for it (the chat still records the other device's path), and a copy still being made is not here
     // WHY `restricted` counts as missing (R5, live: after a declined folder question the chat was never reopened, because with the project here this call only answers where to resume it): the person's chat is put back as it was, without files
     const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
@@ -663,7 +667,7 @@ export class MeshDevicesUi {
       if (!r.ok) {
         // WHY looked into and not guessed (two devices wanting one chat): the cause is told only when it is KNOWN, i.e. the chat now runs somewhere else than before
         const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId) : undefined;
-        if (now && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
+        if (now && now.device !== held && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
         // it has moved and would not start: said the same way as when this window's own start fails
         if (r.reason === 'cannot-start') return this.startFailedHere(chatId, 'cannot-start');
         // WHY a flag-free fall-through when it arrived anyway (two-computer run 18: the other device's "Move to <this device>" pressed at the same moment): the outcome asked for is the outcome that happened
@@ -672,7 +676,7 @@ export class MeshDevicesUi {
       // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
       const here = (await this.chatFacts(chatId))?.find((c) => c.chatId === chatId);
       // (it came here and a later press on a third device has taken it on since: that is said, not "still arriving")
-      if (!here?.isThisDevice) return here && here.device !== before.device ? { ok: false, failure: { reason: 'chat-moved-first', detail: here.deviceName } } : fail('chat-arriving');
+      if (!here?.isThisDevice) return here && here.device !== held ? { ok: false, failure: { reason: 'chat-moved-first', detail: here.deviceName } } : fail('chat-arriving');
     } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, press }); } catch (e) {
       const m = e instanceof Error ? e.message : '';
       const off = m.startsWith('already-host') ? null : svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
@@ -929,6 +933,10 @@ export class MeshDevicesUi {
     const talk = req.talk || await this.#svc.projectAnswered(t.chat);
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
     if (r.ok) return { ok: true, chatId: t.chat };
+    // WHY looked into: another press that won is a KNOWN cause, so it is named (as "Continue here" names it)
+    const held = this.#svc.presses?.get(req.press)?.from;
+    const now = held && (r.reason === 'stale' || r.reason === 'busy') ? (await this.chatFacts(t.chat))?.find((c) => c.chatId === t.chat) : undefined;
+    if (now && now.device !== held && now.device !== t.target.id) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
     const failure = moveFailure(r.reason, r.detail);
     return { ok: false, failure: failure.reason === 'no-room' && !t.target.isThis ? { ...failure, on: t.target.name } : failure };
   }
