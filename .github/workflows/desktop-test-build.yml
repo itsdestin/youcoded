@@ -138,6 +138,7 @@ jobs:
         shell: bash
         env:
           TEST_ARGS: ${{ inputs.mesh_tests }}
+          MESH_SIM_COUNT: "200"
           MESH_WORKER_DIR: ${{ github.workspace }}/mesh-server/worker
           SHARD: ${{ matrix.shard }}/${{ inputs.mesh_shards }}
           YC_OFFICE_ADDON_REQUIRED: "1"
