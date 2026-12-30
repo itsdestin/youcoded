@@ -27,7 +27,8 @@ const said = (w: FilesWorld, d: string, reason: string): Array<[string, string |
 /** What "Rename all" does on that device, with what it is offering now. */
 const press = async (w: FilesWorld, d: string): Promise<void> => {
   const changes = said(w, d, 'capitals-rename').map(([p, to]) => ({ path: p, to: to! }));
-  expect(await renameNames(w.devs.get(d)!.root, changes, 0)).toEqual({ renamed: changes.length, left: [] });
+  // (no wait for the files to settle: Windows' clock ticks in steps, so a file just written can read as changed "after now")
+  expect(await renameNames(w.devs.get(d)!.root, changes, -60_000)).toEqual({ renamed: changes.length, left: [] });
 };
 const texts = (w: FilesWorld, d: string): string[] => w.files(d).map((f) => w.read(d, f)!).sort();
 
