@@ -28,11 +28,11 @@ export interface Seen { sha: string; size: number; mtimeMs: number; ctimeMs: num
 const sameStat = (a: Seen, st: fs.Stats): boolean => a.size === st.size && a.mtimeMs === st.mtimeMs && a.ctimeMs === st.ctimeMs && a.ino === st.ino;
 
 /** Fingerprint a file, reading it in pieces (never whole in memory). Null when it changed while being read: it is looked at again later. */
-export async function fingerprint(file: string): Promise<Seen | null> {
+export async function fingerprint(file: string, signal?: AbortSignal): Promise<Seen | null> {
   const before = await fs.promises.lstat(file);
   if (!before.isFile()) return null;
   const h = createHash('sha256');
-  await new Promise<void>((resolve, reject) => { fs.createReadStream(file, { highWaterMark: 1024 * 1024 }).on('data', (d) => h.update(d)).on('error', reject).on('end', resolve); });
+  await new Promise<void>((resolve, reject) => { fs.createReadStream(file, { highWaterMark: 1024 * 1024, signal }).on('data', (d) => h.update(d)).on('error', reject).on('end', resolve); });
   const seen = { sha: h.digest('hex'), size: before.size, mtimeMs: before.mtimeMs, ctimeMs: before.ctimeMs, ino: before.ino };
   return sameStat(seen, await fs.promises.lstat(file)) ? seen : null;
 }
@@ -89,6 +89,8 @@ export interface LargeHost {
   keptOut(rel: string): Promise<boolean>;
   /** Where fingerprints are kept between starts, so a video is not read again at every start. */
   seenFile: string;
+  /** Fired by a Stop: the reading of a big file is cut. */
+  stopSignal?(): AbortSignal | undefined;
   /** Folders a program made, among these new files: what is in them is not recorded at all. */
   madeByProgram(rels: string[]): Promise<string[]>;
   save(file: string, bytes: Buffer): Promise<void>;
@@ -162,7 +164,7 @@ export class LargeStage {
     const seen = await this.remembered();
     const had = seen.get(rel);
     if (had && sameStat(had, st)) return had.sha;
-    const now = await fingerprint(`${this.h.root}/${rel}`);
+    const now = await fingerprint(`${this.h.root}/${rel}`, this.h.stopSignal?.());
     if (now) seen.set(rel, now); else seen.delete(rel);
     this.seenChanged = true;
     return now?.sha ?? null;
