@@ -8,6 +8,7 @@ import { WatchStrip } from '../src/renderer/components/mesh/WatchChat';
 import { forgetSharedTabs } from '../src/renderer/components/mesh/session-chat';
 import { resetSyncProblems } from '../src/renderer/state/sync-problems';
 import { problemWords } from '../src/renderer/components/mesh/mesh-words';
+import { setMeshPushSink, settleSessionFolder } from '../src/main/mesh/active';
 
 const problem = { project: 'notes', name: 'notes', folder: '/h/notes', items: [{ reason: 'diverged', at: 1 }], chatIds: [] as string[] };
 const install = (tabs: () => unknown[], projects: () => unknown[]) => {
@@ -41,6 +42,23 @@ describe('the notice in an open chat', () => {
     expect(screen.getByText(problemWords.notSyncing)).toBeTruthy();
     projects = []; await app.poke(); await settle();
     expect(screen.queryByText(problemWords.notSyncing)).toBeNull();
+  });
+  it('appears when the chat’s folder settles late and the problem list never changes', async () => {
+    const tab = { id: 'a', cwd: '/h/elsewhere' };
+    const app = install(() => [{ ...tab }], () => [problem]);
+    const sent: Promise<void>[] = [];
+    setMeshPushSink((channel) => { if (channel === 'mesh:sync-problems-changed') sent.push(app.poke()); });
+    render(<WatchStrip sessionId="a" />); await settle();
+    expect(screen.queryByText(problemWords.notSyncing)).toBeNull();
+    settleSessionFolder(tab, '/h/notes'); await Promise.all(sent); await settle();
+    expect(screen.getByText(problemWords.notSyncing)).toBeTruthy();
+    settleSessionFolder(tab, '/h/notes');
+    expect(sent).toHaveLength(1); // an unchanged folder says nothing
+  });
+  it('every place a resumed chat’s folder is settled says so', () => {
+    const src = readFileSync(join(__dirname, '../src/main/ipc-handlers.ts'), 'utf8');
+    expect(src).not.toMatch(/info\.cwd = /);
+    expect(src.match(/settleSessionFolder\(info, /g)).toHaveLength(2);
   });
   it('windows that asked while the Mesh was still starting are told once it can answer', () => {
     const boot = readFileSync(join(__dirname, '../src/main/mesh/boot-hook.ts'), 'utf8');

@@ -5,6 +5,7 @@
 import type { MeshDevicesUi } from './devices-ui';
 import type { MeshState } from '../../shared/mesh-devices-types';
 import { chatsOwnId } from '../session-opens';
+import { IPC } from '../../shared/backend-contract';
 import { backupRunning, backupStatus } from '../sync-spaces/backup-lane';
 
 let current: MeshDevicesUi | null = null;
@@ -80,3 +81,10 @@ export function backupForState(): MeshState['backup'] {
 let sink: ((channel: string, payload: unknown) => void) | null = null;
 export const setMeshPushSink = (fn: ((channel: string, payload: unknown) => void) | undefined): void => { if (fn) sink = fn; };
 export const pushToWindows = (channel: string, payload: unknown = null): void => { sink?.(channel, payload); };
+
+/** A resumed chat's folder is settled after the windows have already read the tab list, so they are told to look again (the open chat's sync notice names the project by this folder). */
+export function settleSessionFolder(info: { cwd: string }, cwd: string): void {
+  if (info.cwd === cwd) return;
+  info.cwd = cwd;
+  pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED);
+}
