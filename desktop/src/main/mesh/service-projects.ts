@@ -40,7 +40,7 @@ import { renameNames, type NameChange, type RenameNamesResult } from './files/re
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
 import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
-import { setMeshRoot, setMeshStopped, hasMeshMarker, hasOriginRemote, meshFolderIdentity, readMeshMarkerId, meshStoppedPaths } from './files/mesh-roots';
+import { assertOwnHiddenFolder, setMeshRoot, setMeshStopped, hasMeshMarker, hasOriginRemote, meshFolderIdentity, readMeshMarkerId, meshStoppedPaths } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
 import type { SyncSpace } from '../sync-spaces/types';
@@ -1143,6 +1143,7 @@ export class MeshProjects {
   private stopRecord(id: string): string { return path.join(this.mesh.dir, 'files', 'stopped', projectFileName(id)); }
   private async setHistoryAside(folder: string, id: string): Promise<void> {
     if ((await meshFolderIdentity(folder, id)) !== 'ok' || (await hasOriginRemote(folder))) return;   // only the Mesh's own history
+    if (!(await assertOwnHiddenFolder(folder).then(() => true, () => false /* benign: nothing is touched; sharing it again is refused with the reason */))) return;
     // the history, the copy it is sent through and the notes that point into them go together; only the mark stays, so the project keeps its id
     const hidden = path.join(folder, '.youcoded'); const aside = path.join(hidden, `sync-stopped-${this.mesh.now()}`);
     const mark = await fs.promises.readFile(path.join(hidden, 'mesh-files', 'owner'));

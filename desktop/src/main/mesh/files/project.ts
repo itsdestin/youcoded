@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, foldComponent, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, foldComponent, isCommentsSidecar, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -53,7 +53,7 @@ import { consolidateHistory, dirBytes, packLoose } from './store-tidy';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { Keeping, KEPT_FOR_MS, type Away, type KeepLink, type Kept } from './keep';
 import { BUNDLE_UNIT, CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, unitsOf, chunkBody, haveBody, tipBody, wantBody, CANNOT_MAX, type Cannot, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
-import { LARGE_MARK, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
+import { LARGE_MARK, assertOwnHiddenFolder, hasMeshMarker, hasOriginRemote, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
 import { GITHUB_PROJECT_PREFIX, githubProjectId, olderGitHubHistory, removeCoveredOldHistories } from './github-history';
 
@@ -219,6 +219,12 @@ function capitalsPair(aside: string, names: readonly string[]): [string, string]
     }
   }
   return null;
+}
+/** WHY: these names are moved and written by path, and the saved state is a file anyone can have put in a folder. */
+function dropOutsideNames(state: State): void {
+  const inside = (p: string): boolean => p.replace(/\/$/, '').split(process.platform === 'win32' ? /[\\/]/ : '/').every((part, i) => part !== '' && part !== '.' && part !== '..' && foldComponent(part) !== '.git' && (foldComponent(part) !== '.youcoded' || (i === 0 && isCommentsSidecar(p))));
+  for (const held of [state.held, state.toTrash]) for (const p of Object.keys(held ?? {})) if (!inside(p)) delete held![p];
+  if (state.leftOut) state.leftOut = state.leftOut.filter((l) => inside(l.path));
 }
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -407,6 +413,7 @@ export class MeshProject {
       const v = await installedGitVersion();
       // WHY refuse: an older git lacks options the carrier depends on (git-run.ts)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
+      await assertOwnHiddenFolder(this.root);   // first: everything below writes or removes in there
       // (what a stop in the middle of writing a file left behind: each is a whole copy of it)
       await fs.promises.rm(path.join(this.meshDir, 'tmp'), { recursive: true, force: true }).catch(() => undefined /* benign: only disk space, asked again at the next start */);
       // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
@@ -497,6 +504,7 @@ export class MeshProject {
     if (this.loaded) return;
     const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
+    dropOutsideNames(this.state);
     this.loaded = true;
     this.stopped = await treeWhenStopped(this.root);
     // WHY: with the state lost, which of two names differing only in capitals was left out is still marked in git's index. Choosing afresh could pick the other and write neither
