@@ -1,5 +1,6 @@
 // The transcript batcher: actions are batched into animation frames (a 16 ms timer when
 // hidden). A module so session-fill.ts can flush between `before` and the page.
+import { queueNews } from './queue-news';
 import type { ChatAction } from './chat-types';
 import { eventToAction } from './transcript-event-actions';
 import { getCapabilities } from '../platform';
@@ -51,6 +52,7 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
       deps.batcher.push({ type: 'DIRECT_STOP_CONFIRMED', sessionId, uuid: `direct-stop-${live.id}`, userUuid: live.userUuid, timestamp: live.at });
       return;
     case 'queue':
+      queueNews(sessionId);
       takeBackStopped(sessionId, live.queue);
       // a Claude Code line carries no send number: the running computer's queue says which sends are now lines, or rows on screen
       for (const b of live.bound ?? []) messageArrived(b.sendId);

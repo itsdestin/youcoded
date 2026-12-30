@@ -5,6 +5,7 @@
 //
 // Every send carries an id the screen makes up (`newSendId`). The computer's record notes the ids it received, so a screen that loses its connection
 // mid-send can ask afterwards whether the message arrived (state/send-reconcile.ts) instead of guessing. It is NEVER resent by itself.
+import { nextQueueNews } from './queue-news';
 import { isUpdateNeededTab } from './update-needed-tabs';
 import { noteSendFailed } from './chat-notice-store';
 import type { ChatAction, SessionChatState } from './chat-types';
@@ -110,14 +111,17 @@ function readyQueueIdentity(sessionId: string, onStarting: () => void): Promise<
   if (waiting) return waiting;
   const wait = (async () => {
     let began = Date.now();
-    let waited = 0;
+    let startingSince: number | undefined;
     for (;;) {
+      const news = nextQueueNews(sessionId);
       const reply = await window.claude.session.queue.action(sessionId, { kind: 'identity' });
       const starting = 'starting' in reply && !!reply.starting;
       if (starting) { began = Date.now(); for (const tell of listeners) tell(); }
       // a watched chat's own start has its own limit, so the answer is the other device's, not a guess of ours
-      if (!('retryable' in reply && reply.retryable) || (!starting && Date.now() >= began + QUEUE_READY_WAIT_MS) || (starting && isWatchedChat(sessionId) && (waited += QUEUE_READY_RETRY_MS) >= QUEUE_STARTING_WAIT_MS)) return reply;
-      await new Promise(resolve => setTimeout(resolve, QUEUE_READY_RETRY_MS));
+      if (!('retryable' in reply && reply.retryable) || (!starting && Date.now() >= began + QUEUE_READY_WAIT_MS) || (starting && isWatchedChat(sessionId) && Date.now() - (startingSince ??= Date.now()) + QUEUE_READY_RETRY_MS >= QUEUE_STARTING_WAIT_MS)) return reply;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([news, new Promise<void>(resolve => { timer = setTimeout(resolve, QUEUE_READY_RETRY_MS); })]);
+      clearTimeout(timer);
     }
   })().finally(() => { identityWaits.delete(sessionId); startingListeners.delete(sessionId); });
   identityWaits.set(sessionId, wait);

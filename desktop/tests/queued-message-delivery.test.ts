@@ -45,6 +45,33 @@ describe('handing a message to the helper inside Claude Code', () => {
     return { queue, id, transport, worker, add, offer, event, stage, deliver, restart, unconfirmed, records, storage, bind, enters: () => ids(worker, 'queue-enter').length, snap: () => queue.snapshot(id) };
   }
 
+  // the helper inside Claude Code asks for work as soon as it starts, before the app has linked the chat
+  it('holds the helper\'s early question until the chat is linked, then answers it; a waiting message goes out without another question', async () => {
+    const f = await fixture(); const t = new ClaudeQueueTransport({ queue: f.queue, worker: f.worker, inputSafe: () => true, prepare: async p => ({ wireText: p.originalText, files: [] }) });
+    let answered: unknown = null; const early = t.poll('late', 'incarnation').then(op => (answered = op));
+    await Promise.resolve(); expect(answered, 'not told to go away and come back').toBeNull();
+    f.bind(t, 'late'); await f.add(); t.requestIdle('late');
+    expect(await early).toEqual({ kind: 'idle' });
+    await t.close(); await f.transport.close();
+  });
+
+  it('lets the held question go when the chat is never linked, is closed, or the app quits, and a paused message stays where it is', async () => {
+    const f = await fixture(); const mk = () => new ClaudeQueueTransport({ queue: f.queue, worker: f.worker, inputSafe: () => true });
+    vi.useFakeTimers();
+    try {
+      const never = mk().poll('a', 'incarnation'); await vi.advanceTimersByTimeAsync(20000); expect(await never).toEqual({ kind: 'wait' });
+    } finally { vi.useRealTimers(); }
+    const t = mk(); const closed = t.poll('b', 'incarnation'); await t.unbind('b'); expect(await closed).toEqual({ kind: 'wait' });
+    const again = t.poll('c', 'incarnation'); const second = t.poll('c', 'incarnation'); expect(await again, 'one held question per chat').toEqual({ kind: 'wait' });
+    await t.close(); expect(await second).toEqual({ kind: 'wait' }); expect(await t.poll('c', 'incarnation')).toEqual({ kind: 'wait' });
+    // linked to a queue that is paused: the held question is answered by nothing but the ordinary idle wait, and the message is not offered
+    const { item } = await f.add(); await f.queue.stop(f.id, 'incarnation', [item.queueItemId]);
+    const p = mk(); const held = p.poll('d', 'incarnation'); f.bind(p, 'd');
+    expect(await p.offer('d', 'incarnation', f.offer(1, 'idle'))).toEqual({ released: true });
+    expect(f.worker).not.toHaveBeenCalled(); expect(f.snap().items[0].status).toBe('waiting');
+    await p.close(); expect(await held).toEqual({ kind: 'wait' }); await f.transport.close();
+  });
+
   it('claims, stages and enters once; records native acceptance apart from the transcript row; clear waits for both', async () => {
     const f = await fixture();
     expect(await f.transport.offer('app', 'incarnation', f.offer())).toEqual({ released: true }); // nothing waiting
