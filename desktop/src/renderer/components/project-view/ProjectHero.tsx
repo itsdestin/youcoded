@@ -298,13 +298,15 @@ export function ProjectHero({
       : { short: sync.dot.label === ONLY_HERE ? ONLY_HERE : 'Sync off', tone: sync.dot.label === ONLY_HERE ? 'text-fg-2' : 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } };
   const red = !!problems?.red && !onlyThere;
   const failedBox = plainPill?.box?.kind === 'failed';
+  // the way out of what is wrong, if this device has one
+  const problemFix = !red ? null : canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) }
+    : problems!.renames.length > 0 ? { label: problems!.renames.length > 1 ? problemWords.renameAll : problemWords.renameOne, onClick: syncMenu.choose(() => setRenameFor(problems!.project)) } : null;
   const offered: typeof plainPill = onlyThere ? { short: `Only on ${onlyThere}`, tone: 'text-fg-2', box: { kind: 'note', text: problems!.lines.join(' ') } }
     : red && !failedBox ? {
         short: 'Sync problem', tone: 'text-fg-2',
         box: {
           kind: 'problem', message: problems!.lines.join(' '), onStop,
-          setUp: canResetup && (problems!.setUp || problems!.diverged) ? { label: problems!.diverged ? sameProjectWords.title : problemWords.setUp, onClick: syncMenu.choose(() => setSetUpFor(problems!.project)) }
-            : problems!.renames.length > 0 ? { label: problems!.renames.length > 1 ? problemWords.renameAll : problemWords.renameOne, onClick: syncMenu.choose(() => setRenameFor(problems!.project)) } : null,
+          setUp: problemFix,
           onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
         },
       }
@@ -312,6 +314,8 @@ export function ProjectHero({
     : plainPill;
   // Sentences that sit above what the box already offers: the small ones, or those beside a failing save.
   const notices = problems && !onlyThere && offered === plainPill ? problems.lines : [];
+  // a failing save keeps its own notice, so the problem's way out sits in the notice above it
+  const noticeFix = failedBox && canKeepProjectFiles() ? problemFix : null;
   // Where project files cannot be kept, the chip states the fact and offers nothing (a note has nothing to press).
   const syncPill: typeof plainPill = offered?.box && offered.box.kind !== 'note' && !canKeepProjectFiles() ? { ...offered, box: null } : offered;
   // "Fix" in a chat asked for this box; it waits for the problem list so the box opens with the fix in it
@@ -605,7 +609,8 @@ export function ProjectHero({
           className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length && !sync?.notSynced?.length && !sync?.stillMissing?.length ? 'w-max' : 'w-80'}`}
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
-          {notices.length > 0 && <Callout compact tone="info" className="mb-2">{notices.join(' ')}</Callout>}
+          {notices.length > 0 && <Callout compact tone={noticeFix ? 'danger' : 'info'} className="mb-2"
+            actions={noticeFix ? <Button variant="primary" size="sm" onClick={noticeFix.onClick}>{noticeFix.label}</Button> : undefined}>{notices.join(' ')}</Callout>}
           <SyncBox state={syncPill.box} notSynced={sync?.notSynced} />
         </OverlayPanel>,
         document.body,

@@ -53,6 +53,14 @@ describe('a project’s one status', () => {
     expect(screen.getByRole('alert').textContent).toContain(problemWords.windowsName('What? notes.md', 'What notes.md'));
     expect(screen.queryByText('Report bug')).toBeNull();
   });
+  it('a failing save keeps the problem’s button beside it', async () => {
+    problems('project-root-gone:history-gone');
+    await hero({ sync: { dot: { color: 'red', label: 'x' }, spaceId: 'project:notes', lastSynced: null, errorMessage: 'The disk is full.' } });
+    fireEvent.click(screen.getByLabelText('Sync status: Sync problem'));
+    expect(screen.getByText(/The disk is full/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Set up sync again'));
+    expect(screen.getByText('Set up sync again?')).toBeTruthy();
+  });
   it('a missing folder another device still has is not red', async () => {
     problems('project-root-gone:missing');
     await hero({ elsewhere: 'Laptop' });

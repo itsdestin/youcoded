@@ -316,6 +316,7 @@ export const problemWords = {
   // DRAFT: a repair of the project's history could not run right now (usually the disk is full); nothing was changed
   repairPostponed: 'Sync for this project needs a repair that could not run right now, often because the disk is full. Nothing was changed, and it will be tried again later.',
   notSyncing: 'Files in this project aren’t syncing.',
+  notSyncingOne: 'A file in this project isn’t syncing.',
   fix: 'Fix',
   stopped: 'Files in this project aren’t syncing.',
   // DRAFT, one per reason

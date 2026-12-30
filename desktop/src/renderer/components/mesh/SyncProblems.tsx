@@ -137,10 +137,13 @@ export function SyncProblemNotice({ projectPath, chatId }: { projectPath: string
   const troubled = projects.filter((p) => p.items.some((i) => needsPerson(i.reason)));
   const project = troubled.find((p) => !!chatId && p.chatIds?.includes(chatId)) ?? troubled.find((p) => pathKey(p.folder) === name);
   if (!project) return null;
+  // one file only when every fault names it: anything unnamed could be any number of files
+  const faults = project.items.filter((i) => !QUIET_PROBLEMS.has(i.reason));
+  const oneFile = faults.every((i) => !!i.path) && new Set(faults.map((i) => i.path)).size === 1;
   return (
     <div className="px-2 sm:px-3 pb-1.5" data-sync-problem-notice="">
       <StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => showProject(project.folder, { syncBox: true })}>{W.fix}</Button>}>
-        {W.notSyncing}
+        {oneFile ? W.notSyncingOne : W.notSyncing}
       </StatusStrip>
     </div>
   );
