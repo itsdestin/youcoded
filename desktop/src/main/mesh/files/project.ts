@@ -202,6 +202,8 @@ interface State {
   /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
   aside?: string[];
   asideWas?: string[];
+  /** A whole folder is set aside because another is written the same but for capitals. */
+  twoFolders?: boolean;
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving' | 'missing';
 type Held = Record<string, { base: string; why: Why }>;
@@ -329,7 +331,9 @@ export class MeshProject {
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
       madeByProgram: (rels) => generatedAmong(this.root, rels, async (dir) => (await this.sgit.run(['ls-files', '-z', '--', dir])).out !== ''),
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
-    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: () => [...oldGitFlush(), ...longPaths()], travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: () => [...oldGitFlush(), ...longPaths(),
+      // WHY only then: a save that folds names renames "Docs/x" to the set-aside "docs/x" and records the wrong text there
+      ...(this.state?.twoFolders ? ['-c', 'core.ignorecase=false'] : [])], travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
       extraIgnores: this.ignores = ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
@@ -558,6 +562,7 @@ export class MeshProject {
       await this.large.prepare(before, new Set(Object.keys(this.state.held ?? {})), new Set(this.unsettledFn ? await this.unsettledFn() : []));
       if (this.large.noted.size) await this.markNotes();
     }
+    await this.keepAsideMarked();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     await this.loadState();
     await this.saveLeft([...this.inner.lastLeftOut, ...[...this.large.unread].filter((p) => !this.inner.lastLeftOut.some((l) => l.path === p)).map((p) => ({ path: p, why: 'unreadable' as const }))], this.state.held ?? {});
@@ -1299,6 +1304,17 @@ export class MeshProject {
     for (const p of staged) if (await this.unlisted(p)) out.push(p);
     return out;
   }
+  /**
+   * The mark that keeps a set-aside name out of a save. WHY put back before each one: without it git reads the kept file (the disk takes the two names
+   * for one) as this one's new text and, under two folder spellings, refuses every save from then on.
+   */
+  private async keepAsideMarked(): Promise<void> {
+    if (!this.state.aside?.length) return;
+    const listed = new Set((await this.sgit.run(['ls-files', '-z'], { workTree: this.root })).out.split('\0'));
+    const marks = this.state.aside.filter((p) => listed.has(p));
+    if (marks.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: marks.join('\0') + '\0' });
+  }
+
   private async holdBack(): Promise<string[]> {
     // WHY also what the large-file look left out: it asked before the add, and a big add outlasts the settle wait, so the answer now would let that file into history whole
     const r = [...new Set([...(this.unsettledFn ? await this.unsettledFn() : []), ...this.large.notYet])]; this.heldPaths = new Set(r);
@@ -1308,7 +1324,9 @@ export class MeshProject {
     const waiting: string[] = [];
     // (one that cannot be read just now cannot be seen to have changed: it stays out, or a momentary lock would bring the deleted file back)
     for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if ((await this.lstatOrNull(path.join(this.root, rel)))?.isFile() && await this.fileIs(rel, oid).catch(() => true /* benign: unreadable now, kept out until it can be compared */)) waiting.push(rel);
-    return [...r, ...waiting, ...await this.unlistedToSave(), ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())];
+    // (never a set-aside name: taking it "back" from a save drops its mark, keepAsideMarked)
+    const aside = new Set(this.state.aside);
+    return [...r, ...waiting, ...await this.unlistedToSave(), ...await this.heldToUnstage(head), ...(head ? await this.notOnDisk(head) : []), ...(await this.here.awayFolders())].filter((p) => !aside.has(p));
   }
 
   /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */
@@ -1542,6 +1560,9 @@ export class MeshProject {
     const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
     const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
     this.state.asideWas = was; this.state.aside = aside;
+    const out = new Set(aside); const folder = (p: string): string => p.slice(0, p.lastIndexOf('/') + 1);
+    const kept = new Set(next.filter((e) => !out.has(e.path)).map((e) => folder(e.path)));
+    this.state.twoFolders = aside.some((p) => !!folder(p) && !kept.has(folder(p)));
     if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }
 
