@@ -141,7 +141,8 @@ export class ControlLog {
   /** Follow the control group and tell the peers what this device holds. Call once after the link is up. */
   /** The relay group this log's entries arrive in. */
   get group(): string { return this.#group; }
-  async start(): Promise<void> { this.#o.link.follow(this.#group, !this.#o.scope?.name); await this.announce(); }
+  // WHY a failure here is dropped: one file that cannot be read this moment must not stop the Mesh from starting; this is said again on the timer
+  async start(): Promise<void> { this.#o.link.follow(this.#group, !this.#o.scope?.name); await this.announce().catch(() => undefined /* benign: serial() has logged it */); }
 
   // ---------------------------------------------------------------- making entries (the API the service and the host code call)
   claim(chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }): Promise<SignedEntry> {

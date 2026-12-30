@@ -231,10 +231,11 @@ export class ControlStore {
     // (both copies are rewritten whenever either is missing, damaged or behind: a copy that disagrees with the winner is replaced)
     const copiesAgree = anchor !== null && (await this.copiesAgree(dir, chat, anchor));
     if (!lossStanding && (!anchor || !copiesAgree || anchor.count !== entries.length || anchor.acc !== acc)) {
-      // no usable record, or one that lags: (re)written from the log. Best effort: a read must not fail for lack of space.
-      try { await this.writeAnchor(dir, chat, { count: entries.length, acc }); trusted = { count: entries.length, acc }; } catch (e) { if (!isDiskFull(e)) throw e; trusted = { count: entries.length, acc }; }
+      // no usable record, or one that lags: (re)written from the log. Best effort: a read must not fail because this could not be written.
+      trusted = { count: entries.length, acc };
+      await this.writeAnchor(dir, chat, trusted).catch(() => undefined /* benign: the next write or load brings it up to date */);
     }
-    else if (lossStanding && anchor && !copiesAgree) { try { await this.writeAnchor(dir, chat, anchor); } catch (e) { if (!isDiskFull(e)) throw e; } }   // the loss evidence is kept as it is; only the damaged copy is replaced from the good one
+    else if (lossStanding && anchor && !copiesAgree) { await this.writeAnchor(dir, chat, anchor).catch(() => undefined /* benign: the good copy still says it */); }   // the loss evidence is kept as it is; only the damaged copy is replaced from the good one
     const log: ChatLog = { dir, anchor: trusted, lossStanding, ids, entries, size, parked: new Map(), damage, refuseWrites, tornPending };
     // remember what is parked (the parked folder is read once here, never per append: M3 quadratic)
     for (const n of await this.fs.readdir(nodePath.join(dir, 'parked'))) {
@@ -386,9 +387,9 @@ export class ControlStore {
     // the anchor second, so a crash between the two leaves the log one entry ahead (accepted on load). It is advanced EVEN while a loss stands: it then counts every
     // acknowledged entry, the lost ones included, so the shortfall stays visible however many entries come after, and a second loss later cannot hide behind the first.
     if (log.anchor) {
-      const next = { count: log.anchor.count + 1, acc: (log.anchor.acc + idHash(e.id)) % MOD };
-      await this.writeAnchor(log.dir, e.chat, next);
-      log.anchor = next;
+      log.anchor = { count: log.anchor.count + 1, acc: (log.anchor.acc + idHash(e.id)) % MOD };
+      // WHY a failure here is dropped: the entry is already on disk and counts, so saying it failed would report a refusal for a change that happened. The next write or load brings the statement up to date
+      await this.writeAnchor(log.dir, e.chat, log.anchor).catch(() => undefined /* benign: see above */);
     }
   }
 

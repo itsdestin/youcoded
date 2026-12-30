@@ -325,7 +325,8 @@ describe('a full disk at every space-allocating operation (N5)', () => {
           let refused = false;
           try { await run(s, progress); }
           catch (e) { refused = true; expect(e, `op ${k} (tear=${tear})`).toMatchObject({ name: 'StoreError', code: 'disk-full' }); }
-          expect(refused, `allocation ${k} of ${total} should have been refused`).toBe(true);
+          // (a full disk that only stops the note kept beside the hand-over record is not a refusal: the record itself is kept)
+          if (!refused) expect(await s.controlLog(CHAT), `allocation ${k} of ${total} should have been refused`).toHaveLength(1);
           await s.close();
           expect(ffs.openHandles, `[enospc ${k}] file handles left open`).toBe(0);
           // STILL FULL: a new store object must still serve the healthy version and everything acknowledged on the other one

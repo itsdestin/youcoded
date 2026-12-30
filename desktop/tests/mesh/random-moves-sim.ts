@@ -706,6 +706,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         // two "Continue here"s by devices that did not know of each other: either may win
         // (and a later press by a device that knew of only one of the two beats neither for certain: nothing is claimed until everyone has agreed again)
         if (ok) { if (claim && !claim.aware.has(d)) rivals = true; claim = rivals ? null : { on: d, aware: new Set([d]) }; }
+        // ("the chat is here but would not start" moved it all the same, as for a move: the earlier press no longer stands)
+        if (!ok && !(r instanceof Error) && (r as { failure?: { reason: string; here?: boolean } }).failure?.reason === 'cannot-start' && (r as { failure?: { here?: boolean } }).failure?.here) claim = null;
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
         // ...and a line may be missing from that only if the presser was disconnected from whoever wrote it
         if (ok) for (const m of inMain) if (!saw.has(m)) {
@@ -713,7 +715,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           if (had.has(m) && !lagged.size && online(d)) breaksNow('press-lost-a-line', `${d} continued without ${m}, which ${from}, connected to it, showed in the chat`);
           inMain.delete(m);
         }
-        told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d), /* ("still arriving": the chat came and its file is not written yet) */ went: (r as { failure?: { reason?: string } }).failure?.reason === 'chat-arriving' };
+        told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d), /* ("still arriving": the chat came and its file is not written yet) */ went: ['cannot-start', 'chat-arriving'].includes((r as { failure?: { reason?: string } }).failure?.reason ?? '') };
         return;
       }
       case 'probe': {
