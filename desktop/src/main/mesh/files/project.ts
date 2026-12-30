@@ -222,7 +222,7 @@ function capitalsPair(aside: string, names: readonly string[]): [string, string]
 }
 /** WHY: these names are moved and written by path, and the saved state is a file anyone can have put in a folder. */
 function dropOutsideNames(state: State): void {
-  const inside = (p: string): boolean => p.replace(/\/$/, '').split('/').every((part, i) => part !== '' && part !== '.' && part !== '..' && foldComponent(part) !== '.git' && (foldComponent(part) !== '.youcoded' || (i === 0 && isCommentsSidecar(p))));
+  const inside = (p: string): boolean => p.replace(/\/$/, '').split(process.platform === 'win32' ? /[\\/]/ : '/').every((part, i) => part !== '' && part !== '.' && part !== '..' && foldComponent(part) !== '.git' && (foldComponent(part) !== '.youcoded' || (i === 0 && isCommentsSidecar(p))));
   for (const held of [state.held, state.toTrash]) for (const p of Object.keys(held ?? {})) if (!inside(p)) delete held![p];
   if (state.leftOut) state.leftOut = state.leftOut.filter((l) => inside(l.path));
 }
