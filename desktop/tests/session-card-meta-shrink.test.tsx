@@ -13,6 +13,7 @@ describe('SessionCardMeta shrink order', () => {
     expect(Number(project.style.flexShrink)).toBeGreaterThan(Number(device.style.flexShrink) * 10);
     // styling-hook: the floor is the name's grid track plus no min-w-0 on the segment (jsdom measures nothing)
     expect((project.querySelector('.grid') as HTMLElement).style.gridTemplateColumns).toBe('minmax(12ch, max-content) max-content');
+    // styling-hook: the absent class is the floor itself; jsdom measures nothing
     expect(project.className).not.toContain('min-w-0');
   });
   it('with no device chip and the project here (the Mesh off), the row shrinks as it did before the Mesh', () => {
