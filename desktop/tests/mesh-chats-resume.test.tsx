@@ -9,6 +9,7 @@ import '@testing-library/jest-dom/vitest';
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
 import { openWhereItRuns, FRONT_TAB_EVENT } from '../src/renderer/components/mesh/resume-elsewhere';
 import { meshPreviewWords } from '../src/renderer/components/MeshChatBits';
+import { mergeMeshRows } from '../src/main/mesh/browse-rows';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { MeshChatFact } from '../src/shared/mesh-devices-types';
 import { watchWords, stuckWords, failureWords } from '../src/renderer/components/mesh/mesh-words';
@@ -500,5 +501,32 @@ describe('a chat that has been here before', () => {
     await open('been around');
     fireEvent.click(await resumeButton());
     await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' }));
+  });
+});
+
+// The second version was this computer's own file, so deleting it left no file of the chat here. The Mesh still holds the whole chat.
+describe('a chat whose only file here was a deleted version', () => {
+  const held = (o: Partial<MeshChatFact>) => fact('a', { title: 'still here', deviceOnline: false, bytesHere: 300, bytesTotal: 300, ...o });
+  // (the row the app builds from the chat's saved record alone, as session-browser.ts makes it)
+  const record = { sessionId: 'a', name: 'still here', projectSlug: 'proj', projectPath: '/home/x/still', lastModified: 5, size: 0, provider: 'claude', notSyncedYet: true } as any;
+  it('is listed as before, asks the offline question and continues', async () => {
+    const rows = mergeMeshRows([record], [held({})]);
+    expect(rows[0]).toMatchObject({ size: 300, mesh: { transcriptHere: false } });
+    expect(rows[0].notSyncedYet).toBeFalsy();
+    const { onResume, mesh } = mount(rows);
+    await open('still here');
+    expect(screen.queryByText('Not synced to this device yet')).toBeNull();
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' }));
+    await waitFor(() => expect(onResume).toHaveBeenCalled());
+  });
+  it('on the computer that runs it: openable when the Mesh has all of it, not while it has not', () => {
+    expect(mergeMeshRows([record], [held({ isThisDevice: true, deviceOnline: true })])[0].notSyncedYet).toBeFalsy();
+    expect(mergeMeshRows([record], [held({ isThisDevice: true, deviceOnline: true, contents: 'arriving' })])[0].notSyncedYet).toBe(true);
+  });
+  it('without the Mesh the record row stays as it was', () => {
+    expect(mergeMeshRows([record], null)).toEqual([record]);
+    expect(mergeMeshRows([record], [])[0].notSyncedYet).toBe(true);
   });
 });
