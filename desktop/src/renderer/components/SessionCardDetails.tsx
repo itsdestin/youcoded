@@ -57,8 +57,6 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
   const project = s.projectPath.replace(/\\/g, '/').split('/').pop() ?? '';
   // WHY: the Mesh's own shrink rules apply only where it adds something to the row (a device chip, or "(Not Available)"); otherwise names cut off as they do without the Mesh
   const kept = !!device || !!s.missingProject;
-  // WHY (real iPhone): a folder marked "(Not Available)" fills a phone row, leaving the device no width, so there it takes its own line and the rest follows on the next
-  const twoLines = showProject && !!device && !!s.missingProject;
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
       {!s.open && (s.folderGone || s.notSyncedYet) ? (
@@ -68,7 +66,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
           {s.notSyncedYet ? 'Not synced to this device yet' : 'Its folder is gone'}
         </span>
       ) : (
-        <span className={`flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden${twoLines ? ' max-sm:flex-wrap' : ''}`}>
+        <span className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden">
           {[
             s.open ? <span key="open" className="shrink-0 text-fg-2">Already open</span> : null,
             // Same folder glyph as the project picker.
@@ -76,7 +74,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             showProject ? (
               // WHY the project gives way first (flexShrink 100 against the device's 1: the long name shortens, never below its minimum, and only then the device label; size and age never shrink) — a plain equal shrink cut the device label while the name still had room to give
               // WHY a computed minimum instead of shrink-0 (R5a, live: "323KE" and "This computer · 2" clipped on WIDE rows): shrink-0 made the project block push the size and device out of the row; now it keeps room for up to 12 letters (plus the mark, plus the folder icon) and every other segment may give way
-              <span key="project" className={`flex items-center gap-1${kept ? '' : ' min-w-0'}${twoLines ? ' max-sm:basis-full' : ''}`} data-meta-segment="project" style={kept ? { flexShrink: 100, minWidth: `${Math.min(project.length, 12) + (s.missingProject ? 16 : 0) + 2}ch` } : undefined}>
+              <span key="project" className={`flex items-center gap-1${kept ? '' : ' min-w-0'}`} data-meta-segment="project" style={kept ? { flexShrink: 100, minWidth: `${Math.min(project.length, 12) + (s.missingProject ? 16 : 0) + 2}ch` } : undefined}>
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
@@ -113,7 +111,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // No dangling dot.
             .flatMap((node, i) => (i === 0
               ? [node]
-              : [<span key={`sep-${i}`} className={`shrink-0${twoLines && (i === 1 || (s.open && i === 2)) ? ' max-sm:hidden' : ''}`}>·</span>, node]))}
+              : [<span key={`sep-${i}`} className="shrink-0">·</span>, node]))}
         </span>
       )}
       <CardTime when={s.lastModified} pad={kept} />
