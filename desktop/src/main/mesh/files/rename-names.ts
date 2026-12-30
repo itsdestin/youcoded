@@ -42,8 +42,8 @@ export async function renameNames(folder: string, changes: readonly NameChange[]
       if (!inside(await fsp.realpath(path.dirname(to)))) throw new Error('not-allowed');
       await renameNoClobber(from, to);
       renamed++;
-      // a folder that had a name Windows cannot write, now empty, goes with it (rmdir refuses one that is not)
-      for (let dir = path.posix.dirname(c.path); dir !== '.' && windowsCannotWrite(dir); dir = path.posix.dirname(dir)) await fsp.rmdir(path.join(root, dir)).catch(() => undefined /* benign: not empty */);
+      // a folder whose name was changed, now empty, goes with it (rmdir refuses one that is not)
+      for (let dir = path.posix.dirname(c.path); dir !== '.' && !c.to.startsWith(`${dir}/`); dir = path.posix.dirname(dir)) await fsp.rmdir(path.join(root, dir)).catch(() => undefined /* benign: not empty */);
     } catch (e) {
       console.warn('[mesh.files] a file was not renamed', (e as NodeJS.ErrnoException).code ?? (e as Error).name);
       left.push(c.path);
