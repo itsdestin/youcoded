@@ -3008,7 +3008,6 @@ function AppInner() {
           count={quitPrompt.sessions}
           unsynced={quitPrompt.unsynced}
           reason={quitPrompt.reason}
-          lastWindow={(windowDirectory?.windows.length ?? 1) <= 1}
           onCancel={() => answerClose({ close: false })}
           onConfirm={() => answerClose({ close: true })}
         />
