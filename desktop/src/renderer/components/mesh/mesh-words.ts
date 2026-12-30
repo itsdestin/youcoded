@@ -338,11 +338,10 @@ export const problemWords = {
   renameAll: 'Rename all',
   renameOne: 'Rename',
   renameTitle: (n: number) => `Rename ${n} ${n === 1 ? 'file' : 'files'}`,
-  renameBody: 'The new names appear on every device. Anything that points to an old name won’t find it.',
-  renameNow: 'Now',
-  renameNew: 'New name',
+  // DRAFT: the window's second title line
+  renameBody: 'Links to the old names will stop working.',
   // DRAFT: the ones that were left out
-  renameLeft: (n: number) => `${n === 1 ? 'This file was' : `These ${n} files were`} not renamed: open or changing, or the new name is taken.`,
+  renameLeft: (n: number) => `Not renamed: ${n === 1 ? 'file' : 'files'} in use, or name taken.`,
   renameFailed: 'The files could not be renamed.',
   general: "This project's sync needs a look.",
   // his words (q10#Q-2); the second form, for a device whose name is not known, is DRAFT
