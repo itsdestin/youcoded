@@ -36,7 +36,8 @@ async function two(): Promise<FilesWorld> {
   const at = path.join(base, 'A', 'work'); fs.mkdirSync(path.dirname(at), { recursive: true });
   fs.symlinkSync(fs.mkdtempSync(path.join(APART!, 'p-')), at, 'junction');
   if (process.env.CF) { const b = path.join(base, 'B', 'work'); fs.mkdirSync(path.dirname(b), { recursive: true }); fs.symlinkSync(fs.mkdtempSync(path.join(process.env.CF, 'b-')), b); }
-  await w.device('A', { foldsNames: false }); await w.device('B', process.env.CF ? { foldsNames: true } : {});
+  await w.device('A', { foldsNames: false }); // (the test world says "does not fold" unless told: left undefined, B decides by its system, as the app does)
+  await w.device('B', { foldsNames: process.env.CF ? true : undefined });
   expect(folds(w.devs.get('B')!.root)).toBe(true); expect(folds(w.devs.get('A')!.root)).toBe(false);
   return w;
 }
@@ -66,16 +67,18 @@ describe.skipIf(!APART)('two folders that differ only in capitals, on a real dis
     for (const d of ['A', 'B']) expect([...said(w, d, 'capitals-folders'), ...said(w, d, 'capitals-name'), ...said(w, d, 'capitals-rename')]).toEqual([]);
   }, 600_000);
 
-  it('both arrive at once: the second device takes nothing until one is renamed', async () => {
+  it('both arrive at once: the second device takes nothing until one folder is renamed by hand, then syncs by itself', async () => {
     const w = await two();
     w.write('A', 'start.txt', 's\n'); await w.quiesce({ cap: 80 });
     w.write('A', 'Docs/x.md', 'capital\n'); w.write('A', 'docs/x.md', 'lower\n'); await w.quiesce({ cap: 80 });
     expect(w.files('B')).toEqual(['start.txt']);
-    const changes = said(w, 'A', 'capitals-rename').map((a) => ({ path: a.path!, to: a.to! }));
-    expect(await renameNames(w.devs.get('A')!.root, changes, -60_000)).toEqual({ renamed: 1, left: [] });
+    fs.renameSync(path.join(w.devs.get('A')!.root, 'docs'), path.join(w.devs.get('A')!.root, 'docs 2'));
     await w.quiesce({ cap: 80 });
     expect(w.files('B')).toEqual(['Docs/x.md', 'docs 2/x.md', 'start.txt']);
     expect([w.read('B', 'Docs/x.md'), w.read('B', 'docs 2/x.md')]).toEqual(['capital\n', 'lower\n']);
+    w.write('B', 'later.txt', 'l\n'); await w.quiesce({ cap: 80 });
+    expect(w.read('A', 'later.txt')).toBe('l\n');
+    for (const d of ['A', 'B']) expect(said(w, d, 'capitals-folders')).toEqual([]);
   }, 600_000);
 
   it('the same two folders with no file name in common sync, with every text kept', async () => {
