@@ -1,13 +1,11 @@
-// sync-problems.ts — which synced projects need a person (owner deck project-copy-3 Q-1: "a quiet mark under the project, and a list").
+// sync-problems.ts — which synced projects need a person (said in an open chat and on the project's page; never on a card).
 // DATA ONLY. The engine keeps a short list per project (memory only); this window reads it once when the Mesh is on, again whenever main says "ask again", and shows nothing when the Mesh is off or has nothing to say.
-// WHY one shared store and not a read per row: a Resume list can hold a thousand rows, and each would otherwise ask (review rule: data several surfaces read is one store).
+// WHY one shared store and not a read per row: every chat and project screen reads this, and each would otherwise ask (review rule: data several surfaces read is one store).
 import { useSyncExternalStore } from 'react';
 import type { MeshSyncProblemProject } from '../../shared/mesh-devices-types';
-import { QUIET_PROBLEMS } from '../components/mesh/mesh-words';
 
-// `folders` (normalised full locations) is built once per answer (not per render) so a thousand rows share one Set
-interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; folders: ReadonlySet<string>; /** chats (exact ids) that belong to a project with a problem */ chatIds: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
-const EMPTY: Snapshot = { projects: [], canResetup: false, folders: new Set(), chatIds: new Set(), deviceNames: new Map() };
+interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
+const EMPTY: Snapshot = { projects: [], canResetup: false, deviceNames: new Map() };
 let snap: Snapshot = EMPTY;
 const subs = new Set<() => void>();
 let started = false;
@@ -49,9 +47,7 @@ export async function refreshSyncProblems(isRetry = false): Promise<void> {
     }
     if (mine < applied) return;
     applied = mine;
-    // WHY quiet ones get no mark: "Sync problem" is for what a person must act on; a device that is merely off is said on the project's own label
-    const act = r.projects.filter((p) => p.items.some((i) => !QUIET_PROBLEMS.has(i.reason)));
-    set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(act.map((p) => pathKey(p.folder))), chatIds: new Set(act.flatMap((p) => p.chatIds ?? [])), deviceNames });
+    set({ projects: r.projects, canResetup: r.canResetup, deviceNames });
   } catch (cause) { console.warn('[sync-problems] could not read the list; keeping the last one', cause); failedRead(); }
 }
 

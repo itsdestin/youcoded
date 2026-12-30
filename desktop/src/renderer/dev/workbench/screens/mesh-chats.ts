@@ -39,7 +39,6 @@ const LIST: readonly ScreenEntry[] = [
   T('chat/resume/mesh-offline#nonet', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown', network: 'offline' } }),
   T('chat/resume/mesh-offline#nonet-phone', { viewport: PHONE, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown', network: 'offline' } }),
   T('chat/resume/mesh-offline#noserver', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown' } }),
-  T('chat/resume#mesh-trouble', { viewport: DESK, params: params('chats-trouble'), waitMs: 800 }),
   T('chat/resume/mesh-offline#unsettled', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: params('chats-unsettled') }),
   T('chat/resume/mesh-offline#removed', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: params('chats-removed') }),
   T('chat/resume/mesh-away', { viewport: DESK }),
@@ -60,15 +59,17 @@ const LIST: readonly ScreenEntry[] = [
   T('chat/resume#mesh-versions-phone', { viewport: PHONE_LIST, params: params('chats-versions') }),
   T('chat/resume/second-version#three', { viewport: DESK, mark: 'chat/resume/second-version', params: params('chats-versions'), waitMs: 800 }),
   T('chat/resume/second-version#three-phone', { viewport: PHONE, mark: 'chat/resume/second-version', params: params('chats-versions'), waitMs: 800 }),
-  // sync problems (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): the mark under three rows, the list it opens, and the stopped project's own confirm
-  T('chat/resume#mesh-problem-mark', { viewport: DESK, params: { ...params(), problems: 'some' }, waitMs: 800 }),
-  T('chat/resume#mesh-problem-mark-phone', { viewport: PHONE_LIST, params: { ...params(), problems: 'some' }, waitMs: 800 }),
-  T('chat/resume/sync-problems', { viewport: DESK, params: { ...params(), problems: 'some' }, waitMs: 800 }),
-  T('chat/resume/sync-problems#phone', { viewport: PHONE, mark: 'chat/resume/sync-problems', params: { ...params(), problems: 'some' }, waitMs: 800 }),
-  T('chat/resume/sync-problems-confirm', { viewport: DESK, params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
-  T('chat/resume/sync-problems-confirm#diverged', { viewport: DESK, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'diverged' }, waitMs: 800 }),
-  T('chat/resume/sync-problems-confirm#diverged-phone', { viewport: PHONE, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'diverged' }, waitMs: 800 }),
-  T('chat/resume/sync-problems-confirm#phone', { viewport: PHONE, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
+  // sync problems: the notice in the open chat, the list it opens, and the stopped project's own confirm
+  T('chat#mesh-stopped', { viewport: DESK, session: 'wb-1', params: { mesh: 'watch', watch: 'live', behind: '0', stopped: '1' }, waitMs: 800, mark: 'chat' }),
+  T('chat#mesh-stopped-phone', { viewport: PHONE, session: 'wb-1', params: { mesh: 'watch-phone', watch: 'live', behind: '0', stopped: '1' }, waitMs: 800, mark: 'chat' }),
+  T('chat#mesh-sync-notice', { viewport: DESK, session: 'wb-1', params: { ...params(), problems: 'some' }, waitMs: 800, mark: 'chat' }),
+  T('chat#mesh-sync-notice-phone', { viewport: PHONE, session: 'wb-1', params: { ...params(), problems: 'some' }, waitMs: 800, mark: 'chat' }),
+  T('chat/resume/sync-problems', { viewport: DESK, session: 'wb-1', params: { ...params(), problems: 'some' }, waitMs: 800 }),
+  T('chat/resume/sync-problems#phone', { viewport: PHONE, session: 'wb-1', mark: 'chat/resume/sync-problems', params: { ...params(), problems: 'some' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm', { viewport: DESK, session: 'wb-1', params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm#diverged', { viewport: DESK, session: 'wb-1', mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'diverged' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm#diverged-phone', { viewport: PHONE, session: 'wb-1', mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'diverged' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm#phone', { viewport: PHONE, session: 'wb-1', mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
 ];
 // WHY the phone entries run as the Android app (`phone=1`, dev/workbench/mesh-mock.ts): a phone's own row reads "This phone", not "This computer" (Destin).
 export const MESH_CHATS: readonly ScreenEntry[] = LIST.map((e) => (/(-phone|#phone)$/.test(e.name) ? { ...e, params: { ...(e.params ?? {}), phone: '1' } } : e));

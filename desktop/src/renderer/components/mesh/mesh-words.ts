@@ -100,8 +100,7 @@ export const W = {
   addedBy: (name: string) => `Added by ${name}`,
   addDevice: 'Add a device',
   joinOther: 'Join another set of devices',
-  // DRAFT: the fourth card of the first setup screen (Q-88)
-  setupJoinTitle: 'Join your devices',
+  // the fourth card of the first setup screen (title approved; the line is a draft)
   setupJoinLine: 'If you already use YouCoded.',
   remove: 'Remove',
   // DRAFT: what pairing lets the other devices do, on the page and behind its (i)
@@ -112,7 +111,7 @@ export const W = {
   aboutBody: ['It can read your chats and files, type into chats on your other devices, and run commands there.', 'Only pair devices that are yours.'],
   // DRAFT: Linux without a password safe, the one start failure whose cause is known
   noSafeExplainer: 'This computer has no password safe to keep your device key in. Set one up (GNOME Keyring or KWallet), then restart YouCoded.',
-  listJoin: 'Join your devices',
+  listJoin: 'Join an existing network',
 
   addTitle: 'Add a device',
   // Destin's words (simplification deck, round 10); the minutes are live.
@@ -120,7 +119,7 @@ export const W = {
   addRenewing: 'a new code',
   addOpening: 'Making a code',
 
-  joinTitle: 'Join your devices',
+  joinTitle: 'Join an existing network',
   joinHow: 'On a device you already use, open Settings > Devices > Add a device. Point this camera at the code.',
   joinTypeInstead: 'Type a code instead',
   joinTypeTitle: 'Type the code',
@@ -644,6 +643,9 @@ export const goneWords = {
   otherProject: 'That folder belongs to a different project, so it was not used.',
 };
 
+/** DRAFT words: in the open chat, when its file can no longer be followed. */
+export const chatStoppedWords = { line: 'This chat has stopped syncing. Your other devices may not have its newest messages.' };
+
 /** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
 export const sameProjectWords = {
   diverged: 'These copies have diverged',
@@ -655,9 +657,3 @@ export const sameProjectWords = {
   no: 'No or not sure, keep both',
 };
 
-/** DRAFT words, not yet approved. */
-export const chatTroubleWords = {
-  waiting: { line: 'Waiting', chip: 'Waiting' },
-  stopped: { line: 'This chat has stopped syncing.', chip: 'Stopped syncing' },
-  unreadable: { get line() { return `An older copy of this chat on this ${deviceNoun()} can't be read.`; }, chip: "Part can't be read" },
-} as const;

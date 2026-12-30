@@ -72,7 +72,7 @@ export interface ChatFeedOptions {
   watch?: boolean;
   /** Called once per chat per run, after the chat's first lines are in the store on THIS device (the writing device): the service writes the chat's claim and summary here. A throw is reported and the call is made again at the next look. Never given chat lines. */
   onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
-  /** The chat's file was rewritten more often than is followed (`maxGenerations`): the service says so to every device. */
+  /** The chat's file can no longer be followed (rewritten more often than `maxGenerations`, or a line too long to read): the service says so to every device. */
   onStopped?: (chatId: string) => Promise<void>;
   /** A file left on disk that still holds deleted lines: not read while it is unchanged. */
   ignore?: (file: string, size: number, mtimeMs: number) => boolean;
@@ -585,7 +585,8 @@ export class ChatFeed {
     const max = this.#o.maxGenerations ?? 16;
     if (c.gen + 1 >= max) {
       c.fault = `stuck: this chat was rewritten ${max} times and is no longer followed`;
-      if (!c.lane) await this.#o.onStopped?.(c.chatId).catch((cause) => reportFailure({ what: 'tell the other devices a chat is no longer followed (tried again at the next look)', cause, where: 'mesh.chat-feed' }));
+      if (!c.lane) this.#o.log?.('chat-no-longer-followed', { chat: c.chatId.slice(-8), rewrites: max });
+      await this.sayStopped(c);
       return false;
     }
     this.#o.log?.('chat-rewritten', { reason: why, generation: c.gen + 1, runtime: c.runtime });
@@ -594,6 +595,10 @@ export class ChatFeed {
     c.gen = gen; c.version = version; c.state = initAdapterState(this.seedsFor(c.chatId));
     await this.saveNote(c, c.state);
     return true;
+  }
+
+  private async sayStopped(c: Chat): Promise<void> {
+    if (!c.lane) await this.#o.onStopped?.(c.chatId).catch((cause) => reportFailure({ what: 'tell the other devices a chat is no longer followed (tried again at the next look)', cause, where: 'mesh.chat-feed' }));
   }
 
   private async ingest(c: Chat, backfill = false): Promise<void> {
@@ -628,7 +633,11 @@ export class ChatFeed {
       const r = await poll(c.path, c.state, opts);
       if (isRewritten(r)) {
         if (r.rewritten === 'missing') { c.missing = true; return; }
-        if (r.rewritten.startsWith('unreadable:')) { c.fault = `waiting: the file cannot be read now (${r.rewritten})`; return; }
+        if (r.rewritten.startsWith('unreadable:')) {
+          c.fault = `waiting: the file cannot be read now (${r.rewritten})`;
+          if (r.rewritten === 'unreadable:line-too-long') await this.sayStopped(c);   // this one never clears by waiting
+          return;
+        }
         if (!(await this.nextGeneration(c, r.rewritten))) return;
         continue;
       }

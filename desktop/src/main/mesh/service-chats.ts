@@ -1742,6 +1742,7 @@ export class MeshChats {
   readonly #foldedStrays = new Set<string>();
   /** leftover-file chat id -> the chat it was placed for (this device's placement journals); the feed stamps those copies (chat-fold.ts) */
   readonly #aliasOf = new Map<string, string>();
+  readonly #saidUnreadable = new Set<string>();
   readonly #leftoverCache = new Map<string, { size: number; mtimeMs: number; v: { found: Array<{ uuid: string; n: number; ts: number }>; end: number } }>();
   readonly #placedAt = new Map<string, number>();   // a placed file's session id -> when it was placed (a later placement is when it stopped being the chat's file)
   readonly #aliasFile = new Map<string, string>();   // a placed file's session id -> its path (so a leftover can be read)
@@ -1790,12 +1791,6 @@ export class MeshChats {
     }
     return out;
   }
-  /** The older placed files of `chat` that are there and cannot be read: listed, and said. */
-  async unreadableLeftoversOf(chat: string): Promise<string[]> {
-    const out: string[] = [];
-    for (const id of this.leftoverSessionsOf(chat)) { const f = this.#aliasFile.get(id); if (f && (await this.#messageLinesOfFile(f)).unreadable) out.push(id); }
-    return out;
-  }
   /** The message lines of one transcript file (uuid, position, time) and where its last finished reply ends. WHY cached by size and modified time (review round 2): the Resume list asks on every refresh, for every chat, and a file that did not change is not read again. */
   async #messageLinesOfFile(f: string): Promise<{ found: Array<{ uuid: string; n: number; ts: number }>; end: number; unreadable?: true }> {
     let st: fs.Stats; try { st = await fs.promises.stat(f); } catch (e) { return { found: [], end: -1, ...((e as NodeJS.ErrnoException).code === 'ENOENT' ? {} : { unreadable: true as const }) }; /* benign: the answer says which: gone, or there and unreadable */ }
@@ -1810,7 +1805,11 @@ export class MeshChats {
         if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
         try { const j = JSON.parse(l) as { uuid?: string; timestamp?: string | number }; if (j.uuid) found.push({ uuid: j.uuid, n: at, ts: j.timestamp === undefined ? 0 : typeof j.timestamp === 'number' ? j.timestamp : Date.parse(j.timestamp) || 0 }); } catch { /* benign: a half-written last line holds no message yet */ }
       }
-    } catch { return { found: [], end: -1, unreadable: true }; /* benign: said by the caller; not cached, so it is tried again */ }
+    } catch (cause) {
+      // said once per file and run; the Resume list asks on every refresh, and the read is tried again each time
+      if (!this.#saidUnreadable.has(f)) { this.#saidUnreadable.add(f); this.mesh.o.log?.('chat-older-file-unreadable', { file: path.basename(f), why: (cause as NodeJS.ErrnoException).code ?? String(cause) }); }
+      return { found: [], end: -1, unreadable: true };
+    }
     const v = { found, end }; this.#leftoverCache.set(f, { size: st.size, mtimeMs: st.mtimeMs, v }); return v;
   }
   placedSessionOf(chat: string): string | null { return this.#chatFile.resumeId(chat); }

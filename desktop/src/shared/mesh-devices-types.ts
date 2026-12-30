@@ -244,11 +244,9 @@ export interface MeshUnsentRequest { version: string; /** forget this one */ dro
 /** Why a chat takes no message here (MeshService.sendHeld). `closed` = not on its way anywhere. WHY a type: every switch over `why` must name each one. */
 export type SendHold = { why: 'moving'; to: string } | { why: 'closed' } | { why: 'update' };
 export interface MeshChatFact {
-  /** This chat's newest lines, written on this computer, have not left it yet. */
-  notSentYet?: true;
   /** Lines of this chat that this device knows about and does not have. Absent: none known. */
   behindBy?: number;
-  /** The device that runs the chat has stopped bringing this device's copy up to date (its file was rewritten too many times). No screen shows it yet: the words are not decided. */
+  /** The device that runs the chat can no longer follow its file, so other devices stop getting its new messages. The open chat says so. */
   syncStopped?: true;
   /** The chat holds something a newer YouCoded wrote; this device shows it but does not act on it until updated. Absent otherwise. */
   updateNeeded?: true;
@@ -291,8 +289,6 @@ export interface MeshChatFact {
   placedAs?: string;
   /** The ids of OLDER files this device placed for the chat (each move places a fresh file; the chat lives on `placedAs` now). The Resume list hides them while the chat has a row, so a moved chat is one row. */
   leftovers?: string[];
-  /** Conversation ids of older files of this chat that are on this device and cannot be read: they keep their own row. No screen says so yet: the words are not decided. */
-  unreadable?: string[];
   /** This device runs the chat and has NO transcript file for it (checked by the service, never by reading folders on the list's path). Absent otherwise. */
   noFileHere?: true;
   /** Pin and complete as the chat's own record says (it may run on another device, whose list is the one that holds them). Absent = never set. */

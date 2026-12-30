@@ -165,7 +165,7 @@ function JoinCard({ onJoin, column }: { onJoin: () => void; column: string }) {
         <span className="brand-way-chip"><svg viewBox="0 0 24 24" width={18} height={18} aria-hidden {...stroke}><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M11 17.5h2" /></svg></span>
       </span>
       <span className="flex-1 min-w-0">
-        <span className="block brand-heading text-lg max-sm:text-base text-fg">{W.setupJoinTitle}</span>
+        <span className="block brand-heading text-lg max-sm:text-base text-fg">{W.joinTitle}</span>
         <span className="block text-sm max-sm:text-sm-tight text-fg-dim">{W.setupJoinLine}</span>
       </span>
       <span aria-hidden className="text-fg-muted text-lg">›</span>

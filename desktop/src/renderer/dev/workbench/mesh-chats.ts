@@ -62,7 +62,6 @@ export function meshChatsPast(variant: string): PastSession[] {
     row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }),
   ];
   const patch = (id: string, o: Partial<MeshChatFact>) => rows.map((r) => (r.sessionId === id && r.mesh ? { ...r, mesh: { ...r.mesh, ...o } } : r));
-  if (variant === 'chats-trouble') return patch('wb-mc-0', { syncStopped: true }).map((r) => (r.sessionId === 'wb-mc-1' && r.mesh ? { ...r, mesh: { ...r.mesh, unreadable: ['older'] } } : r));
   if (variant === 'chats-unsettled') return patch('wb-mc-3', { needsContinue: 'unsettled' });
   // `chats-elsewhere`: a device with no chat of its own, just paired with one that has some
   if (variant === 'chats-elsewhere') return rows.filter((r) => !r.mesh!.isThisDevice);
