@@ -246,6 +246,8 @@ export type SendHold = { why: 'moving'; to: string } | { why: 'closed' } | { why
 export interface MeshChatFact {
   /** Lines of this chat that this device knows about and does not have. Absent: none known. */
   behindBy?: number;
+  /** The device that runs the chat can no longer follow its file, so other devices stop getting its new messages. The open chat says so. */
+  syncStopped?: true;
   /** The chat holds something a newer YouCoded wrote; this device shows it but does not act on it until updated. Absent otherwise. */
   updateNeeded?: true;
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */

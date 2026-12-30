@@ -61,6 +61,8 @@ const LIST: readonly ScreenEntry[] = [
   T('chat/resume/second-version#three', { viewport: DESK, mark: 'chat/resume/second-version', params: params('chats-versions'), waitMs: 800 }),
   T('chat/resume/second-version#three-phone', { viewport: PHONE, mark: 'chat/resume/second-version', params: params('chats-versions'), waitMs: 800 }),
   // sync problems: the notice in the open chat, the list it opens, and the stopped project's own confirm
+  T('chat#mesh-stopped', { viewport: DESK, session: 'wb-1', params: { mesh: 'watch', watch: 'live', behind: '0', stopped: '1' }, waitMs: 800, mark: 'chat' }),
+  T('chat#mesh-stopped-phone', { viewport: PHONE, session: 'wb-1', params: { mesh: 'watch-phone', watch: 'live', behind: '0', stopped: '1' }, waitMs: 800, mark: 'chat' }),
   T('chat#mesh-sync-notice', { viewport: DESK, session: 'wb-1', params: { ...params(), problems: 'some' }, waitMs: 800, mark: 'chat' }),
   T('chat#mesh-sync-notice-phone', { viewport: PHONE, session: 'wb-1', params: { ...params(), problems: 'some' }, waitMs: 800, mark: 'chat' }),
   T('chat/resume/sync-problems', { viewport: DESK, session: 'wb-1', params: { ...params(), problems: 'some' }, waitMs: 800 }),

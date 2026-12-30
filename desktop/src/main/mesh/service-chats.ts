@@ -13,7 +13,7 @@ import { defaultChainSeeds, type RuntimeKind } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, isWhole, restComing } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG, isWhole, restComing } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
@@ -343,7 +343,8 @@ export class MeshChats {
       const feedBase = (await readFeedBase(this.mesh.dir)) ?? setId;
       await writeFeedBase(this.mesh.dir, feedBase);
       const eraser = this.makeEraser(store); await eraser.load(); this.#eraser = eraser;
-      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.mesh.dir, 'feed'), roots: this.mesh.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.mesh.clock, log: this.mesh.o.log, scanMs: this.mesh.o.feedScanMs, watch: this.mesh.o.feedWatch, compareMaxBytes: this.mesh.o.feedCompareMaxBytes, compareMaxLines: this.mesh.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
+      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.mesh.dir, 'feed'), roots: this.mesh.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.mesh.clock, log: this.mesh.o.log, scanMs: this.mesh.o.feedScanMs, watch: this.mesh.o.feedWatch, compareMaxBytes: this.mesh.o.feedCompareMaxBytes, compareMaxLines: this.mesh.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onStopped: (chat) => this.#sayStopped(chat, true), onAppended: async (chat) => {
+          await this.#sayStopped(chat, false).catch((cause) => reportFailure({ what: 'tell the other devices a chat is followed again (tried again after the next lines)', cause, where: 'mesh.service' }));
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the move (a stray write, a slow exit); the duty pass keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
           // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
           await this.customTitleBaseline(chat);
@@ -1881,6 +1882,12 @@ export class MeshChats {
   }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
+  /** Says on every device that this one stopped (or again follows) the chat's file; nothing is written when the log already says it. */
+  async #sayStopped(chat: string, on: boolean): Promise<void> {
+    const name = STOPPED_FLAG + toHex(this.mesh.id.deviceId);
+    const said = !!(await this.#hostChange?.decision(chat))?.control.flags[name];
+    if (said !== on) await this.flagChat(chat, name, on);
+  }
   async flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on, at); }
   /** The signed time of the entry behind each flag (see ChatControl.flagsAt). */
   flagTimesOf(chat: string): Promise<Record<string, number>> { return this.steady(async () => (this.#ctl ? { ...(await this.#ctl.row(chat)).flagsAt } : {})); }

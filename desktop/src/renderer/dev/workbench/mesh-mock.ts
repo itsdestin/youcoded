@@ -382,6 +382,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
     chats: async () => {
       const v = meshChatsVariant();
       if (v) return meshChatsFacts(v);
+      // `?stopped=1`: the watched chat's file is no longer followed.
+      if (new URLSearchParams(location.search).get('stopped')) return [{ ...meshChatsFacts('chats')[0], chatId: 'claude-code:wb-1', syncStopped: true as const }];
       // `?behind=N`: this device knows the watched chat's off device holds N newer lines.
       const behindBy = Number(new URLSearchParams(location.search).get('behind'));
       return behindBy ? [{ ...meshChatsFacts('chats')[0], chatId: 'claude-code:wb-1', behindBy, deviceOnline: false, isThisDevice: false }] : [];
