@@ -36,6 +36,9 @@ const localFact = (s: PastSession): MeshChatFact => ({
   runtime: meshKindOf(s.provider), device: '', deviceName: '', isThisDevice: true, deviceOnline: true, contents: 'here', bytesHere: s.size, bytesTotal: s.size, heldOn: null,
 });
 
+/** Whether a chat is here is the Mesh's answer, never whether a file of it is: it is missing only on the device that runs it, while its lines are still coming (resume writes the file again from what is held). */
+export const notHereYet = (f: Pick<MeshChatFact, 'isThisDevice' | 'contents'>): boolean => f.isThisDevice && f.contents !== 'here';
+
 export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null, openIds?: ReadonlySet<string>): PastSession[] {
   if (!facts) return rows;
   const byId = new Map(facts.map((f) => [f.sessionId, f]));
@@ -54,8 +57,10 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   // another device has no record here: its row takes them from the Mesh. The shared record holds tags as flags (`tag:<id>`), so those become tag ids here and never leak into `flags`.
   const reserved = (f: MeshChatFact): PastSession['flags'] => { const o: NonNullable<PastSession['flags']> = {}; if (f.flags?.priority !== undefined) o.priority = f.flags.priority; if (f.flags?.complete !== undefined) o.complete = f.flags.complete; return o; };
   const tagsOf = (f: MeshChatFact): string[] => Object.entries(f.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v).map(([k]) => k.slice(4));
-  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId);
-    const f = byId.get(s.sessionId) ?? localFact(s);
+  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((row) => { have.add(row.sessionId);
+    // (a row made from the chat's saved record alone says "not synced" because it found no file; where the Mesh knows the chat, the Mesh answers instead)
+    const known = byId.get(row.sessionId); const { notSyncedYet: noFile, ...bare } = row; const s: PastSession = known ? bare : row;
+    const f = known ?? localFact(row);
     // WHY the time is the message's own time (review S4), never when the lines reached this device: a freshly paired device would list every chat as just used. Size is the held bytes scaled by the lines still to come (an estimate: other devices announce lines, not bytes).
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
     // would continue (the running device's copy); a chat that runs here keeps the figures of its own file.
@@ -68,8 +73,9 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // WHY the message time too when the chat runs here (live run 15): the device that runs a chat shows the same last-message time it publishes, not a second figure from its own file's reading
     // WHY exactly the mesh's figure, not the larger of it and this file's time (live run 16): the same chat must read the same instant on every device, and this file's time may come from bookkeeping lines written after the last message
     const when = f.isThisDevice && f.lastMessageMs ? { lastModified: f.lastMessageMs } : {};
-    const figures = !f.isThisDevice ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};   // message time, else THIS file's own last time (a row never jumps back when the message time arrives except from the arrival time, which only a row with no file uses)
-    return { ...s, ...named, ...noted, ...when, ...figures, mesh: { ...f, transcriptHere: true } }; });
+    const absent = !!known && !!noFile;
+    const figures = !f.isThisDevice || absent ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};   // message time, else THIS file's own last time (a row never jumps back when the message time arrives except from the arrival time, which only a row with no file uses)
+    return { ...s, ...named, ...noted, ...when, ...figures, ...(absent && notHereYet(f) ? { notSyncedYet: true } : {}), mesh: { ...f, transcriptHere: !absent } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {
@@ -89,8 +95,7 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
       ...(f.model ? byKind(f.runtime, { 'claude-code': { lastUsedModel: { modelId: f.model, providerType: 'claude-code' as const, providerLabel: 'Claude Code' } }, native: {}, antigravity: {} }) : {}),
       ...(f.note ? { note: f.note } : {}),
       ...(f.flags ? { flags: { ...reserved(f) }, ...(tagsOf(f).length ? { tags: tagsOf(f) } : {}) } : {}),
-      // WHY only while its lines are not here: resume writes the file again from what this device holds, so a held chat with no file opens
-      ...(f.isThisDevice && f.contents !== 'here' ? { notSyncedYet: true } : {}),
+      ...(notHereYet(f) ? { notSyncedYet: true } : {}),
       mesh: { ...f, transcriptHere: false },
     });
   }

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 import { sideChatDir } from '../../src/main/mesh/old-chats-size';
+import { chatFacts } from '../../src/main/mesh/chat-facts';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -291,6 +292,39 @@ describe('delete this version', () => {
     await W.boot('A', roots('A'));
     await W.elapse(120_000);
     await settled(['A', 'B']);
+  }, 600_000);
+
+  it('pressed where the version was written, its computer off: that computer keeps the whole chat, without a file, and continues it', async () => {
+    const said = (text: string): string[] => text.split('\n').filter(Boolean).map((l) => JSON.parse(l) as { type: string; message?: unknown }).filter((o) => o.message).map((o) => JSON.stringify(o.message));
+    const roots = await world(['A', 'B'], { B: { projectIsHere: async () => true } });
+    const version = await twoVersions(['A', 'B']);
+    const chat = async (n: string) => versionText(n, (await row(n))!.mainVersion!);
+    // (a reply counts as finished once Claude Code has written its closing line; a takeover carries the chat on from the last finished reply)
+    fs.appendFileSync(fileIn(W.devs.A.home), nl({ type: 'system', subtype: 'turn_duration', uuid: 's-4', sessionId: ID, durationMs: 1 }));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => (await Promise.all(['A', 'B'].map(async (n) => lineCount(n, (await row(n))!.mainVersion!)))).every((l) => l === 9), 'both hold the closing line', 60_000);
+    const whole = fs.readFileSync(fileIn(W.devs.A.home)).toString('utf8');
+    expect(await chat('A')).toBe(whole); expect(await chat('B')).toBe(whole);
+    await W.stop('A');
+    expect(await W.devs.B.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['B']);
+    expect(fs.existsSync(fileIn(W.devs.B.home)), 'the only file of the chat there was the deleted version').toBe(false);
+    const here = async () => chatFacts([(await row('B'))!], { self: W.devs.B.svc.status().deviceId, online: new Set(), names: new Map() })[0];
+    for (const when of ['after the delete', 'after a restart']) {
+      expect(await here(), when).toMatchObject({ contents: 'here', isThisDevice: false });
+      expect((await here()).bytesHere, when).toBe((await here()).bytesTotal);
+      expect(await chat('B'), when).toBe(whole);
+      if (when === 'after the delete') { await W.stop('B'); await W.boot('B', roots('B')); await W.elapse(60_000); }
+    }
+    await W.devs.B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    const written = (): string | undefined => fs.readdirSync(W.devs.B.claudeDir, { recursive: true }).map(String).filter((f) => f.endsWith('.jsonl') && !f.includes('subagents')).map((f) => fs.readFileSync(path.join(W.devs.B.claudeDir, f), 'utf8')).find((t) => t.includes('main four'));
+    await W.until(() => !!written(), 'B has a file to continue', 120_000, 500);
+    expect(said(written()!), 'every message of the chat').toEqual(said(whole));
+    await W.boot('A', roots('A'));
+    await W.elapse(120_000);
+    await settled(['A', 'B']);
+    expect(said(await chat('A'))).toEqual(said(whole)); expect(said(await chat('B'))).toEqual(said(whole));
+    expect(fs.readFileSync(fileIn(W.devs.A.home)).toString('utf8'), 'the other computer’s own file').toBe(whole);
   }, 600_000);
 
   it('removes helper files from a device that had them but never the version’s lines', async () => {
