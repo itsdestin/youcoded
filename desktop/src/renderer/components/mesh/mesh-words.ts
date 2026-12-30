@@ -315,7 +315,10 @@ export const problemWords = {
   neverArrivedFrom: (name: string) => `An update from ${name} has not arrived yet. It will carry on by itself.`,
   // DRAFT: a repair of the project's history could not run right now (usually the disk is full); nothing was changed
   repairPostponed: 'Sync for this project needs a repair that could not run right now, often because the disk is full. Nothing was changed, and it will be tried again later.',
-  stopped: 'Sync stopped for this project and cannot start by itself.',
+  notSyncing: 'Files in this project aren’t syncing.',
+  notSyncingOne: 'A file in this project isn’t syncing.',
+  fix: 'Fix',
+  stopped: 'Files in this project aren’t syncing.',
   // DRAFT, one per reason
   rootMissing: "This project's location is missing on this device. Sync carries on by itself when it is back.",
   rootUnreadable: "This project's location cannot be read right now. Sync carries on by itself when it can.",
@@ -645,7 +648,7 @@ export const goneWords = {
 };
 
 /** DRAFT words: in the open chat, when its file can no longer be followed. */
-export const chatStoppedWords = { line: 'This chat has stopped syncing. Your other devices may not have its newest messages.' };
+export const chatStoppedWords = { line: 'This chat isn’t syncing to your other devices.' };
 
 /** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
 export const sameProjectWords = {

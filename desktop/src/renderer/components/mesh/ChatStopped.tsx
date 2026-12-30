@@ -1,5 +1,6 @@
 // The one chat fault nothing clears by itself: said in the open chat, with a bug report. Never on a Resume card.
 import { useEffect, useState } from 'react';
+import { isRemoteMode } from '../../platform';
 import { ErrorState } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { chatStoppedWords } from './mesh-words';
@@ -8,7 +9,8 @@ export function ChatStoppedNotice({ chatId }: { chatId: string | null }) {
   const [stopped, setStopped] = useState<string | null>(null);
   const [report, setReport] = useState(false);
   useEffect(() => {
-    if (!chatId) return undefined;
+    // a browser on Remote access may not ask for chats; its narrow record (visitRecord) does not carry this fact
+    if (!chatId || isRemoteMode()) return undefined;
     const ask = () => {
       void window.claude.mesh?.chats?.(chatId)
         .then((facts) => setStopped(facts.some((f) => f.chatId === chatId && f.syncStopped) ? chatId : null))

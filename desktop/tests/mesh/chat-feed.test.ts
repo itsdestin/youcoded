@@ -7,7 +7,9 @@ import { cc, native } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
 import { repWorld } from './replicator-world';
 import { tmp } from './helpers';
-import { ChatFeed } from '../../src/main/mesh/chat-feed';
+import { ChatFeed, feedGeneration } from '../../src/main/mesh/chat-feed';
+import { copyFor } from '../../src/main/mesh/entry-copy';
+import { deriveRootId } from '../../src/main/mesh/replicator/directory';
 import * as reportModule from '../../src/main/report-failure';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -137,6 +139,37 @@ describe('chat feed: the sixteen-rewrite stop', () => {
     await A.svc.chatFeedPoke();
     await W.until(async () => !(await said(A)) && !(await said(B)), 'neither says it any more', 30_000);
   }, 300_000);
+  // a chat moved there and back for months: the limit is for a file rewritten over and over while the chat stays here, not for its whole life
+  it('each "Continue here" is followed by its fresh copy, and the rewrite count starts again there', async () => {
+    const R = await repWorld(['A'], { bound: true }); const A = R.devs.A;
+    try {
+      const dir = tmp('moves-claude-'); const f = file(dir); const chat = `claude-code:${ID}`;
+      let fresh: Buffer | null = null;
+      const opts = { dir: path.join(tmp('moves-feed-'), 'feed'), roots: [{ runtime: 'claude-code' as const, dir }], setId: R.setId, self: A.id.deviceId, rep: A.rep as never, store: A.store, watch: false, maxGenerations: 3, hostedVersion: async () => fresh };
+      let feed = new ChatFeed(opts);
+      let held = turnLines(0); write(f, held); await feed.poke();
+      const me = A.id.deviceId.toString('hex'); let highest = 0;
+      const copy = async (id: string, token: string | null) => { const local = await A.rep.localId(Buffer.from(id, 'hex')); const h = await A.store.head(local); return { id, writer: me, token, generation: feedGeneration(chat, A.rep.describe(Buffer.from(id, 'hex'))?.nonce), local, lines: h.lines, hash: h.hash }; };
+      for (let move = 1; move <= 6; move++) {
+        const nonce = Buffer.alloc(16, move); const child = deriveRootId(R.setId, chat, A.id.deviceId, nonce);   // stands in for the copy "Continue here" makes
+        await A.rep.createVersion({ version: child, chatId: chat, runtime: 'claude-code', parent: null, forkLine: null, forkHash: null, token: null, nonce });
+        fresh = child; feed.refollow(chat); await feed.poke();
+        expect(feed.versionOf(chat), `move ${move}: written into the fresh copy`).toBe(child.toString('hex'));
+        const entry = `takeover-${move}`; const taken = await copy(child.toString('hex'), `${me}:${entry}`);
+        held = [...turnLines(move * 10), ...held];                       // rewritten while it is here: the last turn is kept
+        write(f, held); await feed.poke();
+        const after = feed.versionOf(chat) as string;
+        const rewritten = await copy(after, null);
+        expect(rewritten.generation, `move ${move}: a higher number than every copy before it`).toBeGreaterThan(highest);
+        highest = rewritten.generation;
+        const entries = new Map([[entry, { body: { kind: 'takeover', to: me, atLines: taken.lines, atHash: taken.hash } }]]) as never;
+        expect((await copyFor(A.store, chat, entry, entries, [taken, rewritten]))?.id, `move ${move}: the chat resumes on the newest copy`).toBe(after);
+        feed = new ChatFeed(opts); await feed.poke();                    // the app is closed and opened
+        expect(feed.versionOf(chat), `move ${move}: the same copy after a restart`).toBe(after);
+      }
+      expect(feed.status().faults).toEqual([]);
+    } finally { await R.stopAll?.(); }
+  });
 });
 
 describe('chat feed: a file that stops being an extension', () => {

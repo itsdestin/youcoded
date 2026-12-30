@@ -351,7 +351,7 @@ export class MeshChats {
           if (!this.#hostEntries.get(chat)) { await this.#hostChange?.duties(chat); return; }
           await this.customTitleIfHost(chat).catch((cause) => reportFailure({ what: 'send a /rename to the other devices (it stays on this one)', cause, where: 'mesh.service' }));
           await this.summaryIfHost(chat);
-        }, binding: { chatOf: (f) => this.#chatFile.chatOf(f), fileFor: (c) => this.#chatFile.fileFor(c) }, hostedVersion: (chat) => this.hostedChild(chat) });
+        }, binding: { chatOf: (f) => this.#chatFile.chatOf(f), fileFor: (c) => this.#chatFile.fileFor(c) }, hostedVersion: (chat, noted) => this.hostedChild(chat, noted) });
       this.#feed = feed; this.#feedAt = this.mesh.now();
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.mesh.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()).then(() => { this.#feedStarted = true; for (const c of this.#erasing) this.eraseSoon(c); }));
@@ -547,14 +547,14 @@ export class MeshChats {
   /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
   hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }
   /** The takeover child this device writes for a chat, if it took the chat over (the chat feed writes the file's lines into it). */
-  private async hostedChild(chat: string): Promise<Buffer | null> {
+  private async hostedChild(chat: string, noted?: string): Promise<Buffer | null> {
     const rep = this.#rep; if (!rep) return null;
     const me = this.mesh.id.deviceId; const kids: Buffer[] = [];
     for (const w of rep.versions()) { const d = rep.describe(w); if (d && d.chatId === chat && d.parent && d.writer.equals(me)) kids.push(w); }
     if (kids.length <= 1) return kids[0] ?? null;
     // several takeovers by this device: the one the winning host entry names
     const dec = await this.#hostChange?.decision(chat); const he = dec?.versions[dec.main]?.hostEntry;
-    return kids.find((w) => rep.describe(w)?.token === `${toHex(me)}:${he}`) ?? kids[0];
+    return kids.find((w) => rep.describe(w)?.token === `${toHex(me)}:${he}`) ?? kids.find((w) => toHex(w) === noted) ?? kids[0];
   }
   /** If this device is the host of the chat through a takeover, make sure the app has the chat's transcript and the feed writes into this device's version of it. Safe to repeat. */
   private placeIfHost(chat: string): Promise<void> {
