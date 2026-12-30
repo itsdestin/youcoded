@@ -934,7 +934,7 @@ export class MeshDevicesUi {
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
     if (r.ok) return { ok: true, chatId: t.chat };
     // WHY looked into: another press that won is a KNOWN cause, so it is named (as "Continue here" names it)
-    const held = this.#svc.presses.get(req.press)?.from;
+    const held = this.#svc.presses?.get(req.press)?.from;
     const now = held && (r.reason === 'stale' || r.reason === 'busy') ? (await this.chatFacts(t.chat))?.find((c) => c.chatId === t.chat) : undefined;
     if (now && now.device !== held && now.device !== t.target.id) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
     const failure = moveFailure(r.reason, r.detail);
