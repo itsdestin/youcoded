@@ -66,7 +66,7 @@ describe('kill between every step of a takeover', () => {
       const total = probe.fs.ops - probe.before; expect(total).toBeGreaterThan(3);
       for (const tear of [false, true]) for (let k = 1; k <= total; k++) {
         const r = await setup(probe.before + k, tear);
-        expect(r.crashed, `k=${k}`).toBe(true);
+        expect(r.fs.crashed, `k=${k}`).toBe(true);   // (not always reported: a kill during the note beside the log leaves the takeover made)
         // restart: every device reopens its folder with the real fs
         const stores = r.roots.map((root) => new ControlStore(realFs, root));
         const logs = stores.map((s, i) => logOn(s, [A, B, C][i]));
