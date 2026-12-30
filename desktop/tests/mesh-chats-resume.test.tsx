@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } 
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
-import { openWhereItRuns } from '../src/renderer/components/mesh/resume-elsewhere';
+import { openWhereItRuns, FRONT_TAB_EVENT } from '../src/renderer/components/mesh/resume-elsewhere';
 import { meshPreviewWords } from '../src/renderer/components/MeshChatBits';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { MeshChatFact } from '../src/shared/mesh-devices-types';
@@ -45,7 +45,8 @@ function mount(rows: any[], mesh: Record<string, any> = {}) {
   };
   const view = render(<ResumeBrowser open onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
   const setOpen = (o: boolean) => view.rerender(<ResumeBrowser open={o} onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
-  return { onResume, onClose, setOpen, mesh: (window as any).claude.mesh };
+  const rerenderWith = (extra: Record<string, unknown>) => view.rerender(<ResumeBrowser open onClose={onClose} onResume={onResume} defaultModel="sonnet" {...extra} />);
+  return { onResume, onClose, setOpen, rerenderWith, mesh: (window as any).claude.mesh };
 }
 const open = async (name: string) => fireEvent.click((await screen.findAllByText(name))[0]);
 const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
@@ -452,5 +453,26 @@ describe('a resume sent to this list from another screen', () => {
     await screen.findByText('first chat');
     expect(screen.queryByRole('dialog', { name: /is offline/ })).toBeNull();
     expect(m.onResume).not.toHaveBeenCalled();
+  });
+});
+
+describe('Resume for a chat that already has a tab here', () => {
+  it('closes the list and brings that tab to the front', async () => {
+    const onSwitch = vi.fn();
+    const m = mount([row('a', 'first chat', {})], { openChat: vi.fn().mockResolvedValue({ ok: true, sessionId: 'watched', alreadyShown: true }) });
+    m.rerenderWith({ onSwitch });
+    await open('first chat');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(m.onClose).toHaveBeenCalled());
+    expect(onSwitch).toHaveBeenCalledWith('watched');
+  });
+  it('from search, a project page or the start gate: the same tab is asked for', async () => {
+    const front = vi.fn(); const onFront = (e: Event) => front((e as CustomEvent).detail);
+    window.addEventListener(FRONT_TAB_EVENT, onFront);
+    const leave = vi.fn();
+    expect(await openWhereItRuns('claude-code:a', async () => ({ ok: true, sessionId: 'watched', alreadyShown: true }), vi.fn(), leave)).toBe(true);
+    window.removeEventListener(FRONT_TAB_EVENT, onFront);
+    expect(front).toHaveBeenCalledWith('watched');
+    expect(leave).toHaveBeenCalled();
   });
 });

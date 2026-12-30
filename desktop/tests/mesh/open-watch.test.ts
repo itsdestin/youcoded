@@ -356,7 +356,7 @@ describe('RemoteChats.show for an open nobody waits for any more', () => {
     const a = rc.show(p as never, {}); const b = rc.show(p as never, {});
     p.fill();
     expect((await a).ok).toBe(true);
-    expect(await b).toEqual({ ok: false, reason: 'id-clash' });
+    expect(await b).toEqual({ ok: false, reason: 'id-clash', sessionId: 's1' });
     expect(p.closed).toBe(0);
   });
 });

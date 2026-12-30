@@ -6,6 +6,9 @@ import { beginOpening } from './chat-opening';
 import { announceFailed } from '../../utils/announce';
 import type { MeshChatFact } from '../../../shared/mesh-devices-types';
 
+/** App listens: switch to this tab, if this screen has it. Its detail is the session id. */
+export const FRONT_TAB_EVENT = 'youcoded:front-tab';
+
 let wanted: string | null = null;
 const listeners = new Set<() => void>();
 
@@ -18,11 +21,12 @@ let asker: ((q: ElsewhereQuestion) => boolean | void) | null = null;
 export function setElsewhereAsker(fn: typeof asker): void { asker = fn; }
 
 /** `showList` opens the Resume list; `leave` closes the screen this was pressed on, when that is needed. Answers true when the chat opened here as a view. */
-export async function openWhereItRuns(chat: string, openChat: ((chat: string) => Promise<{ ok?: boolean; reason?: string } | undefined>) | undefined, showList: () => void, leave?: () => void): Promise<boolean> {
+export async function openWhereItRuns(chat: string, openChat: ((chat: string) => Promise<{ ok?: boolean; reason?: string; sessionId?: string; alreadyShown?: true } | undefined>) | undefined, showList: () => void, leave?: () => void): Promise<boolean> {
   const run = beginOpening(chat);
   if (!run) return false;   // pressed again while it waits
   try {
     const r = await openChat?.(chat).catch(() => undefined /* benign: the list below says why */);
+    if (r?.ok && r.alreadyShown) window.dispatchEvent(new CustomEvent(FRONT_TAB_EVENT, { detail: r.sessionId }));
     // 'id-clash': an open of this chat got there first, so it IS open
     if (r?.ok || r?.reason === 'id-clash') { keepModelPick(chat, null); leave?.(); return true; }   // opened to watch: that resume is over
     const onward = (): void => { leave?.(); wanted = chat; showList(); listeners.forEach((l) => l()); };

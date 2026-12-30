@@ -2028,6 +2028,13 @@ export function registerIpcHandlers(
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
       log: (line) => log('WARN', 'Mesh', line),
+      focusTab: (id, sessionId) => {
+        const target = webContents.fromId(id);
+        if (!target) return;
+        target.send(IPC.SESSION_FOCUS_REQUEST, sessionId);
+        const shownIn = BrowserWindow.fromWebContents(target);
+        if (shownIn) bringForward(shownIn);
+      },
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
       // WHY absence means deleted: the Resume list leaves deleted chats out (chat-facts.ts), so a watched chat missing from a list that exists was deleted; `complete` is the chat's own flag. No list (mesh off, one device) = not known.
       // WHY by the chat the VERSION belongs to (not the tab's session id, which is the running device's own and differs from the chat's id for a Claude Code chat): an unknown chat is "not known", never "deleted".
@@ -2045,7 +2052,7 @@ export function registerIpcHandlers(
       reopen: async (version, windowId, replaces) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId, replaces); return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), dropCardsOf: (device) => remote.dropCardsOf(device), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, front: (id, w) => remote.front(id, w), close: (id) => remote.close(id), dropCardsOf: (device) => remote.dropCardsOf(device), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),
       // one chat, one name (2026-12-23): a name that arrives from the other devices reaches every open tab of the chat, the ones it runs here and the ones only watching it
       renameTabsOf: (chat, title, how) => {
         remote.renameWatchesOf(chat, title);
