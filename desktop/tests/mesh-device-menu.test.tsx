@@ -198,11 +198,14 @@ describe('moving a chat that runs here to another device', () => {
     expect(screen.queryByRole('button', { name: 'OK' })).toBeNull();
   });
   it('shows the busy state while the other device works', async () => {
-    moveChat.mockImplementation(() => new Promise(() => undefined));
+    let answer: (r: MeshMoveResult) => void = () => undefined;
+    moveChat.mockImplementation(() => new Promise<MeshMoveResult>((done) => { answer = done; }));
     await pick();
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     expect(await screen.findByRole('button', { name: 'Moving to Phone…' })).toBeDisabled();
+    // WHY answered before the test ends: while the move is out the app keeps asking "is it too late to cancel?" on a timer, which outlives the page here
+    await act(async () => { answer({ ok: false, failure: { reason: 'chat-too-big' } }); });
   });
   it('does not claim a move when the other device never shows the chat: the standard error, nothing closed, and Try again only opens', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
