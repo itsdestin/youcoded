@@ -5,6 +5,7 @@ import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types'
 import { RenameNamesDialog, SetUpQuestion, projectProblems } from '../mesh/SyncProblems';
 import { problemWords, sameProjectWords } from '../mesh/mesh-words';
 import { useSyncProblems } from '../../state/sync-problems';
+import { takeSyncBoxRequest } from '../../state/show-project';
 import { announce, announceFailed } from '../../utils/announce';
 import { openFile } from '../../utils/open-file';
 import React, { useEffect, useRef, useState } from 'react';
@@ -313,6 +314,10 @@ export function ProjectHero({
   const notices = problems && !onlyThere && offered === plainPill ? problems.lines : [];
   // Where project files cannot be kept, the chip states the fact and offers nothing (a note has nothing to press).
   const syncPill: typeof plainPill = offered?.box && offered.box.kind !== 'note' && !canKeepProjectFiles() ? { ...offered, box: null } : offered;
+  // "Fix" in a chat asked for this box; it waits for the problem list so the box opens with the fix in it
+  const canOpenBox = !!syncPill?.box && !!problems;
+  const openBoxRef = syncMenu.anchorRef;
+  useEffect(() => { if (canOpenBox && takeSyncBoxRequest(project.path)) openBoxRef.current?.click(); }, [canOpenBox, project.path, openBoxRef]);
   const dot = red ? 'red' : onlyThere ? 'gray' : sync?.dot.color;
 
   return (
