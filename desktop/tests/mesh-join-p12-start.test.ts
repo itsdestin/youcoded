@@ -97,15 +97,18 @@ const transcriptOfMode = (name: string, id: string, mode: string) => {
 describe('a chat that ends here, and what a device watching it is told', () => {
   const told = () => { const ids: string[] = []; const stop = onAfterExit((id, push) => { if (push.type === IPC.SESSION_DESTROYED) ids.push(id); }); return { ids, stop }; };
   it('a window closed on it is not the chat being closed: nothing is said, so the watching tab stays', () => {
-    const keptOpen = new Set<string>();
-    const a = app({ manager: { keptOpen } });
     const real = new SessionManager();
-    const endForWindowClose = (id: string): void => { real.endForWindowClose(id); if (real.keptOpen.has(id)) keptOpen.add(id); a.manager.emit('session-exit', id, 0); };
+    const a = app({ manager: { keptOpen: real.keptOpen } });
+    // (the real end: the program's exit is heard inside destroySession, before it returns)
+    real.destroySession = (id: string) => { a.manager.emit('session-exit', id, 0); return true; };
+    const endForWindowClose = (id: string): void => { real.endForWindowClose(id); };
     const t = told();
     applyCloseAnswer({ close: true, reopen: true }, ['desktop-1'], { endKeepingChat: endForWindowClose, releaseSession: () => {}, untrack: () => {} });
     expect(t.ids).toEqual([]);
+    a.manager.emit('session-exit', 'desktop-1', 0);   // the same chat reopened under the same id, then really closed
+    expect(t.ids).toEqual(['desktop-1']);
     a.manager.emit('session-exit', 'desktop-2', 0);   // the program ending any other way is still said, and closes the tab there
-    expect(t.ids).toEqual(['desktop-2']);
+    expect(t.ids).toEqual(['desktop-1', 'desktop-2']);
     t.stop();
   });
 });

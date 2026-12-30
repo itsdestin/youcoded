@@ -7,7 +7,7 @@ import path from 'path';
 
 const F = 'forget';
 const LISTS: Record<string, Record<string, string>> = {
-  'session-manager.ts': { sessions: F, handoffStops: F, handoffStopping: F, ptySizes: F, inputBlocked: F },
+  'session-manager.ts': { sessions: F, handoffStops: F, handoffStopping: F, ptySizes: F, inputBlocked: F, keptOpen: F },
   'session-live.ts': { timers: F, lastCompactStart: F, compactsRunning: F, clearTimers: F, lastClearAt: F, popupTimers: F, pendingModel: F, directReceipts: F, outputTails: F, firstOutputAt: F, stopTargets: F, modeSettle: F, modeStepAt: F },
   'claude-queue-runtime.ts': { bindings: F, issues: F, composerBusy: F, settleTimers: F, republishTimers: F, noted: F, reveals: F, releasing: 'exempt: holds an incarnation only while its old link is being released' },
   'session-screens.ts': { per: F, sizes: F, queueWaiters: F, updateWaiters: F },
