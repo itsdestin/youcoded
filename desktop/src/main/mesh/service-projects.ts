@@ -171,7 +171,8 @@ export class MeshProjects {
     if (this.mesh.halted) await soon(Promise.allSettled([...this.#starting]));
     // WHY a quit gives a round in progress only a moment: it can take many seconds on a big project, and one cut short is finished at the next start (project.ts recovers a half-applied update)
     const rounds = Promise.all([...this.#projectWatchers.values()].map((w) => w.stop())); this.#projectWatchers.clear();
-    await soon(rounds);
+    // (work from the other devices is not the watch's: each project's own queue is waited for too)
+    await soon(Promise.all([rounds, ...[...this.#sharedProjects.values()].map((h) => this.within(h.project.idle(), 60_000, undefined))]));
     this.#superProjects?.stop(); this.#superProjects = null; this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
   }
   stopFiles(): void {
@@ -892,6 +893,8 @@ export class MeshProjects {
     // WHY the gathering of packs is waited for before the project is let go (review): it rewrites the history's own store, and what follows may delete the hidden folder
     await held?.project.storeIdle();
     if (sp) { this.#files?.unregister(sp); await this.mesh.link?.unfollow(sp.id); }
+    // WHY last (nothing new is queued now), and bounded: a hung drive must not hold a person's Stop for ever
+    if (held) await this.within(held.project.idle(), 60_000, undefined);
     this.lookAtProjects();
   }
   /** Start the folder watcher of a shared folder (once). */
