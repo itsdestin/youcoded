@@ -22,6 +22,40 @@ on:
         type: boolean
         required: false
         default: false
+      mesh_test:
+        description: >-
+          Build the side-by-side Mesh test copy instead of installers: its own name and data, unpacked
+          from a zip, unsigned. It leaves an installed YouCoded alone.
+        type: boolean
+        required: false
+        default: false
+      mesh_os:
+        description: Mesh test copy only. windows, macos, both, or linux (tests only).
+        type: string
+        required: false
+        default: both
+      mesh_tests:
+        description: >-
+          Mesh test copy only. Arguments for `vitest run` (folders, --exclude ...). "none" runs no tests;
+          "all" runs everything.
+        type: string
+        required: false
+        default: none
+      mesh_shards:
+        description: Mesh test copy only. How many machines per system share the test files.
+        type: string
+        required: false
+        default: '4'
+      mesh_minutes:
+        description: Mesh test copy only. Time limit for the tests on one machine.
+        type: string
+        required: false
+        default: '40'
+      mesh_build:
+        description: Mesh test copy only. Build the download.
+        type: boolean
+        required: false
+        default: false
 
 # Read-only unless a job asks for more.
 permissions:
@@ -43,7 +77,158 @@ jobs:
         with:
           base: ${{ inputs.base }}
 
+  mesh-plan:
+    if: inputs.mesh_test && github.ref != 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.plan.outputs.os }}
+      shard: ${{ steps.plan.outputs.shard }}
+    steps:
+      - id: plan
+        env:
+          WHICH: ${{ inputs.mesh_os }}
+          SHARDS: ${{ inputs.mesh_shards }}
+        run: |
+          node -e 'const w=process.env.WHICH,n=Number(process.env.SHARDS)||1;const os=w==="linux"?["ubuntu-latest"]:[w!=="macos"&&"windows-latest",w!=="windows"&&"macos-latest"].filter(Boolean);console.log("os="+JSON.stringify(os));console.log("shard="+JSON.stringify(Array.from({length:n},(_,i)=>i+1)))' >> "$GITHUB_OUTPUT"
+
+  mesh-tests:
+    needs: [mesh-plan, version]
+    if: inputs.mesh_tests != 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.mesh-plan.outputs.os) }}
+        shard: ${{ fromJSON(needs.mesh-plan.outputs.shard) }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      # WHY: without the server beside it, the app-against-real-server test skips itself without failing.
+      - name: Fetch the Mesh server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: itsdestin/wecoded-marketplace
+          ref: session/64-mesh-sync-build
+          path: mesh-server
+          persist-credentials: false
+      - name: Install the Mesh server
+        working-directory: mesh-server/worker
+        run: npm ci
+      - name: Fetch the Office add-on
+        run: node scripts/fetch-office.mjs --required
+      # WHY: the super-host tests date "it came up" up to 600 s back on the machine's own uptime, and a fresh
+      # machine has only been on a few minutes.
+      - name: Let a fresh Linux machine get old enough
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          up=$(cut -d. -f1 /proc/uptime); echo "uptime at start: ${up}s"
+          if [ "$up" -lt 700 ]; then sleep $((700 - up)); fi
+      - name: Run tests
+        timeout-minutes: ${{ fromJSON(inputs.mesh_minutes) }}
+        shell: bash
+        env:
+          TEST_ARGS: ${{ inputs.mesh_tests }}
+          MESH_SIM_SEED: "114"
+          MESH_WORKER_DIR: ${{ github.workspace }}/mesh-server/worker
+          SHARD: ${{ matrix.shard }}/${{ inputs.mesh_shards }}
+          YC_OFFICE_ADDON_REQUIRED: "1"
+        run: |
+          set -f
+          [ "$TEST_ARGS" = all ] && TEST_ARGS=
+          npx vitest run $TEST_ARGS --shard="$SHARD" --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs
+      - name: Failures and totals
+        if: always()
+        run: node scripts/mesh-ci-summary.mjs
+
+  mesh-build:
+    needs: [mesh-plan, version]
+    if: inputs.mesh_build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.mesh-plan.outputs.os) }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Stamp beta version
+        shell: bash
+        env:
+          BETA_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          node -e "var fs=require('fs'),v=process.argv[1];for(const f of ['package.json','package-lock.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;if(j.packages)j.packages[''].version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')}" "$BETA_VERSION"
+      - name: Install dependencies
+        run: npm ci
+      - name: Add darwin-x64 binaries for the x64 dmg
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ver() { node -p "JSON.parse(require('fs').readFileSync('node_modules/$1/package.json','utf8')).version"; }
+          RG=$(ver @vscode/ripgrep)
+          CANVAS=$(ver @napi-rs/canvas)
+          npm i --no-save --force "@vscode/ripgrep-darwin-x64@$RG" "@napi-rs/canvas-darwin-x64@$CANVAS"
+      - name: Fetch the Office add-on
+        run: node scripts/fetch-office.mjs --required
+      - name: Build
+        # WHY the targets on the command line: `extends` adds this config's targets to the installers' instead of
+        # replacing them. WHY DEBUG: only then is builder-effective-config.yaml written, which the check reads.
+        env:
+          YOUCODED_BUILD_CHANNEL: BETA
+          DEBUG: electron-builder
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then TARGETS="--mac zip --x64 --arm64"; else TARGETS="--win zip --x64"; fi
+          npm run build -- --config electron-builder.mesh-test.yml --publish never $TARGETS
+      - name: Check the test copy is the test copy
+        run: node scripts/check-test-copy.mjs release
+      - name: Verify the macOS bundle is signed
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/verify-mac-signature.sh
+      - name: Run the packaged Office converter
+        if: runner.os == 'macOS'
+        run: node scripts/office-packaged-smoke.mjs release
+      # WHY: without an address the test copy opens a file chooser nobody here can answer. A made-up one beside
+      # the program, after the zip is built, starts it exactly as the handed-out folder starts.
+      - name: Give the launch check an address
+        shell: bash
+        run: for d in release/win-unpacked release/mac release/mac-arm64; do if [ -d "$d" ]; then echo ws://100.64.0.1:9 > "$d/mesh-relay.txt"; fi; done
+      - name: Smoke test
+        run: node scripts/smoke-test.js
+      - name: What the app logged, when the launch check fails
+        if: failure()
+        shell: bash
+        run: find "$HOME" -maxdepth 6 -name desktop.log -ipath '*mesh*' -exec sh -c 'echo "== $1"; tail -80 "$1"' _ {} \;
+      - name: Check it finds the tools the normal app installed (throwaway runner only)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-test-copy-tools.ps1
+      - name: Upload the Mesh test copy
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: youcoded-mesh-test-${{ runner.os }}
+          path: desktop/release/*.zip
+          retention-days: 7
+
   build:
+    if: ${{ !inputs.mesh_test }}
     needs: version
     strategy:
       fail-fast: false
@@ -87,6 +272,14 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+
+      # Master builds sign like a release; the test copy is unsigned and built from a branch only.
+      - name: Refuse a Mesh test copy from master
+        if: inputs.mesh_test && github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          echo "::error::Build the Mesh test copy from its own branch."
+          exit 1
 
       # Stamp the version, or a test build reports itself as the last release in About, analytics and bug reports.
       - name: Stamp beta version
@@ -137,6 +330,8 @@ jobs:
       # Opt-out for Windows: one red test otherwise means no Windows installer at all.
       - name: Run tests
         if: ${{ !(inputs.skip_windows_tests && matrix.name == 'windows') }}
+        # A Mesh test copy is tried by hand either way: red tests are read from the log and do not stop its build.
+        continue-on-error: ${{ inputs.mesh_test == true }}
         # Makes a missing Office bundle fail rather than skip.
         env:
           YC_OFFICE_ADDON_REQUIRED: "1"
@@ -209,9 +404,13 @@ jobs:
         # Shows "(BETA)" in Settings → About.
         env:
           YOUCODED_BUILD_CHANNEL: BETA
+          MESH_TEST: ${{ inputs.mesh_test }}
         shell: bash
         run: |
-          if [ "$SIGN_WINDOWS" = "true" ]; then
+          if [ "$MESH_TEST" = "true" ]; then
+            npm run build -- --config electron-builder.mesh-test.yml --publish never
+            node scripts/check-test-copy.mjs release
+          elif [ "$SIGN_WINDOWS" = "true" ]; then
             # The second config is electron-builder.win-sign.yml.
             npm run build -- --config electron-builder.win-sign.yml
           else
@@ -258,7 +457,16 @@ jobs:
             node scripts/smoke-test.js
           fi
 
+      - name: Upload the Mesh test copy
+        if: inputs.mesh_test
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: youcoded-mesh-test-${{ matrix.name }}
+          path: desktop/release/*.zip
+          retention-days: 7
+
       - name: Upload artifact
+        if: ${{ !inputs.mesh_test }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: youcoded-desktop-${{ matrix.name }}
@@ -269,7 +477,7 @@ jobs:
   # UPDATE_SIGNING_KEY shows on a beta, not at release. Master only.
   sign:
     needs: [build, version]
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && !inputs.mesh_test
     runs-on: ubuntu-latest
 
     steps:
