@@ -59,7 +59,7 @@ export function meshChatsPast(variant: string): PastSession[] {
     row('wb-mc-2', 'sync health primary system', 'notes', 2 * H, { contents: left >= 30_100_000 ? 'here' : 'arriving', bytesHere: left, bytesTotal: 30_100_000 }, { size: 30_100_000 }),
     row('wb-mc-3', 'ask-about-this reference UX', 'themes', 4 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false }, { tags: ['tag_idea', 'tag_work'] }),
     row('wb-mc-4', 'weekly budget review', 'finances', 6 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false }, { size: 9 * MBS }),
-    row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }),
+    row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }, { missingProject: true }),
   ];
   const patch = (id: string, o: Partial<MeshChatFact>) => rows.map((r) => (r.sessionId === id && r.mesh ? { ...r, mesh: { ...r.mesh, ...o } } : r));
   if (variant === 'chats-trouble') return patch('wb-mc-0', { syncStopped: true }).map((r) => (r.sessionId === 'wb-mc-1' && r.mesh ? { ...r, mesh: { ...r.mesh, unreadable: ['older'] } } : r));
