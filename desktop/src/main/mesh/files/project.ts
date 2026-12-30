@@ -324,15 +324,15 @@ export class MeshProject {
     this.histDir = path.join(this.root, '.youcoded', 'sync.git');
     this.meshDir = path.join(this.root, '.youcoded', 'mesh-files');
     this.agreed = new AgreedRecords(path.join(this.meshDir, 'agreed'));
-    this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root, workTree: this.root });
+    this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root, workTree: this.root, stopSignal: (args) => (args.includes('bundle') && args.includes('create') ? this.halt.signal : this.saving) });
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { maxBytes: o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
     this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'), o.selfId, o.devOf, o.counterDir && path.join(o.counterDir, o.projectId.replace(/[^\w.-]/g, '_')));
-    this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
+    this.large = new LargeStage({ stopSignal: () => this.saving, seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
       madeByProgram: (rels) => generatedAmong(this.root, rels, async (dir) => (await this.sgit.run(['ls-files', '-z', '--', dir])).out !== ''),
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
-    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: () => [...oldGitFlush(), ...longPaths(), ...NO_BACKGROUND_TIDY], travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+    this.inner = o.gitTransport ?? new GitTransport({ stopSignal: () => this.saving, keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: () => [...oldGitFlush(), ...longPaths(), ...NO_BACKGROUND_TIDY], travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), alsoStage: () => commentsToSave(this.root), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
       extraIgnores: this.ignores = ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
@@ -2654,7 +2654,7 @@ export class MeshProject {
   offer(signal?: AbortSignal): Promise<ProjectOffer> {
     return this.serial(() => this.sgit.readingListsOnce(async () => {
       await this.loadState();
-      const snap = await this.snapshot();
+      const snap = await this.endableSnapshot();
       const head = await this.head();
       if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [] };
       const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
@@ -2677,7 +2677,7 @@ export class MeshProject {
   cutWholeBundle(file: string, signal?: AbortSignal, offered?: string): Promise<{ tip: string; count: number }> {
     return this.serial(async () => {
       await this.loadState();
-      if (!offered || (await this.head()) !== offered) await this.snapshot();
+      if (!offered || (await this.head()) !== offered) await this.endableSnapshot();
       const head = await this.head(); if (!head) throw new Error('this project has no history to copy yet');
       await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
       const count = await this.hist.count(head);
@@ -2737,7 +2737,7 @@ export class MeshProject {
       await this.lookForSlip();
       await this.leftoverBundles();
       await this.askForMissing();
-      const snap = await this.snapshot();
+      const snap = await this.endableSnapshot();
       if (snap.braked) this.noteAttention('large-deletion'); else this.clearAttention('large-deletion');
       // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
       // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
@@ -2755,6 +2755,8 @@ export class MeshProject {
       const sendFailures = await plan.finish();
       return { unstored: this.keeping.unstored, committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     }, async (e: unknown) => {
+      // ended by a Stop: not a failure. What git was holding when it was ended is cleared; the save is made again once sync is on again
+      if (this.halt.signal.aborted) return this.serial(async () => { this.inner.reapStaleLocks(this.o.space, 0); return { braked: undefined, oversize: [], updated: false, copies: [], sent: 0, sendFailures: 0 } as unknown as PumpResult; });
       // WHY here (and not at each caller): the watcher, an arriving message and a test all drive rounds through pump. repairIfDamaged answers true at most once per run, so this cannot loop.
       if (await this.repairIfDamaged(e)) return this.pump();
       throw e;
@@ -2809,13 +2811,24 @@ export class MeshProject {
   private repairing: Promise<boolean> | null = null;
   /** This object was let go of (sync stopped or restarted): a round it still has running changes nothing about the history. */
   retired = false;
+  // A Stop ends the SAVE under way (and the cutting of what is to be sent) instead of sitting it out. WHY only these: they write only this app's hidden history, which an
+  // interrupted git leaves whole; an update being written into the person's own files is never cut, only waited for.
+  private halt = new AbortController();
+  private saving: AbortSignal | undefined;
+  endSave(): void { this.halt.abort(); }
+  /** A stop that failed: the project saves again. */
+  resumeSaving(): void { this.halt = new AbortController(); }
+  private async endableSnapshot(): ReturnType<MeshProject['snapshot']> {
+    this.saving = this.halt.signal;
+    try { const snap = await this.snapshot(); this.halt.signal.throwIfAborted(); return snap; } finally { this.saving = undefined; }
+  }
   /** A round or a start failed. If the history itself is damaged, repair it and answer true (try again). The person's files are never touched: everything repaired is inside `.youcoded`. */
   private repairIfDamaged(cause: unknown): Promise<boolean> {
     // WHY shared: a watcher round and a message's round can fail together; the second waits for the one repair
     if (this.repairing) return this.repairing;
     const code = (cause as { syncErrorCode?: string } | null)?.syncErrorCode;
     // WHY excluded: a folder that is gone is not damage, a phone without git cannot look, and a history holding settings this app did not write is refused on purpose (never "repaired" into use)
-    if (this.retired || this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
+    if (this.retired || this.halt.signal.aborted || this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
     this.repairing = (async () => {
       try {
         if (!(await this.damaged(cause))) return false;
