@@ -8,7 +8,7 @@ import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
 import { setActiveMeshUi } from '../src/main/mesh/active';
 import { SyncProblemNotice, SetUpQuestion } from '../src/renderer/components/mesh/SyncProblems';
 import { SHOW_PROJECT_EVENT, takeRequestedProject, takeSyncBoxRequest } from '../src/renderer/state/show-project';
-import { problemLine, problemWords, sameProjectWords } from '../src/renderer/components/mesh/mesh-words';
+import { problemLine, unknownReason, problemWords, sameProjectWords } from '../src/renderer/components/mesh/mesh-words';
 import { resetSyncProblems, refreshSyncProblems, RETRY_AFTER_MS } from '../src/renderer/state/sync-problems';
 import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
 
@@ -43,10 +43,11 @@ describe('the channels', () => {
 describe('the words', () => {
   it('one plain sentence per reason; an unknown code gets the general line and no invented cause; no banned words', () => {
     for (const r of ['file-kept-changing', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'file-kept-changing', 'history-rebuilt', 'trash-failed', 'repair-postponed']) {
-      expect(problemLine(r)).not.toBe(problemWords.general);
+      expect(unknownReason({ reason: r })).toBe(false);
       expect(problemLine(r)).not.toMatch(/folder|host|mesh|relay/i);
     }
     expect(problemLine('something-new')).toBe(problemWords.general);
+    expect(unknownReason({ reason: 'something-new' })).toBe(true);
     expect(problemLine('windows-name', undefined, { path: 'What? notes.md', to: 'What notes.md' })).toBe(problemWords.windowsName('What? notes.md', 'What notes.md'));
   });
 });
