@@ -96,4 +96,20 @@ describe.skipIf(!APART)('two folders that differ only in capitals, on a real dis
     expect(lower('B')).toEqual(all);
     expect(lower('A')).toEqual(all);
   }, 600_000);
+
+  it('two devices that each take them for one, each making one of the folders: both say it', async () => {
+    const w = await two(); const base = (w as unknown as { base: string }).base;
+    if (process.env.CF) { const c = path.join(base, 'C', 'work'); fs.mkdirSync(path.dirname(c), { recursive: true }); fs.symlinkSync(fs.mkdtempSync(path.join(process.env.CF, 'c-')), c); }
+    // (A is left out: two folding devices, B and C)
+    w.devs.get('A')!.transport.stop(); w.devs.delete('A');
+    (w.names as string[]).push('C'); await w.device('C', { foldsNames: process.env.CF ? true : undefined });
+    w.write('B', 'start.txt', 's\n'); await w.quiesce({ cap: 80 });
+    w.offline.add('C'); w.write('B', 'Docs/x.md', 'from B\n'); w.write('C', 'docs/x.md', 'from C\n'); await w.quiesce({ cap: 80 });
+    w.offline.delete('C'); await w.quiesce({ cap: 80 });
+    expect([w.read('B', 'Docs/x.md'), w.read('C', 'docs/x.md')]).toEqual(['from B\n', 'from C\n']);
+    for (const d of ['B', 'C']) {
+      const other = [...said(w, d, 'capitals-folders'), ...said(w, d, 'capitals-name')];
+      expect(other.length, `${d} says it`).toBeGreaterThan(0);
+    }
+  }, 600_000);
 });
