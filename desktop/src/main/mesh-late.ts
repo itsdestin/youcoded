@@ -17,8 +17,10 @@ export async function startMeshIfWanted(input: Parameters<typeof import('./mesh/
 /** The automations engine's view of the Mesh. A computer that needs none answers as one with no Mesh, without loading it. */
 export function lateAutomationMesh(): AutomationMesh {
   let loaded: Promise<AutomationMesh | null> | null = null;
-  const port = (): Promise<AutomationMesh | null> => (loaded ??= needed.then(async (yes) => (yes ? (await import('./mesh/boot-hook')).automationMesh() : null)));
+  let mesh: AutomationMesh | null = null;
+  const port = (): Promise<AutomationMesh | null> => (loaded ??= needed.then(async (yes) => (mesh = yes ? (await import('./mesh/boot-hook')).automationMesh() : null)));
   return {
+    now: () => mesh?.now() ?? Date.now(),
     peers: async () => (await port())?.peers() ?? null,
     records: async (quick) => (await port())?.records(quick) ?? { caughtUp: false, list: [] },
     write: async (id, fields) => (await port())?.write(id, fields) ?? false,

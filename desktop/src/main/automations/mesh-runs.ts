@@ -28,11 +28,12 @@ export interface MeshPeers {
   /** Which connection to the relay this is; null when there is none. A new number after every drop. */
   link: number | null;
   /** The server's time, when it has said. */
-  serverNow?: number;
 }
 
 /** What this needs from the Mesh (implemented in main/mesh). */
 export interface AutomationMesh {
+  /** The server's time where it has said, else this device's clock. */
+  now(): number;
   /** Null: the Mesh is off, or there is no other device. */
   peers(): Promise<MeshPeers | null>;
   /** The automations' synced records. `caughtUp` false: they could not be read to the end.
@@ -43,8 +44,8 @@ export interface AutomationMesh {
   /** Null: no answer. */
   ask(device: string, body: string): Promise<MeshAnswer | null>;
   answerWith(fn: (from: string, body: string) => Promise<MeshAnswer>): void;
-  /** Once after this device left its set or was removed ('left'), or had the Mesh switched off while in one ('off'). */
-  leftSet(): Promise<'left' | 'off' | false>;
+  /** True once, after this device left its set, was removed, or had the Mesh switched off while in one. */
+  leftSet(): Promise<boolean>;
   /** Empty this device's own newest-only values of a deleted automation. */
   forget(id: string): Promise<void>;
 }
@@ -70,7 +71,6 @@ export interface MeshRunsDeps {
   changed(id: string): Promise<void>;
   /** Ids changed here and not yet in the shared record; kept on disk. */
   unsent: { list(): Promise<string[]>; add(id: string): Promise<void>; remove(id: string): Promise<void> };
-  now(): number;
   zone?: string;
 }
 
@@ -82,19 +82,11 @@ export interface Elsewhere { going: { id: string; name: string }[]; waiting?: { 
 /** A conversation is sent in pieces of this many characters, each well inside one message. */
 const PIECE = 200_000;
 const MAX_PIECES = 100;
-/** A device whose clock is further off than this is not agreed with. */
-const CLOCK_SLACK_MS = 5 * 60_000;
 /** Far enough back for a weekly schedule's last time. */
 const LOOK_BACK_MS = 8 * 24 * 3600_000;
 // DRAFT words, not yet approved (also automation-words.ts).
 const UNREACHED = 'Not run: couldn’t reach your other devices';
-const PAUSED = 'Turned off here because your other devices still run it.';
-// WHY other words: with the Mesh off this device cannot know whether any other one still runs them
-const PAUSED_OFF = 'Turned off here when syncing was switched off, so it can’t run twice. Switch it on to run it here.';
-const OWN_CLOCK = 'Not run: this device’s clock is wrong';
-const MY_CLOCK = 'my clock is wrong';
 const NOT_STARTED = 'Not run: syncing with your other devices couldn’t start';
-const CLOCKS = 'the clocks disagree';
 
 interface Shared { job: StoredAutomation; zone: string; since: number }
 type Fields = Record<string, string | boolean>;
@@ -106,7 +98,6 @@ function shared(f: Fields): Shared | null {
     const job = checkJob(v?.job);
     if (!job || !Number.isFinite(v.since) || typeof v.zone !== 'string') return null;
     if (canReadOtherZones()) new Intl.DateTimeFormat('en', { timeZone: v.zone }); // throws for a zone that cannot be worked with
-    delete job.offHere; // this device's own note, never another's
     return { job, zone: v.zone, since: v.since };
   } catch { return null; /* benign: not an automation this build can read */ }
 }
@@ -117,8 +108,6 @@ const foldersMayBeUsed = (job: StoredAutomation, have?: StoredAutomation): boole
 async function alone(what: string, work: () => Promise<unknown>): Promise<void> {
   try { await work(); } catch (cause) { reportFailure({ what, cause, where: 'Automations' }); }
 }
-/** By the server's time: a device that is off has no say in what runs. */
-const wrongClock = (set: MeshPeers, now: number): boolean => set.serverNow !== undefined && Math.abs(now - set.serverNow) > CLOCK_SLACK_MS;
 /** The devices that said they cannot run the run due at `slot`. */
 function passed(f: Fields, slot: number): string[] {
   const [at, ids] = String(f.cannot ?? '').split('|');
@@ -156,6 +145,9 @@ export class MeshRuns {
     return this.d.zone ?? (canReadOtherZones() ? Intl.DateTimeFormat().resolvedOptions().timeZone : process.env.TZ ?? '');
   }
 
+  /** The Mesh's time, so a device whose own clock is wrong still works out the same moments as the others. */
+  private now(): number { return this.d.mesh.now(); }
+
   // ---- the shared list ---------------------------------------------------------------------------------------
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -182,9 +174,11 @@ export class MeshRuns {
       if (!job) { if (f.def !== undefined) await this.d.mesh.write(id, { deleted: true }); }
       else {
         const old = shared(f);
+        // A changed time counts on the clock of the device it was changed on; any other change leaves the zone alone.
+        const retimed = !old || JSON.stringify(old.job.start) !== JSON.stringify(job.start);
         // A changed time or a switch back on starts counting from now: nothing before this is owed.
-        const fresh = !old || JSON.stringify(old.job.start) !== JSON.stringify(job.start) || (job.enabled && f.on === false);
-        const next: Shared = { job: { ...job, offHere: undefined, enabled: true }, zone: old?.zone ?? this.zone, since: fresh ? this.d.now() : old.since };
+        const fresh = retimed || (job.enabled && f.on === false);
+        const next: Shared = { job: { ...job, enabled: true }, zone: retimed ? this.zone : old.zone, since: fresh ? this.now() : old.since };
         await this.d.mesh.write(id, { def: JSON.stringify(next), on: job.enabled });
       }
       await this.d.unsent.remove(id);
@@ -214,7 +208,7 @@ export class MeshRuns {
       // What was made here before the device joined the others.
       for (const job of await this.d.store.list()) {
         if (records.some((r) => r.id === job.id)) continue;
-        await this.d.mesh.write(job.id, { def: JSON.stringify({ job: { ...job, offHere: undefined, enabled: true }, zone: this.zone, since: this.d.now() } satisfies Shared), on: job.enabled });
+        await this.d.mesh.write(job.id, { def: JSON.stringify({ job: { ...job, enabled: true }, zone: this.zone, since: this.now() } satisfies Shared), on: job.enabled });
       }
     });
   }
@@ -225,8 +219,7 @@ export class MeshRuns {
   async tick(): Promise<boolean> {
     if (!(await this.d.mesh.peers())) {
       // WHY paused: the devices still in the set go on running these; a copy left on here would run them a second time
-      const left = await this.d.mesh.leftSet();
-      if (left) await this.pause(left === 'off' ? PAUSED_OFF : PAUSED);
+      if (await this.d.mesh.leftSet()) await this.pause();
       return false;
     }
     await this.sync();
@@ -239,10 +232,10 @@ export class MeshRuns {
     return true;
   }
 
-  private async pause(why: string): Promise<void> {
+  private async pause(): Promise<void> {
     for (const job of await this.d.store.list()) {
       if (!job.enabled) continue;
-      await this.d.store.save({ ...job, enabled: false, offHere: why });
+      await this.d.store.save({ ...job, enabled: false });
       await this.d.changed(job.id);
     }
   }
@@ -266,7 +259,7 @@ export class MeshRuns {
     }
     const counts = await this.d.counts(id);
     // the higher of the record and this device's own file, which may have been restored from an older one
-    const used = counts.runsToday || counts.dollars || counts.tokens ? mergeUsed(this.used(id, f), { [set.self]: ownUse(counts, this.d.now()) }) : this.used(id, f);
+    const used = counts.runsToday || counts.dollars || counts.tokens ? mergeUsed(this.used(id, f), { [set.self]: ownUse(counts, this.now()) }) : this.used(id, f);
     const spent = Object.keys(used).length ? writeUsed(used) : '';
     if (spent && spent !== f.used) await this.d.mesh.write(id, { used: spent });
     // WHY only the others' lines: this device's own changes already reach its screens, and telling them again from here loops
@@ -275,7 +268,7 @@ export class MeshRuns {
   }
 
   private used(id: string, f: Fields): Used {
-    const now = this.d.now();
+    const now = this.now();
     const all = mergeUsed(readUsed(writeUsed(this.heard.get(id) ?? {}), now), readUsed(f.used, now));
     this.heard.set(id, all);
     return all;
@@ -290,8 +283,8 @@ export class MeshRuns {
     const self = read.self ?? (await this.d.mesh.peers())?.self;
     const f = read.list.find((r) => r.id === id)?.fields;
     if (!self || !f) return own;
-    const used = mergeUsed(this.used(id, f), { [self]: ownUse(own, this.d.now()) });
-    return totalUse(used, readHistory(f.runs), self, this.d.now());
+    const used = mergeUsed(this.used(id, f), { [self]: ownUse(own, this.now()) });
+    return totalUse(used, readHistory(f.runs), self, this.now());
   }
 
   /** The conversation of a run another device did, asked for now and kept nowhere here; null when no other device did it. */
@@ -318,7 +311,7 @@ export class MeshRuns {
     if (!set?.devices.length) return out;
     const lines = readHistory((await this.fields(id, true)).runs);
     const newest = lines.find((l) => l.by !== set.self);
-    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.d.now(), readResults(await this.fields(id, true)))[0];
+    if (newest && newest.at > ((await this.d.runs(id))[0]?.startedAt ?? 0)) out.last = historyRows(set, [newest], [], this.now(), readResults(await this.fields(id, true)))[0];
     for (const l of lines) {
       if (l.by === set.self || !set.online.includes(l.by) || (l.outcome !== 'running' && l.outcome !== 'waiting' && !l.ask)) continue;
       const device = { id: l.by, name: set.devices.find((d) => d.id === l.by)?.name ?? 'another device' };
@@ -339,15 +332,15 @@ export class MeshRuns {
     if (!set) return local;
     if (!set.devices.length) {
       if (!(await this.d.store.get(id))?.enabled) return local;
-      return [{ id: 'not-started', when: wordWhen(this.d.now(), this.d.now()), outcome: 'missed', summary: NOT_STARTED, tokens: 0, seconds: 0 }, ...local];
+      return [{ id: 'not-started', when: wordWhen(this.now(), this.now()), outcome: 'missed', summary: NOT_STARTED, tokens: 0, seconds: 0 }, ...local];
     }
     const at = new Map((await this.d.runs(id)).map((r) => [r.id, r.startedAt]));
     const f = await this.fields(id, true);
-    const rows = historyRows(set, readHistory(f.runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.d.now(), readResults(f));
+    const rows = historyRows(set, readHistory(f.runs), local.map((run) => ({ at: at.get(run.id) ?? 0, run })), this.now(), readResults(f));
     const stuck = this.blocked.get(id);
     if (!stuck) return rows;
     const why: Pick<AutomationRun, 'summary' | 'where'> = stuck.why === UNREACHED ? { summary: '', where: 'unreached' } : { summary: stuck.why };
-    return [{ id: `blocked-${stuck.slot}`, when: wordWhen(stuck.slot, this.d.now()), outcome: 'missed', tokens: 0, seconds: 0, ...why }, ...rows];
+    return [{ id: `blocked-${stuck.slot}`, when: wordWhen(stuck.slot, this.now()), outcome: 'missed', tokens: 0, seconds: 0, ...why }, ...rows];
   }
 
   private async consider(job: StoredAutomation): Promise<void> {
@@ -358,11 +351,11 @@ export class MeshRuns {
     // a time worked out on the wrong clock could run it a second time: left to a device that can work it out
     if (!canReadOtherZones() && s.zone !== this.zone) return;
     // A "count from" further ahead than now was written by a wrong clock; left standing it would stop the automation everywhere.
-    const since = s.since > this.d.now() + 24 * 3600_000 ? 0 : s.since;
-    const due = dueSince(job.start, Math.max(since, Number(f.claimed ?? 0), this.d.now() - LOOK_BACK_MS), this.d.now(), s.zone);
+    const since = s.since > this.now() + 24 * 3600_000 ? 0 : s.since;
+    const due = dueSince(job.start, Math.max(since, Number(f.claimed ?? 0), this.now() - LOOK_BACK_MS), this.now(), s.zone);
     // A time that could not be claimed and is now past is written down as missed, unless another device took it.
     const was = this.blocked.get(job.id);
-    if (was && (due.kind === 'none' || due.dueAt !== was.slot)) {
+    if (was && was.slot <= this.now() && (due.kind === 'none' || due.dueAt !== was.slot)) {
       this.blocked.delete(job.id);
       if (Number(f.claimed ?? 0) < was.slot) await this.d.noteMissed(job.id, was.slot, was.why);
     }
@@ -371,7 +364,7 @@ export class MeshRuns {
     const key = `${job.id}@${slot}`;
     if (this.mine.has(key) || this.theirs.has(key)) return;
     // "At another time": the first such time after the one that was missed.
-    if (due.kind === 'missed' && job.late === 'later' && job.lateAt && this.d.now() < nextDue({ kind: 'schedule', every: 'day', at: job.lateAt }, slot, s.zone)) return;
+    if (due.kind === 'missed' && job.late === 'later' && job.lateAt && this.now() < nextDue({ kind: 'schedule', every: 'day', at: job.lateAt }, slot, s.zone)) return;
 
     this.mine.add(key);
     let claimed = false;
@@ -382,8 +375,6 @@ export class MeshRuns {
       const not = passed(f, slot);
       const able = pickDevice(set, String(f.claimedBy ?? ''), not);
       if ((able ?? pickDevice(set, String(f.claimedBy ?? ''))) !== set.self) return;
-      // pass it on to a device whose clock is right
-      if (wrongClock(set, this.d.now())) { await mesh.write(job.id, { cannot: `${slot}|${[...not, set.self].join(',')}` }); this.blocked.set(job.id, { slot, why: OWN_CLOCK }); return; }
       let why: string | null = null;
       if (able) {
         why = await this.d.cannotRun(job);
@@ -397,15 +388,9 @@ export class MeshRuns {
       const latest = read.list.find((r) => r.id === job.id)?.fields;
       if (latest?.deleted === true || Number(latest?.claimed ?? 0) >= slot) return;
       const answers = await Promise.all(set.online.map((d) => mesh.ask(d, JSON.stringify({ t: 'run', id: job.id, slot }))));
-      if (answers.some((a) => a && !a.ok && a.reason !== CLOCKS && a.reason !== MY_CLOCK)) return;
+      if (answers.some((a) => a && !a.ok)) return;
       if (answers.some((a) => !a)) return stuck();
-      // One device with a wrong clock does not hold up the others; when it is as likely to be this one, nothing runs, and says why.
-      const yes = answers.filter((a) => a!.ok).length + 1;
-      const off = set.online.filter((_, i) => !answers[i]!.ok && answers[i]!.reason === CLOCKS);
-      // a device that says its own clock is wrong counts neither way
-      const silent = answers.filter((a) => a!.reason === MY_CLOCK).length;
-      if (off.length >= yes) return stuck(`Not run: the clocks on ${[set.self, ...off].map((d) => set.devices.find((x) => x.id === d)?.name ?? 'another device').join(' and ')} disagree`);
-      if (!set.cloudCaching && yes * 2 <= set.devices.length - silent) return stuck();
+      if (!set.cloudCaching && (answers.length + 1) * 2 <= set.devices.length) return stuck();
       const stored = await mesh.write(job.id, { claimed: String(slot), claimedBy: set.self });
       if (set.cloudCaching && !(stored && (await mesh.peers())?.link === set.link)) return stuck();
       this.blocked.delete(job.id);
@@ -435,7 +420,7 @@ export class MeshRuns {
     const to = pickDevice(set, String(f.claimedBy ?? ''), here ? [set.self] : []) ?? set.self;
     if (to === set.self) return this.d.start(id, reason, extra);
     const name = set.devices.find((d) => d.id === to)?.name ?? 'the other device';
-    const answer = await this.d.mesh.ask(to, JSON.stringify({ t: 'press', id, reason, n: `${set.self}-${this.d.now()}-${this.pressSeq++}` }));
+    const answer = await this.d.mesh.ask(to, JSON.stringify({ t: 'press', id, reason, n: `${set.self}-${this.now()}-${this.pressSeq++}` }));
     if (answer?.ok) return { started: true, runId: '' };
     return { started: false, why: 'elsewhere', message: answer ? `${name}: ${answer.reason ?? 'It did not start.'}` : `No answer from ${name}. It may or may not have started.` };
   }
@@ -483,8 +468,6 @@ export class MeshRuns {
     }
     if (q.t !== 'run' || typeof q.slot !== 'number') return { ok: false, reason: 'unreadable' };
     const key = `${id}@${q.slot}`;
-    if (wrongClock(set, this.d.now())) return { ok: false, reason: MY_CLOCK };
-    if (q.slot > this.d.now() + CLOCK_SLACK_MS) return { ok: false, reason: CLOCKS };
     if (this.mine.has(key)) return { ok: false, reason: 'taken' };
     if ((this.theirs.get(key) ?? from) !== from) return { ok: false, reason: 'taken' };
     if (job?.overlap === 'skip-new' && this.d.running(id)) return { ok: false, reason: 'still running' };

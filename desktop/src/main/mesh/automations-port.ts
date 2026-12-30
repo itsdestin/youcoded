@@ -9,6 +9,7 @@ import { asMap, asText, type CborValue } from './crypto/cbor';
 import { toHex } from './crypto/bytes';
 import { encodeEntry } from './crypto/roster';
 import { AUTOMATION_PREFIX } from './control/settings';
+import type { AutomationMesh, MeshAnswer, MeshPeers } from '../automations/mesh-runs';
 import { KEPT, mergeUsed, readHistory, readUsed, writeUsed, type HistoryLine, type Used } from '../automations/mesh-history';
 import type { LinkFrame } from './link';
 import type { MeshService } from './service';
@@ -26,24 +27,7 @@ const AHEAD_MS = 5 * 60_000;
 /** There while this device is in a set with others, so that is known when the Mesh cannot start. */
 const inSetFile = (userData: string): string => path.join(userData, 'mesh', 'in-a-set');
 
-export interface MeshAnswer { ok: boolean; reason?: string; data?: string; parts?: number }
-export interface MeshPeers {
-  self: string; devices: { id: string; name: string; phone: boolean }[]; superHost: string | null; online: string[]; cloudCaching: boolean;
-  /** Which connection to the server this is; null when there is none. A new number after every drop. */
-  link: number | null;
-  /** The server's time, when it has said. */
-  serverNow?: number;
-}
-export interface AutomationMesh {
-  peers(): Promise<MeshPeers | null>;
-  records(quick?: boolean): Promise<{ caughtUp: boolean; self?: string; list: { id: string; fields: Record<string, string | boolean> }[] }>;
-  forget(id: string): Promise<void>;
-  write(id: string, fields: Record<string, string | boolean>): Promise<boolean>;
-  ask(device: string, body: string): Promise<MeshAnswer | null>;
-  answerWith(fn: Answerer): void;
-  /** Once after this device left its set or was removed ('left'), or had the Mesh switched off while in one ('off'). */
-  leftSet(): Promise<'left' | 'off' | false>;
-}
+export type { AutomationMesh, MeshAnswer, MeshPeers };
 /** Fields kept beside the record, newest only. */
 const NEWEST = /^(claimed|claimedBy|runs|used|result\d)$/;
 type Answerer = (from: string, body: string) => Promise<MeshAnswer>;
@@ -77,6 +61,9 @@ export class AutomationsPort implements AutomationMesh {
     });
   }
 
+  /** The server's time where it has said: a device whose own clock is wrong then agrees with the others. */
+  now(): number { return this.svc.deviceOwner.serverTime() ?? this.svc.now(); }
+
   async peers(): Promise<MeshPeers | null> {
     const svc = this.svc; const members = svc.roster.activeDevices(); const self = svc.status().deviceId;
     // ('erased': the server let the whole set go, so nothing is shared any more and each device keeps its own on)
@@ -90,9 +77,7 @@ export class AutomationsPort implements AutomationMesh {
     if (!svc.chatOwner.records) return NOT_RUNNING;
     const link = this.linkNumber();
     const online = link === null ? [] : await svc.devicesOnline();
-    const serverNow = svc.deviceOwner.serverTime();
     return {
-      ...(serverNow === null ? {} : { serverNow }),
       self, superHost: svc.superHostId(), online, cloudCaching: await svc.cloudCaching(),
       devices: members.map((d) => ({ id: toHex(d.deviceId), name: d.name, phone: d.platform === 'android' || d.platform === 'ios' })),
       link: this.linkNumber() === link ? link : null,
@@ -106,10 +91,10 @@ export class AutomationsPort implements AutomationMesh {
     const was = await fs.promises.readFile(inSetFile(this.svc.o.userData), 'utf8').catch(() => null /* benign: never in a set with others */);
     return was !== null && !(this.svc.isMember(this.svc.status().deviceId) && !this.svc.removedHere() && was === this.setName());
   }
-  async leftSet(): Promise<'left' | false> {
+  async leftSet(): Promise<boolean> {
     if (!(await this.wasLeft())) return false;
     await fs.promises.rm(inSetFile(this.svc.o.userData), { force: true });
-    return 'left';
+    return true;
   }
 
   async forget(id: string): Promise<void> {
@@ -129,7 +114,7 @@ export class AutomationsPort implements AutomationMesh {
   /** WHY `claimed` is the largest that is not ahead of this device's clock: one device with a clock far ahead would outrank every later claim, for good.
    *  Each device's claim only ever rises, so the largest of the newest ones is the largest ever made. */
   private newest(key: string): Record<string, string> {
-    const self = this.svc.status().deviceId; const now = this.svc.now();
+    const self = this.svc.status().deviceId; const now = this.now();
     const lines: HistoryLine[] = []; let used: Used = {}; const results: unknown[] = []; const out: Record<string, string> = {};
     let best = 0; let by = '';
     for (const v of this.svc.allNewest(key)) {
@@ -156,7 +141,7 @@ export class AutomationsPort implements AutomationMesh {
     // (a claim is sent again even when unchanged: true must mean the server holds it, and an earlier try may not have got there)
     // WHY only a sane higher claim holds back a new one: a claim made while this clock was wrong is read by nobody
     const held = Number(own?.split('|')[0] ?? 0);
-    if (name === 'claim' ? held > Number(value.split('|')[0]) && held <= this.svc.now() + AHEAD_MS : own === value) return this.svc.cloudCaching();
+    if (name === 'claim' ? held > Number(value.split('|')[0]) && held <= this.now() + AHEAD_MS : own === value) return this.svc.cloudCaching();
     return this.within(this.svc.putNewest(key, name, value), STORED_MS + 1000, false);
   }
 
@@ -166,7 +151,7 @@ export class AutomationsPort implements AutomationMesh {
       if (field === 'claimed') ok = await this.put(key, 'claim', `${value}|${String(fields.claimedBy ?? self)}`) && ok;
       else if (field === 'runs') ok = await this.put(key, 'runs', JSON.stringify(readHistory(value).filter((l) => l.by === self))) && ok;
       else if (field === 'used') {
-        const mine = readUsed(value, this.svc.now())[self];
+        const mine = readUsed(value, this.now())[self];
         // WHY, while connected, only once caught up: a restored older profile must hear its own higher figure before it
         // writes over it. Offline it is saved as it is: there is nothing to hear, and it has to travel later.
         const log = this.svc.chatOwner.records; const link = this.svc.link;
@@ -246,6 +231,7 @@ export function appAutomationMesh(running: () => MeshService | null, app: Promis
     return fs.promises.access(inSetFile(at.userData)).then(() => NOT_RUNNING, () => null /* benign: never in a set with others */);
   };
   return {
+    now: () => running()?.automations.now() ?? Date.now(),
     peers: async () => { const svc = running(); return svc ? svc.automations.peers() : without(); },
     records: async (quick) => (await running()?.automations.records(quick)) ?? { caughtUp: false, list: [] },
     forget: async (id) => { await running()?.automations.forget(id); },
@@ -257,7 +243,7 @@ export function appAutomationMesh(running: () => MeshService | null, app: Promis
       if (svc) return svc.automations.leftSet();
       if ((await meshSwitch(at)).on) return false;
       // switched off while in a set: the others go on running them
-      return fs.promises.rm(inSetFile(at.userData)).then(() => 'off' as const, () => false as const /* benign: never in a set with others */);
+      return fs.promises.rm(inSetFile(at.userData)).then(() => true, () => false /* benign: never in a set with others */);
     },
   };
 }

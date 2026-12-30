@@ -173,6 +173,8 @@ export class RelayClient extends EventEmitter {
   }
   /** How far the server's clock is ahead of this one; null until it has said. */
   serverAheadMs: number | null = null;
+  /** The wall clock less the steady one when that was said: a change means the clock was set since (or the device slept). */
+  #setAt = 0;
   private failAll(e: Error): void {
     for (const p of this.#pending.values()) { clearTimeout(p.timer); p.reject(e); }
     this.#pending.clear();
@@ -192,7 +194,7 @@ export class RelayClient extends EventEmitter {
     this.#ws = ws;
     this.#lastRx = Date.now();
     // the server's own time, from the answer that opens the connection (whole seconds)
-    ws.on('upgrade', (res) => { const at = Date.parse(res.headers.date ?? ''); if (!Number.isNaN(at)) this.serverAheadMs = at - Date.now(); });
+    ws.on('upgrade', (res) => { const at = Date.parse(res.headers.date ?? ''); if (!Number.isNaN(at)) { this.serverAheadMs = at - Date.now(); this.#setAt = Date.now() - performance.now(); } });
     ws.on('open', () => { this.setState('authenticating'); this.log('connected'); });
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (this.#ws !== ws) return;
@@ -210,7 +212,7 @@ export class RelayClient extends EventEmitter {
       const gap = Date.now() - ticked; ticked = Date.now();
       // WHY the clock: a timer that comes this late means the process was frozen (a phone, a lid shut with no wake event), and the socket with it
       if (gap > ms * 1.5) { this.log('woke-late-tick'); this.revive(true); return; }
-      if (Date.now() - this.#lastRx > ms * 3) { this.log('silent-socket'); ws.terminate(); return; }
+      if (Date.now() - this.#lastRx > ms * 3 || (this.serverAheadMs !== null && Math.abs(Date.now() - performance.now() - this.#setAt) > 60_000)) { this.log('silent-socket'); ws.terminate(); return; }
       try { ws.send('ping'); this.#o.onWrite?.(); } catch { /* benign: a ping on a socket that is closing; the reconnect logic handles the close */ }
     }, ms);
     this.#keepalive.unref?.();
