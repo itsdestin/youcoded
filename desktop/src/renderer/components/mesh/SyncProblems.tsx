@@ -26,7 +26,7 @@ export function projectProblems(all: readonly MeshSyncProblemProject[], folder: 
     missing: project.items.every((i) => i.reason === 'project-root-gone:missing'),
     // newer files sit on a device that is off: the project's own label says so, in place of "Synced"
     behind: project.items.filter((i) => i.reason === 'newer-files-elsewhere').map((i) => problemLine(i.reason, i.device ? deviceNames.get(i.device) : undefined))[0],
-    unknown: project.items.some((i) => problemLine(i.reason, undefined, i) === W.general),
+    unknown: project.items.some((i) => i.reason !== CAPITALS_RENAME && problemLine(i.reason, undefined, i) === W.general),
     renames: nameChanges(project),
   };
 }
@@ -36,6 +36,7 @@ function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<strin
   const seen = new Set<string>(); const out: Array<{ key: string; line: string; stopped: boolean }> = [];
   const unsavable = p.items.filter((i) => i.reason === 'windows-name').length;
   for (const it of p.items) {
+    if (it.reason === CAPITALS_RENAME) continue;   // said by its pair's line; this one only feeds "Rename all"
     if (it.reason === 'windows-name' && unsavable > 1) {
       if (!seen.has(it.reason)) { seen.add(it.reason); out.push({ key: it.reason, line: W.windowsNames(unsavable), stopped: false }); }
     } else if (it.reason === 'windows-name') out.push({ key: it.path ?? it.reason, line: problemLine(it.reason, undefined, it), stopped: false });
@@ -46,14 +47,18 @@ function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<strin
     }
     const line = problemLine(it.reason, it.device ? deviceNames.get(it.device) : undefined, it);
     if (!seen.has(line)) { seen.add(line); out.push({ key: line, line, stopped: it.reason === STOPPED }); }
+    const there = it.reason === 'capitals-name' && it.device ? deviceNames.get(it.device) : undefined;
+    if (there && !seen.has('rename-there')) { seen.add('rename-there'); out.push({ key: 'rename-there', line: W.renameThere(2, there), stopped: false }); }
   }
   return out;
 }
 
 const DIVERGED = 'diverged';
 
-/** The files Windows cannot save, each with the name suggested for it. */
-const nameChanges = (p: MeshSyncProblemProject): Array<{ path: string; to: string }> => p.items.flatMap((i) => (i.reason === 'windows-name' && i.path && i.to ? [{ path: i.path, to: i.to }] : []));
+const CAPITALS_RENAME = 'capitals-rename';
+
+/** The files to give another name, each with the name suggested for it. */
+const nameChanges = (p: MeshSyncProblemProject): Array<{ path: string; to: string }> => p.items.flatMap((i) => ((i.reason === 'windows-name' || i.reason === CAPITALS_RENAME) && i.path && i.to ? [{ path: i.path, to: i.to }] : []));
 
 /** Old and new names side by side; one press renames them all. */
 export function RenameNamesDialog({ project, onClose }: { project: MeshSyncProblemProject; onClose: () => void }) {
