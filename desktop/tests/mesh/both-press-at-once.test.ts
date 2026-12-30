@@ -28,12 +28,13 @@ const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId:
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 
 /** Three devices; the chat runs on A (the stand-in for the app and Claude Code: one per world, the chat runs on exactly one device). */
-async function world3(onEnd: (a: Dev) => void = () => undefined) {
-  W = serviceWorld(['A', 'B', 'C']);
+async function world3(onEnd: (a: Dev) => void = () => undefined, more: string[] = []) {
+  W = serviceWorld(['A', 'B', 'C', ...more]);
   const A = await W.boot('A'); const B = await W.boot('B'); const C = await W.boot('C');
   await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
-  await W.until(() => [A, B, C].every((d) => d.svc.status().rosterCount >= 4), 'all know all', 90_000);
-  const devs = [A, B, C]; const hex = (d: Dev): string => d.svc.status().deviceId;
+  const extra: Dev[] = []; for (const n of more) { extra.push(await W.boot(n)); await W.pair('A', n); }
+  await W.until(() => [A, B, C, ...extra].every((d) => d.svc.status().rosterCount >= 4 + more.length), 'all know all', 90_000);
+  const devs = [A, B, C, ...extra]; const hex = (d: Dev): string => d.svc.status().deviceId;
   for (const d of devs) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => devs.filter((x) => x !== d).map(hex);
   let runsOn: Dev = A;
   bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT ? 'app' : null), chatIdForSession: (s: string) => (s === 'app' ? CHAT : null), instanceOf: () => null,
@@ -48,7 +49,7 @@ async function world3(onEnd: (a: Dev) => void = () => undefined) {
   fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration(), prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()]));
   await A.svc.chatFeedPoke();
   await W.until(async () => (await rowOf(B))?.hostDeviceName === 'A' && (await rowOf(C))?.hostDeviceName === 'A', 'B and C list the chat as A\'s', 60_000);
-  return { A, B, C, uiOf: (d: Dev) => new MeshDevicesUi(d.svc), runsOn: () => runsOn };
+  return { A, B, C, extra, uiOf: (d: Dev) => new MeshDevicesUi(d.svc), runsOn: () => runsOn };
 }
 /** Run `calls` together and let the virtual clock move until all have answered (a refused step waits on it). */
 async function together<T>(calls: Array<() => Promise<T>>): Promise<T[]> {
@@ -125,6 +126,36 @@ describe('two presses at the same moment, through the real services', () => {
     expect(rc).toMatchObject({ ok: true });
     expect(ra).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'C' } });
     await settle([A, B, C], 'C');
+  }, 600_000);
+
+  // the computer that has the chat presses while it is already handing it over (seen on Windows: it was told "that device is busy with another chat")
+  it('"Move to B" on A pressed while A is handing the chat to C: A is told it moved to C, not that a device is busy', async () => {
+    const { A, B, C, uiOf } = await world3();
+    let asking = (): void => {}; const cAsked = new Promise<void>((done) => { asking = done; });
+    let release = (): void => {}; const held = new Promise<void>((done) => { release = done; });
+    const cHex = C.svc.status().deviceId;
+    const serve = ChatMover.prototype.serve;
+    // C's answer to "here are the chat's lines, can you run it?" is held: A's move to C is under way
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from: string, a) { if (a.role === 'ready' && !a.check && a.fin !== undefined) { asking(); await held; } return serve.call(this, from, a); });
+    const move = ChatMover.prototype.move;
+    let pressed = false;
+    vi.spyOn(ChatMover.prototype, 'move').mockImplementation(async function (this: ChatMover, target, chat, check, o) { if (target !== cHex) pressed = true; return move.call(this, target, chat, check, o); });
+    const second = uiOf(C).continueHere({ chatId: CHAT });
+    const first = W.until(() => pressed, "A's press reaches its move", 60_000).then(() => new Promise<void>((done) => { setImmediate(() => { release(); done(); }); }));
+    const [rc, ra] = await together<{ ok: boolean }>([() => second, async () => { await cAsked; return uiOf(A).moveChat({ press: 'press-on-a', to: B.svc.status().deviceId, chatId: CHAT }); }, () => first.then(() => ({ ok: true }))]);
+    expect(rc).toMatchObject({ ok: true });
+    expect(ra).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'C' } });
+    await settle([A, B, C], 'C');
+  }, 600_000);
+
+  it('three devices press "Continue here" at once: one gets the chat, the other two are told who has it', async () => {
+    const { A, B, C, extra, uiOf } = await world3(undefined, ['D']);
+    const all = [B, C, extra[0]]; const names = ['B', 'C', 'D'];
+    const answers = await together<{ ok: boolean }>(all.map((d) => () => uiOf(d).continueHere({ chatId: CHAT })));
+    expect(answers.filter((r) => r.ok), 'one winner').toHaveLength(1);
+    const winner = names[answers.findIndex((r) => r.ok)];
+    for (const r of answers.filter((x) => !x.ok)) expect(r).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: winner } });
+    await settle([A, ...all], winner);
   }, 600_000);
 
   // The window that asks "move it?" first asks whether it could. That question changes nothing, so nothing may wait for it or be refused because of it.
