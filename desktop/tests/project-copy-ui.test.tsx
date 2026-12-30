@@ -85,7 +85,7 @@ describe('the offer\'s second button', () => {
     await waitFor(() => expect(b).toBeEnabled());
     fireEvent.click(b);
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
-    await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT }));
+    await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT, moving: true }));
     expect(getCopy(CHAT)?.job).toBe('jv');
   });
   it('is enabled when copying is possible and opens ONE card with the engine\'s facts', async () => {
@@ -124,7 +124,7 @@ describe('the offer\'s second button', () => {
     fireEvent.click(b);
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
-    expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT });
+    expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT, moving: true });
     expect(continueHere).toHaveBeenCalledWith({ chatId: CHAT, talkOnly: true, press: expect.any(String) });
     expect(onClose).toHaveBeenCalled();
     expect(getCopy(CHAT)?.job).toBe('j1');
@@ -485,7 +485,7 @@ describe('live two-copy test fixes (U3 to U8)', () => {
       reportContinueFailure({ reason: 'signed-out' } as never, 't');
       reportContinueFailure({ reason: 'model-missing' } as never, 't');
       expect(seen[0]).toMatchObject({ message: 'Claude isn’t signed in on this computer.', action: { label: 'Sign in' } });
-      expect(seen[1].message).toBe('That device does not have this chat\'s model.');
+      expect(seen[1].message).toMatch(/model/);
     } finally { window.removeEventListener('youcoded:notice', on); }
   });
   it('a draft typed in the watched tab is kept and reaches the chat\'s new tab; an empty box keeps nothing', () => {

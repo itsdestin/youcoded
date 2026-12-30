@@ -418,7 +418,7 @@ describe('Add a device (code and QR together)', () => {
     current = state([DESKTOP]);
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
-    expect(await screen.findByText(/offline right now/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn’t get a code/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });

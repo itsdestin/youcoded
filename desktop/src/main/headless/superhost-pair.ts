@@ -9,12 +9,12 @@ import type { PairTarget } from './superhost-control';
 
 /** The joining engine's failure words as the sentences the Devices screen shows for them (mesh-words.ts failureWords; a test holds them equal). */
 export const WHY_NOT_PAIRED: Record<string, string> = {
-  closed: 'The other device closed that code. Make a new one there.',
-  rejected: 'The other device did not accept that code. Check it and try again.',
+  closed: 'That code closed. Get a new one on the other device.',
+  rejected: 'That code didn’t work. Check it and try again.',
   declined: 'The other device did not pair this device.',
   'declined-here': 'You cancelled. Nothing was paired.',
-  busy: 'The other device is busy with another pairing. Try again in a moment.',
-  'meeting-ended': 'The other device ended the pairing before it finished.',
+  busy: 'The other device is busy. Try again in a moment.',
+  'meeting-ended': 'Pairing didn’t finish. Try again.',
 };
 
 export interface PairIo {

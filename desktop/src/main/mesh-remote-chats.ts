@@ -80,11 +80,14 @@ export interface RemoteChatsDeps {
   repointSlowTries?: number; repointSlowWaitMs?: number;
   /** A line for the app log (no message text ever goes in it). */
   log?(line: string): void;
+  /** Bring this window forward, on this tab. */
+  focusTab?(windowId: number, sessionId: string): void;
 }
 
 export type ShowResult =
   | { ok: true; sessionId: string; windowId: number; info: SessionInfo }
-  | { ok: false; reason: string };
+  /** `sessionId`: on `id-clash`, the tab that already shows this chat. */
+  | { ok: false; reason: string; sessionId?: string };
 
 /** Most pushes kept since the last fill (for a window that opens later). More than this and the chat is refilled from the host instead of guessing. */
 const MAX_SINCE = 5000;
@@ -218,7 +221,7 @@ export class RemoteChats {
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
     // WHY first (one tab per chat): the watching client hands out the SAME proxy for a version it already watches. A second show of it ("Open chat" and the automatic open of a moved chat racing) would wait for a fill that never comes again, and must never announce a second tab.
     // The shared proxy is NOT closed: the first tab owns it.
-    for (const e of this.#by.values()) if (e.proxy === proxy) return { ok: false, reason: 'id-clash' };
+    for (const e of this.#by.values()) if (e.proxy === proxy) return { ok: false, reason: 'id-clash', sessionId: e.sessionId };
     const filled = await new Promise<{ reply: Extract<OpenReply, { ok: true }> } | { reason: string }>((resolve) => {
       let done = false;
       const finish = (v: { reply: Extract<OpenReply, { ok: true }> } | { reason: string }): void => { if (done) return; done = true; off(); resolve(v); };
@@ -230,14 +233,17 @@ export class RemoteChats {
       if (proxy.state !== 'connecting' && proxy.state !== 'live') finish({ reason: proxy.state });
     });
     // WHY looked at again after the wait: a second open of the same watch (the automatic one and the person's own) may have announced its tab meanwhile; the shared proxy is that tab's now and is not closed
-    if ([...this.#by.values()].some((e) => e.proxy === proxy)) return { ok: false, reason: 'id-clash' };
+    const first = [...this.#by.values()].find((e) => e.proxy === proxy);
+    if (first) return { ok: false, reason: 'id-clash', sessionId: first.sessionId };
     if ('reason' in filled) { proxy.close(); return { ok: false, reason: filled.reason }; }
     // WHY here: the fill can take many seconds, in which the person may close the old tab or take the chat back; a tab announced then would appear out of nowhere
     if (o.stillWanted && !o.stillWanted()) { proxy.close(); return { ok: false, reason: 'not-wanted' }; }
     const sessionId = filled.reply.hostSessionId;
     if (!sessionId) { proxy.close(); return { ok: false, reason: 'host-did-not-name-the-session' }; }
-    if (this.#d.isLocalSession(sessionId) || this.#by.has(sessionId)) { proxy.close(); return { ok: false, reason: 'id-clash' }; }
     const chatId = this.#d.chatOfVersion?.(proxy.version) ?? undefined;
+    const tab = this.#by.get(sessionId);
+    // named only when it is a tab of this same chat: any other use of the id is a real clash
+    if (this.#d.isLocalSession(sessionId) || tab) { proxy.close(); return { ok: false, reason: 'id-clash', ...(tab && chatId && this.#d.chatOfVersion?.(tab.version) === chatId ? { sessionId } : {}) }; }
     const info: SessionInfo = {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
@@ -648,6 +654,16 @@ if (r.state === 'sent') {
       this.#d.info?.('replacing the watch tab of a chat that now runs here');
       this.close(e.sessionId, focusSessionId);
     }
+  }
+  /**
+   * A person asked for a chat this tab already shows, from `windowId` (undefined = a phone). The asking window switches to it itself; a window that does not
+   * have the tab cannot, so the one that does is brought forward.
+   */
+  front(sessionId: string, windowId: number | undefined): void {
+    const e = this.#by.get(sessionId);
+    if (!e || windowId === undefined || e.windows.has(windowId)) return;
+    const other = [...e.windows].find((w) => w !== PHONE_VIEW);
+    if (other !== undefined) this.#d.focusTab?.(other, sessionId);
   }
   /** Watched chats a window should list as its own (session:list). */
   infosFor(windowId: number | undefined): SessionInfo[] {

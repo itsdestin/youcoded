@@ -97,8 +97,10 @@ export function meshHost(): MeshHostApp | null {
 
 /** The WATCHING side of the same seam: what the app does with a proxy (shows the chat in a window). Bound by the app; the mesh test-control route asks for it. No screen reaches it yet. */
 export interface MeshWatcherApp {
-  show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; stillWanted?: () => boolean }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
+  show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; stillWanted?: () => boolean }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string; sessionId?: string }>;
   close(sessionId: string): void;
+  /** See RemoteChats.front. */
+  front?(sessionId: string, windowId: number | undefined): void;
   /** This device now runs the chat itself: close this device's watch tabs of it (one chat, one tab). */
   closeWatchesOf?(chatId: string, focusSessionId?: string): void;
   /** That computer is no longer in the group: take away the cards its chats were showing here. */
