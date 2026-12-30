@@ -61,6 +61,20 @@ export function windowsCannotWrite(p: string): boolean {
   return p.split('/').some((c) => /[<>:"|?*\x00-\x1f]/.test(c) || /[. ]$/.test(c) || WINDOWS_DEVICE.test(c));
 }
 
+/** The folder spellings (as far as they differ) that hold a file meeting one under an earlier spelling. */
+function clashingFolders(paths: readonly string[]): Set<string> {
+  const first = new Map<string, string>(); const out = new Set<string>();
+  for (const p of paths) {
+    const key = p.split('/').map(foldComponent).join('/');
+    const prior = first.get(key);
+    if (prior === undefined) { first.set(key, p); continue; }
+    const mine = p.split('/'); const theirs = prior.split('/');
+    const i = mine.findIndex((part, n) => part !== theirs[n]);
+    if (i >= 0 && i < mine.length - 1) out.add(mine.slice(0, i + 1).join('/'));
+  }
+  return out;
+}
+
 /** A name Windows can write, as close to `p` as can be and not taken by another of `all` (Windows compares names without capitals). */
 export function windowsName(p: string, all: Iterable<string>): string {
   const clean = p.split('/').map((c) => {
@@ -251,9 +265,11 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
   if (entries.length > MAX_TREE_ENTRIES) issues.push({ code: 'too-many', path: '', detail: `${entries.length} entries` });
   const seen = new Map<string, string>();
   const seenDirs = new Map<string, string>();
-  const spelled = new Map<string, string>();   // each folder as the first kept file under it writes it
   // WHY the ones already set aside go last: the name a device has keeps being the one it has
   const ordered = o.setAside?.size ? [...entries].sort((a, b) => Number(o.setAside!.has(a.path)) - Number(o.setAside!.has(b.path))) : entries;
+  // WHY the whole folder stays behind when a file in "docs/" meets one in "Docs/": git names a folder one way, and with that pair it refuses every
+  // save. Two spellings whose files never meet are one folder here and merge.
+  const clashed = folds ? clashingFolders(ordered.map((e) => e.path)) : new Set<string>();
   // the presentations this tree holds: a file by what is in it, a folder by what it holds at its top
   const keynotes = o.keynoteBlobs && new Set(entries.flatMap((e) => keyNamed(e.path).filter((k) => (k === e.path ? o.keynoteBlobs!.has(e.oid) : KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0])))));
   for (const e of ordered) {
@@ -275,10 +291,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
       // a file "a" and a folder "A/b" collide too
       const dirs = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'));
       if (dirs.some((dir) => seen.has(dir)) || (seenDirs.get(key) ?? e.path) !== e.path) { setAside(e.path); continue; }
-      // WHY the whole second folder stays behind ("Docs/" beside "docs/"): git names one folder one way, and with both in play it refuses every save
-      const mine = dirs.map((_, i) => e.path.split('/').slice(0, i + 1).join('/'));
-      if (mine.some((dir, i) => (spelled.get(dirs[i]) ?? dir) !== dir)) { setAside(e.path); continue; }
-      mine.forEach((dir, i) => spelled.set(dirs[i], dir));
+      if (dirs.some((_, i) => clashed.has(e.path.split('/').slice(0, i + 1).join('/')))) { setAside(e.path); continue; }
       seen.set(key, e.path);
       for (const dir of dirs) if (!seenDirs.has(dir)) seenDirs.set(dir, e.path);
     }
