@@ -12,7 +12,8 @@ import { useScrollFade } from '../../hooks/useScrollFade';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { useSessionMetaView } from '../../state/session-meta-view';
 import type { TagRecord } from '../../../shared/tags';
-import { dragCarriesSession, readSessionDrag, writeSessionDrag } from '../../session-drag-model';
+import { dragCarriesSession, readSessionDrag, writeSessionDrag, beginLocalSessionDrag, endLocalSessionDrag } from '../../session-drag-model';
+import { isWatchedChat } from '../../state/watch-state';
 import { namingApi } from '../assistant-settings/naming-api';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions } from '../header/phone-session-card';
 import { NOT_AVAILABLE } from '../../utils/project-availability';
@@ -247,6 +248,8 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
                   draggable={!isAndroid() && !viewer}
                   onDragStart={(e) => {
                     writeSessionDrag(e.dataTransfer, s.id);
+                    // Keeps the chat area from offering to open it in a new window.
+                    if (isWatchedChat(s.id)) beginLocalSessionDrag({ sessionId: s.id, lone: true });
                     e.dataTransfer.effectAllowed = 'move';
                     // Drag the whole row, not the ten-pixel grip: the grip
                     // alone gives the cursor nothing to aim a list slot with.
@@ -255,7 +258,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
                     if (row && r) { try { e.dataTransfer.setDragImage(row, e.clientX - r.left, e.clientY - r.top); } catch { /* no picture, drag still works */ } }
                     setMenuDragId(s.id);
                   }}
-                  onDragEnd={endMenuDrag}
+                  onDragEnd={() => { endLocalSessionDrag(); endMenuDrag(); }}
                   // Phone rows drop the grip: a hover handle whose width pushes text off the heading's edge.
                   className={`shrink-0 flex items-center pl-1.5 transition-opacity ${isAndroid() || viewer || phone ? 'hidden' : 'opacity-0 group-hover/row:opacity-100 cursor-grab active:cursor-grabbing'}`}
                 >
