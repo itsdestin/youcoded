@@ -543,6 +543,14 @@ describe('a restart in the middle loses nothing', () => {
     expect((await a.log.row(CHAT)).title).toBe('aaa');
   });
 
+  it('starts though the record cannot be read for a moment (it says what it holds again on the timer)', async () => {
+    const id = generateIdentity();
+    const link = { follow: () => {}, sendLive: () => true, sendDurable: async () => ({ counter: 1 }) };
+    const refused = async (): Promise<never> => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
+    const log = new ControlLog({ store: { appendControl: refused, controlLog: refused, controlChats: async () => [CHAT] }, identity: id, signKeyFor: () => null, link, setId: Buffer.alloc(32, 1), now: () => 1 });
+    await expect(log.start()).resolves.toBeUndefined();
+  });
+
   it('killed at EVERY disk step of making an entry: after reopening, the entry is wholly there or wholly absent, the log reads, and redoing converges', async () => {
     const id = generateIdentity();
     const signKeyFor = (d: Buffer): Buffer | null => (d.equals(id.deviceId) ? id.signKey : null);
@@ -559,9 +567,10 @@ describe('a restart in the middle loses nothing', () => {
     for (const tear of [false, true]) for (let k = 1; k <= total; k++) {
       const t = await tmpRoot('mesh-control-crash-'); cleanups.push(t.cleanup);
       const root = path.join(t.dir, 'control');
-      let crashed = false;
-      try { await scenario(new ControlStore(new FaultFs(k, { tear }), root)); } catch (e) { if (!(e instanceof InjectedCrash)) throw e; crashed = true; }
-      expect(crashed).toBe(true);
+      const killed = new FaultFs(k, { tear });
+      // (a kill during the very last write of the note beside the log is not reported to anyone: the entry is already kept)
+      try { await scenario(new ControlStore(killed, root)); } catch (e) { if (!(e instanceof InjectedCrash)) throw e; }
+      expect(killed.crashed).toBe(true);
       const cs = new ControlStore(realFs, root);
       expect(await cs.damage(CHAT)).toEqual([]);                      // a torn tail is cut and kept, never reported as damage
       const log = new ControlLog({ store: mk(cs), identity: id, signKeyFor, link, setId: Buffer.alloc(32, 1), now: () => 1 });

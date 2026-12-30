@@ -9,6 +9,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { MeshService } from '../../src/main/mesh/service';
+import { ControlStore } from '../../src/main/mesh/store/control';
 import { MeshChats } from '../../src/main/mesh/service-chats';
 import { WatchOpens } from '../../src/main/mesh/open-watch';
 import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
@@ -73,7 +74,7 @@ vi.mock('../../src/main/mesh/crypto/curves', async (original) => {
 beforeEach(async () => { const { promises } = await import('./sim-fs'); vi.spyOn(fs, 'promises', 'get').mockReturnValue(promises as never); tagDevices(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104, 25, 29, 57];
+const SHORT = [4076, 4143, 4188, 4192, 30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104, 25, 29, 57];
 const env = process.env;
 // a failure prints its whole sequence; MESH_SIM_SEQ='<that line>' runs exactly it again
 const seeds = env.MESH_SIM_SEQ ? [(JSON.parse(env.MESH_SIM_SEQ) as Sequence).seed] : env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
@@ -145,6 +146,19 @@ describe('random moves between devices', () => {
     }
     expect(failed, failed.join('\n')).toEqual([]);
   }, 24 * 3_600_000);
+});
+
+// Seed 4143, forced: the record of who has the chat is written, and the small note kept beside it (how many entries there are) is refused at that moment
+describe('a note beside the hand-over record that cannot be written', () => {
+  it.each(['claude', 'native'] as const)('does not turn a "Continue here" that happened into "something went wrong" (%s chat)', async (kind) => {
+    type Store = { writeAnchor(...a: unknown[]): Promise<void> };
+    const proto = ControlStore.prototype as unknown as Store; const real = proto.writeAnchor; const press = MeshDevicesUi.prototype.continueHere;
+    let armed = false, refused = 0;
+    vi.spyOn(MeshDevicesUi.prototype, 'continueHere').mockImplementation(async function (this: MeshDevicesUi, ...a) { armed = !refused; return press.apply(this, a); });
+    vi.spyOn(proto, 'writeAnchor').mockImplementation(async function (this: Store, ...a) { if (armed) { armed = false; refused++; throw Object.assign(new Error('EPERM (simulated)'), { code: 'EPERM' }); } return real.apply(this, a); });
+    await run({ ...seq(2, [step('say'), step('continue', 1), step('say', 1)]), kind });
+    expect(refused).toBe(1);
+  }, 120_000);
 });
 
 // Seed 52358 (once in 600 tries), forced: B still has the chat open from before pairing; C runs it. "Continue here" on B and "Move to A" on C are pressed
