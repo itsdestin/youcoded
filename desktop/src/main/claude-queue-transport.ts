@@ -47,6 +47,8 @@ const released = { released: true as const };
 /** Authenticated bridge delegate, intentionally not wired into IPC/UI. No delivery wait holds the queue's journal lock. */
 export class ClaudeQueueTransport {
   private readonly bindings = new Map<string, BindingState>();
+  /** The helper's question for work, asked before its chat was linked: held, then answered at bind. */
+  private readonly unlinked = new Map<string, { incarnation: string; answer(op: QueueNativeCommand | Promise<QueueNativeCommand>): void }>();
   private closed = false;
   private readonly dismissals = new Map<string, { attempt: QueueAttempt; ack(): void; done: Promise<void> }>();
   private readonly evidenceQueries = new Map<string, Map<string, EvidenceQuery>>();
@@ -80,6 +82,8 @@ export class ClaudeQueueTransport {
     if (r.live?.incarnation !== binding.incarnation || r.alias.provider !== binding.alias.provider || r.alias.conversationId !== binding.alias.conversationId) throw Error('Queue transport identity mismatch');
     this.bindings.set(sessionId, { binding: structuredClone(binding), commands: [], attempts: new Map(), accepted: new Set(), confirmed: new Set(), workerBlocked: new Set() });
     try { this.options.onComposerBusy?.(sessionId, false); } catch { /* display only: a new binding starts with no busy note */ }
+    const early = this.unlinked.get(sessionId);
+    if (early?.incarnation === binding.incarnation) early.answer(this.poll(sessionId, binding.incarnation));
   }
   /** After the queue's durable observed-result rebind, retain OLD attempt evidence for late receipts. */
   rebind(sessionId: string, binding: QueueBinding): void {
@@ -111,13 +115,23 @@ export class ClaudeQueueTransport {
     if (!s.commands.some(c => c.kind === 'idle')) this.command(s, { kind: 'idle' });
   }
   poll(sessionId: string, incarnation: string): Promise<QueueNativeCommand> {
-    const s = this.state(sessionId, incarnation); if (!s) return Promise.resolve({ kind: 'wait' });
+    const s = this.state(sessionId, incarnation); if (!s) return this.untilLinked(sessionId, incarnation);
     if (s.poll) throw Error('Duplicate queue poll');
     if (s.commands.length) return Promise.resolve(s.commands.shift()!);
     // The idle answer is the backstop for a missed wake, so poll sooner while work is waiting.
     let runnable = false;
     try { const r = this.options.queue.snapshot(s.binding.queueId); runnable = r.items.some(i => dispatchable(r, i)); } catch { /* unknown queue: long poll */ }
     return new Promise(resolve => { const timer = setTimeout(() => { if (s.poll?.resolve === resolve) delete s.poll; resolve({ kind: 'idle' }); }, runnable ? 3000 : 20000); s.poll = { resolve, timer }; });
+  }
+  /** WHY not "wait" at once: the helper then sleeps a second, which every message typed during a start paid for. Same limit as the ordinary held question. */
+  private untilLinked(sessionId: string, incarnation: string): Promise<QueueNativeCommand> {
+    this.unlinked.get(sessionId)?.answer({ kind: 'wait' });
+    if (this.closed) return Promise.resolve({ kind: 'wait' });
+    return new Promise(resolve => {
+      const answer = (op: QueueNativeCommand | Promise<QueueNativeCommand>): void => { clearTimeout(timer); this.unlinked.delete(sessionId); resolve(op); };
+      const timer = setTimeout(() => answer({ kind: 'wait' }), 20000);
+      this.unlinked.set(sessionId, { incarnation, answer });
+    });
   }
   /** Deliberate recovery queries/revokes the SAME native attempt; never resends body or Enter. */
   async reconcile(sessionId: string, attemptId: string): Promise<boolean> {
@@ -428,6 +442,7 @@ export class ClaudeQueueTransport {
     s.attempts.delete(attemptId); s.accepted.delete(attemptId); s.confirmed.delete(attemptId);
   }
   async unbind(sessionId: string): Promise<void> {
+    this.unlinked.get(sessionId)?.answer({ kind: 'wait' });
     const s = this.bindings.get(sessionId); if (!s) return;
     try {
       if (s.flow) { const f = s.flow; try { await this.revoke(sessionId, f); await this.quarantine(s, f); } finally { this.finish(s, f); } }
@@ -440,6 +455,7 @@ export class ClaudeQueueTransport {
   }
   async close(): Promise<void> {
     this.closed = true; // stop new offers before asynchronous revocation/storage work
+    for (const early of [...this.unlinked.values()]) early.answer({ kind: 'wait' });
     await Promise.allSettled([...this.bindings.keys()].map(id => this.unbind(id)));
   }
 }
