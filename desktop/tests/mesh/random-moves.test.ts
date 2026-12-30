@@ -74,7 +74,7 @@ vi.mock('../../src/main/mesh/crypto/curves', async (original) => {
 beforeEach(async () => { const { promises } = await import('./sim-fs'); vi.spyOn(fs, 'promises', 'get').mockReturnValue(promises as never); tagDevices(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const SHORT = [4076, 4143, 4188, 4192, 30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104, 25, 29, 57];
+const SHORT = [4076, 4143, 4188, 4192, 4209, 30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104, 25, 29, 57];
 const env = process.env;
 // a failure prints its whole sequence; MESH_SIM_SEQ='<that line>' runs exactly it again
 const seeds = env.MESH_SIM_SEQ ? [(JSON.parse(env.MESH_SIM_SEQ) as Sequence).seed] : env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
