@@ -57,7 +57,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyAfterExit as notifyMeshAfterExit, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
-import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation, settleSessionFolder } from './mesh/active';
+import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation, settleSessionFolder, restoreViewWhenLoaded } from './mesh/active';
 import { noteReopening, reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
@@ -2030,6 +2030,8 @@ export function registerIpcHandlers(
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
       log: (line) => log('WARN', 'Mesh', line),
+      viewOpened: (sessionId, chatId, provider, instance) => welcomeBackStore?.trackView(sessionId, chatId, provider, instance),
+      viewClosed: (sessionId) => welcomeBackStore?.untrackView(sessionId),
       focusTab: (id, sessionId) => {
         const target = webContents.fromId(id);
         if (!target) return;
@@ -2070,6 +2072,7 @@ export function registerIpcHandlers(
     start: (opts) => createSession(null, opts),
     past: async () => listPastSessions(undefined, await nativeHost?.listAsync(), undefined, await runtime?.agy.listSaved()),
     showElsewhere: async (chat) => activeMeshUi()?.openChat(chat, undefined, undefined, undefined, true),
+    restoreView: restoreViewWhenLoaded,
   }))
     .catch((cause) => { log('ERROR', 'Reopen', 'the chats open at quit could not be reopened', { error: String(cause) }); return []; }));
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {

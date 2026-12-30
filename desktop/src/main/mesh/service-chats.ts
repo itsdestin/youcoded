@@ -2013,7 +2013,9 @@ export class MeshChats {
         const mv = dec.versions[dec.main];
         const here = isWhole;
         const main = row?.versions.find((x) => x.version === row.mainVersion);
+        const given = mv?.hostEntry ? (await this.#ctl?.entries(chat))?.find((x) => x.idHex === mv.hostEntry)?.body : undefined;
         return {
+          at: given?.kind === 'takeover' ? { lines: given.atLines, hash: given.atHash } : given?.kind === 'claim' ? given.head : null,
           settled: !!row && row.state !== 'checking' && !mv?.pending,
           version: main && here(main) ? main.version : null,
           complete: !!row && row.versions.every(here),

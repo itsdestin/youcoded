@@ -17,6 +17,8 @@ interface WelcomeBackEntry {
   skipPermissions?: true;
   // WHY (Mesh: a chat closed on another device while this one was off): the token of the OPEN this entry came from, so "that open was closed" removes exactly it and never a newer open of the same chat.
   instance?: string;
+  /** A tab that only SHOWS a chat another computer runs: its id in the window and the chat it shows. It comes back as a view; nothing is started for it. */
+  view?: { tab: string; chat: string };
 }
 
 interface WelcomeBackState {
@@ -35,18 +37,26 @@ function emptyState(): WelcomeBackState {
 const VALID_PROVIDERS: readonly WelcomeBackProvider[] = ['claude', 'native', 'antigravity'];
 
 function asEntry(value: unknown): WelcomeBackEntry | null {
-  const e = value as Partial<WelcomeBackEntry> | null;
+  const e = value as Partial<WelcomeBackEntry> & { viewOf?: unknown; tab?: unknown } | null;
   if (!e || typeof e !== 'object') return null;
-  if (typeof e.conversationId !== 'string' || !e.conversationId) return null;
   if (!VALID_PROVIDERS.includes(e.provider as WelcomeBackProvider)) return null;
+  const provider = e.provider as WelcomeBackProvider;
+  if (typeof e.viewOf === 'string' && e.viewOf && typeof e.tab === 'string' && e.tab) return viewEntry(e.tab, e.viewOf, provider, typeof e.instance === 'string' ? e.instance : undefined);
+  if (typeof e.conversationId !== 'string' || !e.conversationId) return null;
   return {
     conversationId: e.conversationId,
-    provider: e.provider as WelcomeBackProvider,
+    provider,
     ...(typeof e.cwd === 'string' && e.cwd ? { cwd: e.cwd } : {}),
     ...(e.skipPermissions === true ? { skipPermissions: true as const } : {}),
     ...(typeof e.instance === 'string' && e.instance ? { instance: e.instance } : {}),
   };
 }
+
+const viewEntry = (tab: string, chat: string, provider: WelcomeBackProvider, instance?: string): WelcomeBackEntry =>
+  ({ conversationId: chat.slice(chat.indexOf(':') + 1), provider, view: { tab, chat }, ...(instance ? { instance } : {}) });
+
+// WHY a view is written without `conversationId`: an older version reads this file as chats to RESUME and drops an entry with none, so it never starts here a chat another computer runs.
+const onDisk = (e: WelcomeBackEntry): object => (e.view ? { viewOf: e.view.chat, tab: e.view.tab, provider: e.provider, ...(e.instance ? { instance: e.instance } : {}) } : e);
 
 // A bad entry drops alone. Whole-file damage is handled by the caller (store-file.ts).
 function parseState(parsed: Partial<WelcomeBackState>): WelcomeBackState {
@@ -89,6 +99,13 @@ function applyRemap(s: WelcomeBackState, desktopId: string, conversationId: stri
 function applyUntrack(s: WelcomeBackState, desktopId: string): void {
   delete s.open[desktopId];
 }
+function applyTrackView(s: WelcomeBackState, tab: string, chat: string, provider: WelcomeBackProvider, instance?: string): void {
+  if (s.open[tab] && !s.open[tab].view) return;   // a chat this computer runs has this id: that entry says more
+  s.open[tab] = viewEntry(tab, chat, provider, instance);
+}
+function applyUntrackView(s: WelcomeBackState, tab: string): void {
+  if (s.open[tab]?.view) delete s.open[tab];
+}
 function applyForgetInstance(s: WelcomeBackState, instance: string): boolean {
   const offerBefore = s.offer.length;
   s.offer = s.offer.filter((entry) => entry.instance !== instance);
@@ -119,6 +136,10 @@ export interface WelcomeBackStore {
   atLaunch(): Promise<WelcomeBackEntry[]>;
   /** A session started resuming or sent its first message. `skipPermissions`: it was started with Skip permissions on. */
   track(desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions?: boolean, instance?: string, cwd?: string): void;
+  /** A tab now shows a chat another computer runs. */
+  trackView(tab: string, chat: string, provider: WelcomeBackProvider, instance?: string): void;
+  /** That view ended (closed, deleted, or the chat moved). Never removes a chat this computer runs. */
+  untrackView(tab: string): void;
   /** The conversation id changed (`/clear`, `/resume`); no-op if untracked. */
   remap(desktopId: string, conversationId: string): void;
   /** Only for a deliberate end (X, "don't resume", takeover), never a mere process exit. */
@@ -155,7 +176,7 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
   async function persist(): Promise<void> {
     if (keepFile) return;
     // Read `state` at execution time, so the latest state wins.
-    const json = JSON.stringify(state);
+    const json = JSON.stringify({ version: state.version, open: Object.fromEntries(Object.entries(state.open).map(([id, e]) => [id, onDisk(e)])), offer: state.offer.map(onDisk) });
     // Temp + rename: a crash must not leave half a file.
     await fs.writeFile(tmpPath, json, 'utf8');
     await fs.rename(tmpPath, filePath);
@@ -233,6 +254,21 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
       if (!loaded) { pendingOps.push((s) => applyTrack(s, desktopId, conversationId, provider, skipPermissions, instance, cwd)); return; }
       applyTrack(state, desktopId, conversationId, provider, skipPermissions, instance, cwd);
       // Safe unawaited: see enqueueWrite.
+      void enqueueWrite();
+    },
+
+    trackView(tab, chat, provider, instance?: string): void {
+      if (!loaded) { pendingOps.push((s) => applyTrackView(s, tab, chat, provider, instance)); return; }
+      // WHY only on a change: a view is filled again each time the other computer comes back
+      const before = JSON.stringify(state.open[tab]);
+      applyTrackView(state, tab, chat, provider, instance);
+      if (JSON.stringify(state.open[tab]) !== before) void enqueueWrite();
+    },
+
+    untrackView(tab): void {
+      if (!loaded) { pendingOps.push((s) => applyUntrackView(s, tab)); return; }
+      if (!state.open[tab]?.view) return;
+      applyUntrackView(state, tab);
       void enqueueWrite();
     },
 

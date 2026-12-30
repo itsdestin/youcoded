@@ -348,6 +348,50 @@ describe('delete this version', () => {
     for (const n of ['A', 'B', 'C']) expect((await row(n))!.versions.map((v) => v.version), n).not.toContain(version);
   }, 600_000);
 
+  // The order that cancelled a delete now and then, made certain: the away device hears the delete and "continued there" before it has the chat's newer data
+  // (the network holds back everything but the control log). Its guess "longest copy by the new device" is then the deleted version itself.
+  it.each(['', ' and it has only the first part of the chat', ' and is restarted while it cannot tell', ' and a second version that was not deleted stays'])(
+    'a device that hears of "Continue here" too early still deletes%s', async (how) => {
+      const roots = await world(['A', 'B', 'C'], { B: { projectIsHere: async () => true } });
+      const version = await twoVersions(['A', 'B', 'C']);
+      const three = how.includes('second version'); const behind = how.includes('first part');
+      if (three) {
+        fs.writeFileSync(fileIn(W.devs.C.home), Buffer.concat([...SHARED, ...turn('c1', 'third line from C')]));
+        await W.devs.C.svc.chatFeedPoke();
+        await W.until(async () => (await Promise.all(['A', 'B', 'C'].map(row))).every((r) => r?.versions.length === 3), 'three', 120_000, 500);
+        await W.elapse(60_000);
+      }
+      await W.stop('C');
+      if (behind) {
+        fs.appendFileSync(fileIn(W.devs.A.home), Buffer.concat([...turn('5', 'main five'), ...turn('6', 'main six')]));
+        await W.devs.A.svc.chatFeedPoke();
+        await W.until(async () => (await row('B'))?.versions.find((v) => v.version !== version)?.lines === 12, 'B has the longer chat', 120_000, 500);
+      }
+      expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+      await settled(['A', 'B']);
+      await W.stop('A');
+      await W.devs.B.svc.takeOver(CHAT, { reason: 'host-offline' });
+      await W.elapse(60_000);
+      for (const g of W.hub.groups.keys()) if (!g.startsWith('ctl.')) W.hub.groups.set(g, []);
+      W.devs.B.carrier.passFilter = (g) => (g.startsWith('ctl.') ? 'deliver' : 'drop');
+      await W.boot('C', roots('C')); await W.elapse(240_000);
+      if (how.includes('restarted')) { await W.stop('C'); await W.boot('C', roots('C')); await W.elapse(120_000); }
+      // whatever it could or could not decide, it has not switched the delete off
+      expect((await row('B'))!.versions.map((v) => v.version), 'B').not.toContain(version);
+      // (without the chat's line it neither switches the delete off nor acts on it)
+      if (behind) expect(marked(W.dirs.C).length, 'C waits').toBeGreaterThan(0);
+      W.devs.B.carrier.passFilter = null;
+      await W.boot('A', roots('A')); await W.elapse(240_000);
+      await settled(['A', 'B', 'C']);
+      for (const n of ['A', 'B', 'C']) {
+        const r = (await row(n))!;
+        expect(r.versions.map((v) => v.version), n).not.toContain(version);
+        const all = (await Promise.all(r.versions.map((v) => versionText(n, v.version)))).join('');
+        expect(all, `${n}: the chat is whole`).toContain(behind ? 're main six' : 're main four');
+        if (three) expect(all, n).toContain('third line from C');
+      }
+    }, 600_000);
+
   it('a file left on disk and typed into later brings the version back under its own id', async () => {
     await world(['A', 'B']);
     const version = await twoVersions(['A', 'B']);

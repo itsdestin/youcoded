@@ -61,7 +61,7 @@ export function readSessionDrag(dt: DragData | null | undefined): string | null 
 */
 export interface LocalSessionDrag {
   sessionId: string;
-  /** The source window's ONLY session — cannot be torn off (Chrome's rule). */
+  /** Cannot be torn off: the source window's ONLY session (Chrome's rule), or a tab showing another computer's chat. */
   lone: boolean;
 }
 
