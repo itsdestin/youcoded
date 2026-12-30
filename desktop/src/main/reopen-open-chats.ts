@@ -9,6 +9,8 @@ interface ReopenStart {
   provider: Exclude<SessionProvider, 'shell'>;
   resumeSessionId: string;
   skipPermissions: boolean;
+  /** Its place in the list of open chats: the tabs are put in that order however long each takes. */
+  launchPlace: number;
 }
 
 export interface ReopenDeps {
@@ -58,7 +60,7 @@ export async function reopenOpenChats(
     // Claude Code with no folder would open in the home folder; the other two find the saved folder themselves.
     if (!cwd && e.provider === 'claude') { log('WARN', 'Reopen', 'a chat has no saved folder, so it was not reopened', { conversationId: e.conversationId }); keepTab(''); return; }
     try {
-      await deps.start({ name, cwd: cwd ?? '', provider: e.provider, resumeSessionId: e.conversationId, skipPermissions: e.skipPermissions === true });
+      await deps.start({ name, cwd: cwd ?? '', provider: e.provider, resumeSessionId: e.conversationId, skipPermissions: e.skipPermissions === true, launchPlace: place });
       store.forget([e.conversationId]);
     } catch (cause) {
       const elsewhere = /mesh-chat-elsewhere:([a-z-]+:[A-Za-z0-9_.-]+)/.exec(String(cause))?.[1];

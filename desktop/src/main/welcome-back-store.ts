@@ -166,6 +166,9 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
   let loaded = false;
   // The file is there but could not be read: nothing this run may write over it.
   let keepFile = false;
+  // The list's order at launch. The chats are tracked again as each gets ready, and must not be saved in that order.
+  let launchOrder = new Map<string, number>();
+  const rank = (e: WelcomeBackEntry): number => launchOrder.get(e.conversationId) ?? launchOrder.size;
   let pendingOps: Array<(s: WelcomeBackState) => void> = [];
 
   // `tail` orders writes and never rejects. flush() returns `pendingWrite`, which may, so
@@ -176,7 +179,7 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
   async function persist(): Promise<void> {
     if (keepFile) return;
     // Read `state` at execution time, so the latest state wins.
-    const json = JSON.stringify({ version: state.version, open: Object.fromEntries(Object.entries(state.open).map(([id, e]) => [id, onDisk(e)])), offer: state.offer.map(onDisk) });
+    const json = JSON.stringify({ version: state.version, open: Object.fromEntries(Object.entries(state.open).sort(([, a], [, b]) => rank(a) - rank(b)).map(([id, e]) => [id, onDisk(e)])), offer: state.offer.map(onDisk) });
     // Temp + rename: a crash must not leave half a file.
     await fs.writeFile(tmpPath, json, 'utf8');
     await fs.rename(tmpPath, filePath);
@@ -247,6 +250,7 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
 
     async atLaunch(): Promise<WelcomeBackEntry[]> {
       await startedUp;
+      launchOrder = new Map(state.offer.map((e, i) => [e.conversationId, i]));
       return state.offer.slice();
     },
 

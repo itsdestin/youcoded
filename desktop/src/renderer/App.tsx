@@ -831,8 +831,6 @@ function AppInner() {
         const known = registry.has(info.id);
         registry.dispatch({ type: 'add', rename: true, arriving: [arrival] });
         moves.takePlaceOf(info);
-        const at = info.restored ? registry.get().sessions.findIndex((s) => s.id === info.id) : -1;
-        if (at > info.restored?.place!) registry.dispatch({ type: 'reorder', from: at, to: info.restored!.place });
         // Only a genuinely new chat takes focus, and on a remote client not before its place is decided: the restore
         // sends every chat as session:created ahead of the hydrate.
         // WHY not a page's chat: it opened in the page's own chat panel, so it is listed, never switched to.

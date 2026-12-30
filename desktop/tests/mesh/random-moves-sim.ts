@@ -80,7 +80,7 @@ export type Step =
   | { k: 'continue' | 'remove' | 'lose' | 'probe'; d: number; settle: boolean }
   // 'lag': what this device sends arrives late and out of order (0 = on time again). 'kill': its app dies just before its n-th write to disk from now, and is started again after that step.
   | { k: 'lag'; d: number; ms: number; settle: boolean }
-  | { k: 'kill'; d: number; after: number; settle: boolean }
+  | { k: 'kill'; d: number; after: number; settle: boolean; /** written-out cases only: count writes to files of this name, so the kill lands on the same save on every computer */ on?: string }
   // 'write-fail': writes of this device are refused and its app runs on: the next `times` of the chat's own files, or one other write after `after` of them
   | { k: 'write-fail'; d: number; chat: boolean; after: number; times: number; settle: boolean }
   | { k: 'wait'; d: number; settle: boolean };
@@ -189,7 +189,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   let broke: Broken | null = null;
   const breaks = (kind: string, detail: string): void => { broke ??= new Broken(kind, detail); };
   /** Faults: the device whose app dies before its n-th write; the devices that are dead until restarted. */
-  const armed: Record<string, number> = {}; const refusing: Record<string, { chat: boolean; after: number; times: number }> = {}; const dead = new Set<string>();
+  const armed: Record<string, number> = {}; const armedOn: Record<string, string | undefined> = {}; const refusing: Record<string, { chat: boolean; after: number; times: number }> = {}; const dead = new Set<string>();
   /** The devices that have started writing a hand-over during this move. */
   const handed = new Set<string>();
   /** The session that was ended during the current step: what its file held when it exited. */
@@ -557,8 +557,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (held(d)) breaksNow('out-but-gated', `${d}, ${when}, takes no message`);
       if ((await as(d, () => dev[d].svc.mustContinue(CHAT))) || (await as(d, () => dev[d].svc.runsElsewhere(CHAT)))) breaksNow('out-but-gated', `${d}, ${when}, may not start its own chat`);
     };
-    dev[d].carrier.setOnline(true);
-    try { await W.until(() => dev[d].svc.removedHere(), `${d} learns it was removed`, 300_000, 1_000); } catch { throw new Broken('hung', `${d} never learned it was removed`); }
+    // WHY restarted first: a killed app learns nothing. Its writes are dropped, and on Windows saving the removal then fails for good. The kill can also land while we wait.
+    do {
+      await revive(); dev[d].carrier.setOnline(true);
+      try { await W.until(() => dead.has(d) || dev[d].svc.removedHere(), `${d} learns it was removed`, 300_000, 1_000); } catch { throw new Broken('hung', `${d} never learned it was removed`); }
+    } while (dead.has(d));
     await W.quiet(); await free('removed');
     if (leave) { await drive(d, `${d} leaves`, () => dev[d].svc.forgetRemovedSet()); await W.quiet(); await free('having left'); }
     await W.stop(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); await W.elapse(3_000, 1_000); await free('restarted');
@@ -775,7 +778,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         return;
       }
       case 'lag': lag(d, s.ms); return;
-      case 'kill': if (online(d)) armed[d] = s.after; return;
+      case 'kill': if (online(d)) { armed[d] = s.after; armedOn[d] = s.on; } return;
       case 'write-fail': refusing[d] = { chat: s.chat, after: s.after, times: s.times }; return;
       case 'wait': await W.elapse(1_000 * (1 + Math.max(0, s.d) * 7), 1_000); return;
     }
@@ -795,7 +798,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (killedRuns.has(born.getStore() ?? '')) return true;
       if (!d) return false;
       if (dead.has(d)) return true;
-      if (armed[d] === undefined || armed[d]-- > 0) return false;
+      if (armed[d] === undefined || !path.basename(file).startsWith(armedOn[d] ?? '') || armed[d]-- > 0) return false;
       delete armed[d]; dead.add(d); killedRuns.add(runOf(d)); cut = true; dev[d].carrier.setOnline(false); trace?.(`    ${d} is killed before writing ${path.relative(W.dirs[d], file)}`);
       return true;
     };
