@@ -85,7 +85,7 @@ describe('the offer\'s second button', () => {
     await waitFor(() => expect(b).toBeEnabled());
     fireEvent.click(b);
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
-    await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT }));
+    await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT, moving: true }));
     expect(getCopy(CHAT)?.job).toBe('jv');
   });
   it('is enabled when copying is possible and opens ONE card with the engine\'s facts', async () => {
@@ -124,7 +124,7 @@ describe('the offer\'s second button', () => {
     fireEvent.click(b);
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
-    expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT });
+    expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT, moving: true });
     expect(continueHere).toHaveBeenCalledWith({ chatId: CHAT, talkOnly: true, press: expect.any(String) });
     expect(onClose).toHaveBeenCalled();
     expect(getCopy(CHAT)?.job).toBe('j1');

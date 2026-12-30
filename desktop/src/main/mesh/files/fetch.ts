@@ -56,6 +56,8 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> => new Promise((
 export interface HeldProject { id: string; project: MeshProject; folder: string; name: string }
 export interface HolderPort {
   /** The project of `chat` on this device when it is shared with the other devices; else the named reason. */
+  /** Does Claude Code on THIS device trust `folder`? Asked only for a Claude chat. */
+  folderTrusted?(folder: string): Promise<boolean>;
   projectOfChat(chat: string): Promise<HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
   projectById(id: string): HeldProject | null;
   /** Every project this device shares (a kept copy is looked for in each). */
@@ -211,13 +213,16 @@ export class FetchHolder {
       if (!offer.head) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
       if (offer.issues.length) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
       const stays = await findStays(r.folder, { oversize: offer.oversize, signal: ctl.signal });
-      this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, largeBytes: offer.largeBytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true }));
+      this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, largeBytes: offer.largeBytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true, ...(await this.trustedFor(b.chat, r.folder)) }));
     } catch (e) {
       // a cancel (end) or the time limit: nothing is answered, the asker's own wait ends; anything else is named `error`
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-probe-failed', { err: String((e as Error).message).slice(0, 80) }); this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'error' })); }
     } finally { clearTimeout(timer); this.#running.delete(k); this.#probing.delete(ck); }
   }
   readonly #probing = new Map<string, { orig: string; ids: Set<string> }>();   // `${sender}:${chat}` -> the ids of repeat asks that wait for the work in flight
+  private async trustedFor(chat: string, folder: string): Promise<{ trusted?: true }> {
+    return chat.startsWith('claude-code:') && (await this.#o.port.folderTrusted?.(folder).catch(() => false /* benign: not known: the other device asks its question */)) ? { trusted: true } : {};
+  }
   /** Answer a probe, and every repeat ask that joined it meanwhile (the same answer under its own id). */
   private reply(sender: string, b: { id: string; chat: string }, kind: string, body: CborValue): void {
     this.remember(sender, b.id, kind, body);
@@ -243,7 +248,7 @@ export class FetchHolder {
     // what stays behind: secrets and generated folders by the cheap walk, over-size files from the look
     const walk = await findStays(u.folder, { oversize: [], signal, ...this.#o.survey });
     const over = look.stays.filter((s) => s.why === 'over-cap');
-    this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, largeBytes: look.largeBytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true }));
+    this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, largeBytes: look.largeBytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true , ...(await this.trustedFor(b.chat, u.folder)) }));
   }
   /** The look at a folder that is not shared yet, as a refusal when the first snapshot of it would not be copied (too large to look at, files that are refused, nothing to copy). */
   private async surveyRefusal(folder: string, signal: AbortSignal): Promise<{ reason: HolderRefusal | null; look?: Survey }> {

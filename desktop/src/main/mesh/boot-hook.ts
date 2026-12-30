@@ -259,6 +259,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       unlistProject: (folder) => { if (removeFolder(folder)) projectsNowChanged(); },
       managedProjects: () => getManagedRoots()?.listProjects().map((p) => p.path) ?? [],
       folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
+      folderTrust: { says: async (folder) => (await import('../mcp-reconciler')).claudeTrustsFolder(folder), record: async (folder) => (await import('../mcp-reconciler')).trustCopiedProject(folder) },
       projectNickname: { get: (folder) => readFolders().find((f) => pathKey(f.path) === pathKey(folder))?.nickname, set: (folder, name) => { if (renameFolder(folder, name)) projectsNowChanged(); } },
       folderCounts: async (folder) => (await import('../artifacts/projects-index')).countsForPeer(folder),
       onRosterChange: () => { tell?.(); svc.lookAtProjects(); },

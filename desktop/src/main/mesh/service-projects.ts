@@ -317,6 +317,7 @@ export class MeshProjects {
     this.#fetchHolder = new FetchHolder({
       link, isMember, online: (h) => this.mesh.deviceOwner.onNow()?.includes(h) ?? true, home: home ?? '', log: this.mesh.o.log, workDir: path.join(this.mesh.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
+        folderTrusted: async (folder) => (await this.mesh.o.folderTrust?.says(folder)) ?? false,
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) {
             const held = this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length));
@@ -411,6 +412,7 @@ export class MeshProjects {
           const on = others.filter((h) => online.has(h)).sort((a, b) => (a === host ? -1 : b === host ? 1 : 0));
           return { online: on, offlineCount: others.length - on.length, host };
         },
+        trustFolder: async (folder) => this.mesh.o.folderTrust?.record(folder),
         isOnline: async (h) => (await this.mesh.devicesOnline()).includes(h),
         nameOf: (h) => this.mesh.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
         tempProject: (root, projectId) => new MeshProject({
@@ -1419,11 +1421,11 @@ export class MeshProjects {
     return f.facts(chat);
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Returns a job id now; progress, done and failed arrive through `onFetchEvent`. */
-  async fetchProject(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+  async fetchProject(chat: string, answer?: 'combine' | 'apart', moving?: boolean): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
     // WHY before anything: without Git a copy only fails later with no reason, leaving a project marked "Sync problem"
     if (!(await gitHere())) return { ok: false, failure: { reason: 'git-missing' } };
-    return f.start(chat, answer);
+    return f.start(chat, answer, moving);
   }
   /** This device's side of a copy asked for by the device a chat is leaving: the same three calls its own screens make. */
   async copyStep(chat: string, step: CopyStep): Promise<string> {
@@ -1433,7 +1435,8 @@ export class MeshProjects {
     else if (step === 'status') {
       const e = this.fetchActive().find((x) => x.chat === chat) ?? this.#fetchEnded.get(chat);
       out = e ? { ok: true, event: e } : { ok: true };
-    } else { this.#fetchEnded.delete(chat); const r = await this.fetchProject(chat, step === 'start' ? undefined : step); out = r.ok ? { ok: true, job: r.job } : r; }
+    } else { this.#fetchEnded.delete(chat); // (asked only by a move popup's button, on the device the chat is leaving or one the person is at)
+      const r = await this.fetchProject(chat, step === 'start' ? undefined : step, true); out = r.ok ? { ok: true, job: r.job } : r; }
     return JSON.stringify(out);
   }
   /** How each chat's last copy here ended (a finished one is no longer in `fetchActive`). */
