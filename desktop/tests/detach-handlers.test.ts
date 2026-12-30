@@ -95,6 +95,18 @@ const acquired = (w: FakeWin) => w.sent.filter((m) => m.channel === IPC.SESSION_
 const lost = (w: FakeWin) => w.sent.filter((m) => m.channel === IPC.SESSION_OWNERSHIP_LOST);
 
 describe('detach: dragging a conversation into a window of its own', () => {
+  // A tab that only shows a chat another computer runs has no chat in this app, like an ended one. So it never leaves the window that lists it, and a press on its chat there (RemoteChats.front) always finds it.
+  it('moves no view tab of another computer\'s chat, by any of the ways a tab is moved', async () => {
+    fakeWindow(1); fakeWindow(2);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'view' }, 1);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 'view', screenX: 0, screenY: 0 }, 1);
+    await call(IPC.SESSION_DRAG_DROPPED, { sessionId: 'view', targetWindowId: 2, insertIndex: 0 }, 1);
+    await call(IPC.SESSION_DRAG_ADOPT, { sessionId: 'view' }, 2);
+    expect(await call(IPC.SESSION_DETACH_LIVE, { sessionId: 'view' }, 1)).toEqual({ windowId: -1 });
+    expect(created).toEqual([]);
+    expect(windows.get(1)!.sent).toEqual([]); expect(windows.get(2)!.sent).toEqual([]);
+  });
+
   it('opens no window for a chat that has ended', async () => {
     fakeWindow(1);
     await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'gone' }, 1);
