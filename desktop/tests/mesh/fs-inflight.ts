@@ -18,7 +18,7 @@ export const fileSystemQuiet = (ms: number): Promise<void> => new Promise<void>(
   const t = setTimeout(done, ms); function done(): void { clearTimeout(t); resolve(); }
   waiters.push(done);
 });
-const counted = <T>(p: Promise<T>): Promise<T> => { inFlight++; return p.finally(() => { if (--inFlight === 0) { const w = waiters; waiters = []; for (const f of w) f(); } }); };
+export const counted = <T>(p: Promise<T>): Promise<T> => { inFlight++; return p.finally(() => { if (--inFlight === 0) { const w = waiters; waiters = []; for (const f of w) f(); } }); };
 
 const countedFile = (f: FileLike): FileLike => ({
   write: (b, pos) => counted(f.write(b, pos)),
