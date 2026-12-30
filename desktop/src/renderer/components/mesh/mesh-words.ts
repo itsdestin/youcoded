@@ -276,6 +276,8 @@ export const copyWords = {
   // S-5
   stopped: (deviceName: string) => `Copy stopped. Nothing was kept. The project is still on ${deviceName}.`,
   noSpace: (free?: number) => noRoomWords(free),
+  // DRAFT: two folders there that this computer would take for one
+  folderNames: (holder: string) => `Two folders there clash. Rename one on ${holder}.`,
   // DRAFT sentences for engine reasons the slides did not draw; each is true of exactly the reason it is shown for
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
   holderOff: (deviceName: string) => `${deviceName} turned off before the copy could start. Nothing was copied.`,
@@ -335,6 +337,8 @@ export const problemWords = {
   windowsNames: (n: number) => `Windows can’t save ${n} files.`,
   // DRAFT
   capitalsName: (a: string, b: string) => `Windows and Mac can’t keep both “${a}” and “${b}”.`,
+  // DRAFT: the device that cannot hold both folders
+  capitalsFolders: (a: string, b: string) => `Not syncing: folders “${a}” and “${b}” clash.`,
   // (on the Windows device itself, which has no such file to rename; the second line is a DRAFT)
   windowsNameHere: (name: string) => `Windows can’t save “${name}”.`,
   renameThere: (n: number, device: string) => `You can rename ${n > 1 ? 'them' : 'it'} on ${device}.`,
@@ -359,6 +363,7 @@ export function problemLine(reason: string, deviceName?: string, file?: { path?:
   const P = problemWords;
   if (reason === 'windows-name' && file?.path) return file.to ? P.windowsName(file.path, file.to) : P.windowsNameHere(file.path);
   if (reason === 'capitals-name' && file?.path && file.to) return P.capitalsName(file.to, file.path);
+  if (reason === 'capitals-folders' && file?.path && file.to) return P.capitalsFolders(file.to, file.path);
   if (reason === 'diverged') return sameProjectWords.diverged;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;

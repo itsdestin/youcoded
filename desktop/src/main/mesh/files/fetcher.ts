@@ -74,7 +74,7 @@ export async function askRound<R extends { ok: boolean }>(online: string[], ask:
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
 type FetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
-  | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'git-missing' | 'error';
+  | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'git-missing' | 'folder-names' | 'error';
 export interface FetchFailure { reason: FetchReason; /** with `holder-cannot-share`: why, from a closed list (fetch-wire CANNOT_SHARE_WHY); never a path */ why?: CannotShareWhy; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
   | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null; /** behind another copy: not started */ queued?: true }
@@ -698,7 +698,7 @@ export class ProjectFetcher {
       this.progress(job, 'checking', total, total, emit);
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
       const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
-      if (adopted.refused) { result = { reason: adopted.refused === 'no-room' ? 'not-enough-space' : 'refused-unsafe' }; throw new Stop(); }
+      if (adopted.refused) { result = { reason: adopted.refused === 'no-room' ? 'not-enough-space' : adopted.refused === 'folders' ? 'folder-names' : 'refused-unsafe' }; throw new Stop(); }
       if (adopted.head !== began!.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
       // 5. visible, all at once
       this.progress(job, 'placing', total, total, emit);
