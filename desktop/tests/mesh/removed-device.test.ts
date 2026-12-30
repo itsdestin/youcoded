@@ -41,7 +41,7 @@ describe('a removed device learns it was removed (checked, never taken on the re
       if (away) { await sleep(500); await W.boot('B'); }
       await until(() => learned('B'), 'B knows it was removed', 30_000);
       expect(await W.get('B').automations.peers()).toBeNull();
-      expect(await W.get('B').automations.leftSet()).toBe('left');
+      expect(await W.get('B').automations.leftSet()).toBe(true);
       expect(await W.get('B').automations.leftSet()).toBe(false);
       expect(await W.get('A').automations.leftSet()).toBe(false);
       expect(await W.get('A').automations.peers()).toBeNull(); // the remover no longer counts it, and keeps its own on

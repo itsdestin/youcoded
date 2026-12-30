@@ -97,8 +97,6 @@ export interface AutomationSummary {
   /** Monthly limit in dollars (Q-limit: $5 to start, changeable). Absent on a subscription job. */
   limit?: number;
   enabled: boolean;
-  /** Why the app itself switched it off on this device (it still runs on others). A state, not a run; gone once switched on. */
-  offHere?: string;
   /** This month's use (Q-subscription note: tokens per job, per model, for every provider). */
   usage: { dollars: number; tokens: number };
   lastRun?: AutomationRun;

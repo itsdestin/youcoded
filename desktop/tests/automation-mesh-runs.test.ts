@@ -26,7 +26,7 @@ function merge(into: Fields, f: Fields): void {
 /** What a device reads: the largest claim not further ahead than its own clock allows (the Mesh's rule). */
 const seen = (f: Fields, clock: number): Fields => ({ ...f, claimed: String(Math.max(0, ...String(f.claimed ?? '').split(' ').filter(Boolean).map(Number).filter((c) => c <= clock + 5 * 60_000))) });
 
-interface Opts { seed: number; devices: number; cloudCaching: boolean; superHost: boolean; skew?: boolean; yearAhead?: boolean; chaos: number; steps: number }
+interface Opts { seed: number; devices: number; cloudCaching: boolean; superHost: boolean; skew?: boolean; yearAhead?: boolean; noServer?: boolean; chaos: number; steps: number }
 
 function world(o: Opts) {
   let n = o.seed * 2654435761 % 2147483647 || 1;
@@ -62,7 +62,9 @@ function world(o: Opts) {
   const reaches = (a: Dev, b: Dev): boolean => a.up && b.up && a.group === b.group;
   const atRelay = (d: Dev): boolean => d.up && d.group === 0;
 
+  const clockOf = (d: Dev): number => (o.noServer ? now + d.skew : now);
   const port = (d: Dev): AutomationMesh => ({
+    now: () => clockOf(d),
     peers: async () => {
       await pause();
       return {
@@ -74,7 +76,7 @@ function world(o: Opts) {
       await pause();
       const read = o.cloudCaching && atRelay(d) && !chance(o.chaos / 3);
       if (read) merge(d.local, relay);
-      return { caughtUp: read, list: [{ id: 'j1', fields: seen(d.local, now + d.skew) }] };
+      return { caughtUp: read, list: [{ id: 'j1', fields: seen(d.local, clockOf(d)) }] };
     },
     write: async (_id, f) => {
       merge(d.local, f);
@@ -100,10 +102,10 @@ function world(o: Opts) {
   const start = (d: Dev): void => {
     d.engine = new MeshRuns({
       counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }),
-      mesh: port(d), zone: 'UTC', now: () => now + d.skew,
+      mesh: port(d), zone: 'UTC',
       store: { list: async () => [job()], get: async () => job(), save: async () => {}, remove: async () => {} },
       start: async () => {
-        const slot = Number(seen(d.local, now + d.skew).claimed);
+        const slot = Number(seen(d.local, clockOf(d)).claimed);
         runs.set(slot, [...(runs.get(slot) ?? []), d.id]);
         return { started: true, runId: 'r' };
       },
@@ -146,8 +148,10 @@ describe('automations on several devices', () => {
     ['cloud caching off, with a super-host', { cloudCaching: false, superHost: true }],
     ['clocks up to three hours wrong', { cloudCaching: true, superHost: false, skew: true }],
     ['clocks wrong and cloud caching off', { cloudCaching: false, superHost: false, skew: true }],
+    ['clocks wrong, cloud caching off, no server time', { cloudCaching: false, superHost: false, skew: true, noServer: true }],
     ['one clock a year ahead', { cloudCaching: true, superHost: false, yearAhead: true }],
     ['one clock a year ahead, cloud caching off', { cloudCaching: false, superHost: true, yearAhead: true }],
+    ['one clock a year ahead, no server time', { cloudCaching: false, superHost: true, yearAhead: true, noServer: true }],
   ])('%s: no due time runs twice, whatever happens', async (name, kind) => {
     let slots = 0, ran = 0;
     // SIM_SEEDS raises the number of worlds for a long check.
@@ -184,8 +188,9 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
     let now = START + 3 * HOUR + 1000;
     const engine = new MeshRuns({
       counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }),
-      zone: 'UTC', now: () => now,
+      zone: 'UTC',
       mesh: {
+        now: () => now,
         peers: async () => ({ self: 'a', devices: state.blocked ? [] : [{ id: 'a', name: 'a', phone: false }, { id: 'b', name: 'b', phone: false }], superHost: null, online: [], cloudCaching: true, link: state.blocked ? null : state.link }),
         records: async () => ({ caughtUp: !state.blocked, list: record.def ? [{ id: 'j1', fields: { ...record } }] : [] }),
         write: async (_id, f) => { if (!state.blocked) Object.assign(record, f); if (over.drops) state.link++; return !state.blocked; },
@@ -218,6 +223,16 @@ describe('what a wrong clock or a blocked Mesh must not do', () => {
     expect(t.state.ran).toBe(1);
   });
 
+  it('a changed time counts in the zone of the device it was changed on; any other change keeps the zone', async () => {
+    const daily = job({ start: { kind: 'schedule', every: 'day', at: '7:00' } });
+    const t = rig({ def: { def: JSON.stringify({ job: daily, zone: 'Asia/Tokyo', since: START }), on: true }, job: { ...daily, instruction: 'new words' } });
+    await t.engine.saved('j1');
+    expect(JSON.parse(String(t.record.def)).zone).toBe('Asia/Tokyo');
+    t.state.job = { ...daily, start: { kind: 'schedule', every: 'day', at: '8:00' } };
+    await t.engine.saved('j1');
+    expect(JSON.parse(String(t.record.def)).zone).toBe('UTC');
+  });
+
   it('an edit made while the Mesh cannot take it is not overwritten by the older shared copy', async () => {
     const t = rig({ def: { def: JSON.stringify({ job: job(), zone: 'UTC', since: START }), on: true }, blocked: true });
     t.state.job = job({ instruction: 'the new words' });
@@ -245,6 +260,7 @@ describe('the last runs, on every device', () => {
       const engine = new MeshRuns({
       counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: false }), transcript: async () => ({ ok: false, error: 'x' }),
         mesh: {
+          now: () => now,
           peers: async () => ({ self, devices: [{ id: 'a', name: 'Desktop', phone: false }, { id: 'b', name: 'Laptop', phone: false }], superHost: 'a', online: up.a && up.b ? [other] : [], cloudCaching: true, link: up[self] ? 1 : null }),
           records: async () => ({ caughtUp: up[self], list: record.def ? [{ id: 'j1', fields: { ...record } }] : [] }),
           write: async (_id, f) => { if (!up[self]) return false; Object.assign(record, f); return true; },
@@ -252,7 +268,7 @@ describe('the last runs, on every device', () => {
           answerWith: () => {},
           leftSet: async () => false, forget: async () => {},
         },
-        zone: 'UTC', now: () => now,
+        zone: 'UTC',
         store: { list: async () => [...local.values()], get: async (id) => local.get(id), save: async (j) => { local.set(j.id, j); }, remove: async (id) => { local.delete(id); } },
         start: async () => ({ started: true, runId: 'r' }), running: () => false, cannotRun: async () => null, changed: async () => {},
         noteMissed: async (_id, at, why) => { runs.unshift({ id: `m${at}`, startedAt: at, outcome: 'missed', summary: why, tokens: 0 }); },
@@ -274,9 +290,9 @@ describe('the last runs, on every device', () => {
     ];
     const saved: string[] = [];
     const engine = new MeshRuns({
-      mesh: { peers: async () => ({ self: 'a', devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
+      mesh: { now: () => START, peers: async () => ({ self: 'a', devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
         records: async () => ({ caughtUp: true, list: [...bad.map(([id, d]) => ({ id, fields: { def: d } })), { id: 'ok', fields: { def: good } }] }), write: async () => true, ask: async () => null, answerWith: () => {}, leftSet: async () => false, forget: async () => {} },
-      store: { list: async () => [], get: async () => undefined, save: async (j) => { saved.push(j.id); }, remove: async () => {} }, now: () => START, zone: 'UTC',
+      store: { list: async () => [], get: async () => undefined, save: async (j) => { saved.push(j.id); }, remove: async () => {} }, zone: 'UTC',
       runs: async () => [], counts: async () => ({ runsToday: 0, dollars: 0, tokens: 0 }), question: async () => undefined, control: async () => ({ ok: true }), transcript: async () => ({ ok: false, error: 'x' }), changed: async () => {},
       start: async () => ({ started: true, runId: 'r' }), noteMissed: async () => {}, running: () => false, cannotRun: async () => null,
       unsent: { list: async () => [], add: async () => {}, remove: async () => {} },
@@ -339,9 +355,9 @@ const LATER = Date.UTC(2027, 0, 15, 12);
 const def = JSON.stringify({ job: job(), zone: 'UTC', since: 0 });
 function usedBy(record: Record<string, any>, self: string, mine: { runsToday: number; dollars: number; tokens: number }) {
   return new MeshRuns({
-    mesh: { peers: async () => ({ self, devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
+    mesh: { now: () => LATER, peers: async () => ({ self, devices: [{ id: 'a', name: 'A', phone: false }, { id: 'b', name: 'B', phone: false }], superHost: null, online: [], cloudCaching: true, link: 1 }),
       records: async () => ({ caughtUp: true, list: [{ id: 'j1', fields: record }] }), write: async (_i, f) => { Object.assign(record, f); return true; }, ask: async () => null, answerWith: () => {}, leftSet: async () => false, forget: async () => {} },
-    store: { list: async () => [], get: async () => undefined, save: async () => {}, remove: async () => {} }, now: () => LATER, zone: 'UTC',
+    store: { list: async () => [], get: async () => undefined, save: async () => {}, remove: async () => {} }, zone: 'UTC',
     runs: async () => [], counts: async () => mine, question: async () => undefined, control: async () => ({ ok: true }), transcript: async () => ({ ok: false, error: 'x' }), changed: async () => {},
     start: async () => ({ started: true, runId: 'r' }), noteMissed: async () => {}, running: () => false, cannotRun: async () => null,
     unsent: { list: async () => [], add: async () => {}, remove: async () => {} },
