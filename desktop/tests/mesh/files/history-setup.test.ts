@@ -19,4 +19,12 @@ describe('a new hidden history', () => {
     expect(get('core.autocrlf')).toBe('false');
     expect(() => get('core.worktree')).toThrow();
   });
+
+  it('a history whose settings were never written gets them at the next start', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hist-')); made.push(root);
+    const gd = path.join(root, '.youcoded', 'sync.git');
+    execFileSync('git', ['init', '-q', '--bare', gd]); execFileSync('git', ['config', '--file', path.join(gd, 'config'), 'core.bare', 'false']);
+    await new GitTransport({ deviceName: 'Desk', neverPush: true }).init({ id: 'project:p', kind: 'project', root });
+    expect(execFileSync('git', ['config', '--file', path.join(gd, 'config'), '--get', 'user.name'], { encoding: 'utf8' }).trim()).toBe('YouCoded Sync (Desk)');
+  });
 });
