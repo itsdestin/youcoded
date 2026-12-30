@@ -23,6 +23,11 @@ export const isMoveKind = (kind: string): boolean => kind === KIND_MOVE_ASK || k
 /** The named reasons a move is refused. Letters and dashes only: they travel as words and become `MeshFailure` reasons at the asker. */
 export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error' | 'update-needed' | 'cancelled' | 'no-room';
 const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error', 'update-needed', 'cancelled', 'no-room'];
+/** The running device's answer to "may I move it?", asked while the target still fetches its files. */
+export interface Ahead { owner: string; at: number; said: AnswerBody | null | 'offline' }
+type AskOptions = { press?: string; act?: number; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep };
+const wishOf = (o: AskOptions): MoveWish => ({ ...(o.press ? { press: o.press } : {}), ...(o.act ? { act: o.act } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) });
+
 /** `give` = asker to owner; `ready` and `yours` = owner to target; `take` = asker to target when no device runs the chat, so there is nobody to give it.
  *  `prepare` = asker to target, before any `give`: fetch the chat's files while it stays usable. `cancel` = asker to owner and target. An older build answers both `update-needed`. */
 type MoveRole = 'give' | 'ready' | 'yours' | 'take' | 'prepare' | 'cancel' | 'press' | 'release';
@@ -289,15 +294,18 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
-  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; press?: string; act?: number; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep } = {}): Promise<MoveOutcome> {
-    const wish: MoveWish = { ...(o.press ? { press: o.press } : {}), ...(o.act ? { act: o.act } : {}), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) };
+  async move(target: string, chat: string, check = false, o: AskOptions & { tries?: number; waitMs?: number; ahead?: Promise<Ahead | null> } = {}): Promise<MoveOutcome> {
+    const wish = wishOf(o);
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { this.#o.log?.('move-host-read-failed'); return { ok: false, reason: 'error' }; }
     if (owner === 'pending') return { ok: false, reason: 'chat-checking' };
     if (owner === null) return this.outcome(target === this.#o.self ? await this.take(this.newId(), chat, wish) : await this.call(target, { id: this.newId(), chat, role: check ? 'ready' : 'take', check, wish }, o));
     if (owner === this.#o.self) return this.outcome(await this.give(this.newId(), chat, target, check, wish, this.#o.self));
     // WHY a number is fetched first: it is how the owner tells this request from a late or replayed one without comparing clocks
-    const asked = await this.call(owner, { id: this.newId(), chat, role: 'give', check: true, to: target, wish }, o);
+    const early = await o.ahead;
+    // WHY only a recent yes is taken: a refusal may no longer hold after the fetch, and an old number is refused at the move
+    const asked = early && early.owner === owner && this.now() - early.at < NUMBER_MS / 2 && early.said !== 'offline' && early.said?.ok
+      ? early.said : await this.call(owner, { id: this.newId(), chat, role: 'give', check: true, to: target, wish }, o);
     // (a yes with no number: the chat is already where it was asked to be, so there is nothing to ask twice)
     if (asked === 'offline' || !asked?.ok || check || !asked.num) return this.outcome(asked);
     const dead = this.#presses.refusal(o.press); if (dead) return { ok: false, reason: dead };
@@ -307,6 +315,15 @@ export class ChatMover {
     // WHY the log is read before "no answer": the owner may have written the hand-over and lost only its answer
     try { if ((await this.#o.port.hostNow(chat)) === target) return { ok: true }; } catch { this.#o.log?.('move-host-read-failed'); /* benign: the log could not be read, so "moved" is not claimed */ }
     return { ok: false, reason: 'no-answer' };
+  }
+  /** `move`'s first question, sent early so it shares the wait with the target's fetch. It changes nothing on either device. Null: there is nobody else to ask. */
+  async askAhead(target: string, chat: string, o: AskOptions = {}): Promise<Ahead | null> {
+    try {
+      const owner = await this.#o.port.hostNow(chat);
+      if (!owner || owner === 'pending' || owner === target || owner === this.#o.self) return null;
+      const at = this.now();
+      return { owner, at, said: await this.call(owner, { id: this.newId(), chat, role: 'give', check: true, to: target, wish: wishOf(o) }) };
+    } catch { return null; /* benign: the move asks again and says why */ }
   }
   /** Ask `target` about, or start, a copy of the chat's project onto it. Straight to the target: nothing about who runs the chat is asked, held or changed. */
   async askCopy(target: string, chat: string, copy: CopyStep): Promise<MoveOutcome> {
