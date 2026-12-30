@@ -4,6 +4,7 @@
 // reverse question of the older sync. Both use the SAME hidden folder name (`.youcoded/sync.git`), so two systems working in one folder would write one history from two sides.
 import fs from 'fs';
 import path from 'path';
+import { untrustedRepoError } from '../../sync-spaces/repo-trust';
 
 /** Written by mesh when it first sets a folder up, BEFORE its history is created: "this hidden history is mesh's own". Inside mesh's own hidden folder, so nothing else in `.youcoded` is touched. */
 const MARKER = path.join('.youcoded', 'mesh-files', 'owner');
@@ -29,6 +30,28 @@ export function overlapsMeshRoot(p: string): boolean {
   const k = key(p);
   for (const r of roots.keys()) if (inside(k, r) || inside(r, k)) return true;
   return false;
+}
+
+/**
+ * Refuses a project whose hidden folder is not this app's own plain folders and files. WHY: a folder from elsewhere can carry links there, and what
+ * is then written or removed "inside the project" lands somewhere else on this computer. Ask before the first write or removal in `.youcoded`.
+ */
+export async function assertOwnHiddenFolder(root: string): Promise<void> {
+  const look = (p: string): Promise<fs.Stats | null> => fs.promises.lstat(p).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
+  const refuse = (): never => { throw untrustedRepoError('it holds a link'); };
+  const hidden = path.join(root, '.youcoded');
+  for (const dir of [hidden, path.join(hidden, 'sync.git'), path.join(hidden, 'mesh-files')]) {
+    const st = await look(dir);
+    if (st && !st.isDirectory()) refuse();
+  }
+  const walk = async (dir: string): Promise<void> => {
+    for (const name of await fs.promises.readdir(dir).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return [] as string[]; throw e; })) {
+      const p = path.join(dir, name); const st = await look(p);
+      if (st?.isSymbolicLink()) refuse();
+      if (st?.isDirectory()) await walk(p);
+    }
+  };
+  await walk(path.join(hidden, 'mesh-files'));
 }
 
 /** Does the folder itself carry mesh's marker? (one look; true also when the registry does not know it yet, e.g. at the start of the app) */
