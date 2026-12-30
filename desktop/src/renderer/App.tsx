@@ -59,7 +59,7 @@ import { keepModelPick } from './components/mesh/model-ask';
 import { useTabReplaced } from './components/mesh/use-tab-replaced';
 import { useResumeHere } from './components/mesh/use-resume-here';
 import { useAskAgainOnMeshChange } from './hooks/useAskAgainOnMeshChange';
-import { elsewhereChat, openWhereItRuns } from './components/mesh/resume-elsewhere';
+import { elsewhereChat, openWhereItRuns, FRONT_TAB_EVENT } from './components/mesh/resume-elsewhere';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
 import ChatView from './components/ChatView';
@@ -2347,6 +2347,12 @@ function AppInner() {
   }, [noteUserSwitch]);
   // A Resume search's "Already open" row, and a file tapped in a page's chat.
   const showOpenChat = useShowOpenChat(registry, windowDirectory, handleSelectSession);
+  // A press on a chat another computer runs, when a tab here already shows it (resume-elsewhere.ts).
+  useEffect(() => {
+    const on = (e: Event): void => { const id = (e as CustomEvent<string>).detail; if (!registry.has(id)) return; uncoverChatRef.current(); showOpenChat(id); };
+    window.addEventListener(FRONT_TAB_EVENT, on);
+    return () => window.removeEventListener(FRONT_TAB_EVENT, on);
+  }, [registry, showOpenChat]);
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.

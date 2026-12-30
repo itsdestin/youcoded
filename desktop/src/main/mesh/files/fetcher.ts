@@ -84,6 +84,7 @@ export type FetchEvent =
 /** Everything the confirmation shows. `enough` is false when the room free is less than the room needed. */
 export interface FetchFacts {
   /** a folder is already where the copy would go: the person is asked whether it is the same project */ existing?: boolean;
+  /** the device the chat is on says Claude Code trusts the project there */ trusted?: true;
   holder: string; holderName: string | null; /** every device that is on and has the project, the one copied from first */ holderNames?: string[]; project: string; name: string; destination: string; /** the folder as the other device has it (what the chat records) */ sourceFolder: string; tip: string;
   files: number; bytes: number; historyBytes: number; stays: Stay[]; staysTotal: number; staysCut: boolean;
   needBytes: number; freeBytes: number; enough: boolean;
@@ -92,6 +93,8 @@ export interface FetchFacts {
 }
 
 export interface FetcherPort {
+  /** Record Claude Code's "Trust this folder?" yes for a folder this copy has just made. */
+  trustFolder?(folder: string): Promise<void>;
   /** The project folder the chat names (null: it names none), or 'no-such-chat'. */
   /** A person's press on a project that was stopped: what stops this device has seen then (null: not stopped). */
   stopsSeen?(project: string, sourceFolder: string): Promise<StopsSeen | null>;
@@ -175,6 +178,8 @@ export class ProjectFetcher {
   readonly #repoTemps = new Set<string>();
   /** Set when this device is stopping: nothing new is started (a queued copy stays in the journal for the next launch). */
   #stopping = false;
+  /** Jobs whose project is recorded as trusted once this app has made its folder. WHY memory only: a copy finished by a later run is asked about as usual. */
+  readonly #trustAfter = new Set<string>();
   /** Copies waiting their turn, oldest first (one runs at a time): a person's press while another runs, and copies an earlier run left. They stay in the journal meanwhile. */
   readonly #queue: Waiting[] = [];
   /** Removals of waiting copies the person stopped. */
@@ -198,7 +203,7 @@ export class ProjectFetcher {
     if (present && this.#o.port.syncedFolders().some((f) => path.resolve(f) === path.resolve(local))) return fail('already-here');
     const found = await this.findHolder(chat, signal);
     if (!found.ok) return found;
-    const { holder, holders, info } = found;
+    const { holder, holders, info, host } = found;
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
     // WHY the mark is looked for first: a folder the person moved would otherwise get a second copy at the old place, and edits in the moved one would stay there
@@ -226,13 +231,13 @@ export class ProjectFetcher {
     // what is shown includes the large files where they are fetched by themselves (a computer). WHY `enough` does not: they follow the copy and wait for room on their own
     const needBytes = copyBytes + (this.#o.autoLarge === false ? 0 : Math.ceil((info.largeBytes ?? 0) * 1.1));
     return { ok: true, facts: {
-      ...(existing ? { existing } : {}), holder, holderName: this.#o.port.nameOf(holder), holderNames: holders.map((h) => this.#o.port.nameOf(h)).filter((n): n is string => !!n), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
+      ...(existing ? { existing } : {}), ...(holder === host && info.trusted && chat.startsWith('claude-code:') ? { trusted: true as const } : {}), holder, holderName: this.#o.port.nameOf(holder), holderNames: holders.map((h) => this.#o.port.nameOf(h)).filter((n): n is string => !!n), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
       stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= copyBytes, approx: info.approx === true,
     } };
   }
 
   /** Ask every device that is on. Several that name different projects are never chosen between. */
-  private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; holders: string[]; info: InfoBody } | { ok: false; failure: FetchFailure }> {
+  private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; holders: string[]; info: InfoBody; host: string | null | undefined } | { ok: false; failure: FetchFailure }> {
     const { online, offlineCount, host } = await this.#o.port.holders(chat);
     // WHY a yes is sure at once for a project asked for by itself: it names one project by its id, so a device that keeps it in step has the same one, and an older copy gets the newer files by ordinary sync
     const byId = chat.startsWith(PROJECT_REF);
@@ -244,7 +249,7 @@ export class ProjectFetcher {
       // WHY a fixed rule and not "refuse when they differ": several devices may each have their own copy of the folder. The one the chat runs on (or last ran on) is the person's own answer; else a device that
       // already shares it; else the first one by the list's stable order (`online` is in that order, the chat's device first).
       const pick = yes.find((y) => y.h === host) ?? yes.find((y) => y.r.info.shared === true) ?? yes[0];
-      return { ok: true, holder: pick.h, holders: [pick.h, ...yes.filter((y) => y !== pick).map((y) => y.h)], info: pick.r.info };
+      return { ok: true, holder: pick.h, holders: [pick.h, ...yes.filter((y) => y !== pick).map((y) => y.h)], info: pick.r.info, host };
     }
     // WHY a named holder refusal beats "off": a device that IS on and says "this project holds a secret" is the answer the person needs
     if (answers.some((a) => !a.r.ok && a.r.reason === 'no-room')) return fail('holder-no-space');
@@ -264,7 +269,8 @@ export class ProjectFetcher {
   // ---------------------------------------------------------------- the action
   /** Start the copy. Refusals that can be known up front come back now (with numbers); the rest arrive as events for the returned job. */
   /** `beside`: nobody can be asked (a screenless super-host), so a taken folder name gets a number and what is there is never touched. */
-  async start(chat: string, answer?: 'combine' | 'apart' | 'beside'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+  /** `moving`: the person pressed the button to move this chat here (the one case a trusted project may arrive trusted). */
+  async start(chat: string, answer?: 'combine' | 'apart' | 'beside', moving?: boolean): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     // a second press for a copy that is already waiting is the same press
     const same = (): { ok: true; job: string } | { ok: false; failure: FetchFailure } | null => {
       if ([...this.#jobs.values()].some((j) => j.chat === chat)) return fail('busy');
@@ -284,6 +290,7 @@ export class ProjectFetcher {
     if (f.facts.existing && !answer) return fail('destination-exists');
     const stops = answer === 'beside' ? null : await this.#o.port.stopsSeen?.(f.facts.project, f.facts.sourceFolder) ?? null;
     const job = randomBytes(8).toString('hex');
+    if (moving && f.facts.trusted) this.#trustAfter.add(job);
     await this.enqueue(job, chat, f.facts, answer === 'beside' ? undefined : answer, stops);
     return { ok: true, job };
   }
@@ -721,6 +728,8 @@ export class ProjectFetcher {
       try { await renameReplacing(temp, dest); }
       catch (e) { const c = (e as NodeJS.ErrnoException).code; result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
       published = true;
+      // WHY only where nothing was there: a folder that existed (even an empty one) is the person's own and keeps Claude Code's question
+      if (st === 'free' && this.#trustAfter.has(job)) await this.#o.port.trustFolder?.(dest).catch((cause) => reportFailure({ what: 'record that a copied project is trusted (Claude Code will ask)', cause, where: 'mesh.fetch' }));
       // the note about the downloaded file is of no use in the finished project (best effort: it lives in the hidden folder, which sync ignores)
       await fs.promises.rm(path.join(dest, PARTIAL_STATE), { force: true }).catch((cause) => reportFailure({ what: 'remove the note about a downloaded file from a finished project copy', cause, where: 'mesh.fetch' }));
       // 6. keep the id and switch on continuous sync (the files are already here and complete whatever happens next)

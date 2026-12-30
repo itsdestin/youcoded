@@ -5,7 +5,7 @@ import { showProject } from '../../state/show-project';
 import { Button, Dialog, ErrorState, SettingRow } from '../ui';
 import { StatusStrip } from '../ui/StatusStrip';
 import { SameProjectCard } from './SameProjectCard';
-import { copyWords, QUIET_PROBLEMS, problemLine, problemWords as W, sameProjectWords as SW } from './mesh-words';
+import { copyWords, QUIET_PROBLEMS, problemLine, problemWords as W, sameProjectWords as SW, unknownReason } from './mesh-words';
 import { pathKey, refreshSyncProblems, useSyncProblems } from '../../state/sync-problems';
 import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
 
@@ -27,7 +27,7 @@ export function projectProblems(all: readonly MeshSyncProblemProject[], folder: 
     missing: project.items.every((i) => i.reason === 'project-root-gone:missing'),
     // newer files sit on a device that is off: the project's own label says so, in place of "Synced"
     behind: project.items.filter((i) => i.reason === 'newer-files-elsewhere').map((i) => problemLine(i.reason, i.device ? deviceNames.get(i.device) : undefined))[0],
-    unknown: project.items.some((i) => i.reason !== CAPITALS_RENAME && problemLine(i.reason, undefined, i) === W.general),
+    unknown: project.items.some((i) => i.reason !== CAPITALS_RENAME && unknownReason(i)),
     renames: nameChanges(project),
   };
 }

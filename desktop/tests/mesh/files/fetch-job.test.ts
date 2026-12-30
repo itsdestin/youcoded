@@ -283,3 +283,18 @@ describe('refusals, all named, and nothing written on any of them', () => {
     expect((await r.fetcher.start(CHAT))).toEqual({ ok: false, failure: { reason: 'already-here' } });
   }, 30000);
 });
+
+describe('"Claude Code trusts this project there" counts only from the computer the chat is on', () => {
+  const CLAUDE = 'claude-code:trust-one';
+  const facts = async (chat: string, host: string | null) => {
+    const r = await jobRig({ holderPort: { folderTrusted: async () => true } }, { holders: async () => ({ online: [A_HEX], offlineCount: 0, host }) });
+    r.world.write('A', 'a.txt', 'hello'); r.chats.set(CLAUDE, r.chats.get(CHAT)!);
+    const f = await r.fetcher.facts(chat); return f.ok ? f.facts.trusted : f.failure.reason;
+  };
+  it('the chat is on that computer: trusted', async () => { expect(await facts(CLAUDE, A_HEX)).toBe(true); });
+  it('the chat is on another computer, or nobody knows where: not trusted', async () => {
+    expect(await facts(CLAUDE, B_HEX)).toBeUndefined();
+    expect(await facts(CLAUDE, null)).toBeUndefined();
+  });
+  it('a chat that is not a Claude chat: not trusted', async () => { expect(await facts(CHAT, A_HEX)).toBeUndefined(); });
+});

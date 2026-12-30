@@ -303,7 +303,8 @@ export interface MeshChatFact {
 }
 
 /** Opening a chat that runs on another device that is on: the chat is shown in this window (the app then selects it). */
-export type MeshOpenChatResult = { ok: true; sessionId: string } | { ok: false; reason: string };
+/** `alreadyShown`: a tab of the chat was open before this press; the screen that pressed switches to it. */
+export type MeshOpenChatResult = { ok: true; sessionId: string; alreadyShown?: true } | { ok: false; reason: string };
 /**
  * "Continue here": make this device run a chat another device runs. ONE request for both callers: the Resume list names the chat (`chatId`), the chat view's strip
  * names the version it is watching (`version`, hex). `sessionId` on success is the id to resume the chat under on this device (a fresh one when its file was
@@ -517,7 +518,7 @@ export interface MeshChannelTypes {
   'mesh:fetch-project-facts': { request: { chatId?: string; version?: string; to?: string }; response: MeshFetchFactsResult };
   'mesh:other-projects': { request: Record<string, never>; response: MeshOtherProject[] };
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
-  'mesh:fetch-project': { request: { chatId: string; existing?: 'combine' | 'apart'; to?: string; status?: boolean; stop?: boolean }; response: MeshFetchStartResult };
+  'mesh:fetch-project': { request: { chatId: string; existing?: 'combine' | 'apart'; moving?: true; to?: string; status?: boolean; stop?: boolean }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
   'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
@@ -605,7 +606,7 @@ export interface MeshBridge {
   /** The copies that are running or waiting, each as its latest event (so a window opened later shows them). */
   fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
   /** `to`: the copy runs on that device; `status` asks how far it has got, `stop` stops it. */
-  fetchProject?(req: { chatId: string; existing?: 'combine' | 'apart'; to?: string; status?: boolean; stop?: boolean }): Promise<MeshFetchStartResult>;
+  fetchProject?(req: { chatId: string; existing?: 'combine' | 'apart'; /** pressed to move the chat to this computer */ moving?: true; to?: string; status?: boolean; stop?: boolean }): Promise<MeshFetchStartResult>;
   cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
   /** Say in the app log that a chat switched to its project's files. Carries nothing. */
   noteSwitched?(): Promise<{ ok: boolean }>;

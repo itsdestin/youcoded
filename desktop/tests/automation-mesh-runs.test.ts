@@ -335,7 +335,7 @@ describe('the last runs, on every device', () => {
     expect((await w.a.engine.history('j1', []))[0]).toMatchObject({ outcome: 'missed', where: 'unreached' });
     w.a.heard(); w.later(HOUR);
     await w.a.engine.tick(); await w.b.engine.tick();
-    expect((await w.b.engine.history('j1', [])).filter((r) => r.outcome === 'missed')).toMatchObject([{ summary: 'Not run: couldn’t reach your other devices' }]);
+    expect((await w.b.engine.history('j1', [])).filter((r) => r.outcome === 'missed')).toMatchObject([{ summary: 'Didn’t run: your other devices were out of reach' }]);
   });
   it('deleted while the other was off: it goes there too, and an edit made there does not bring it back', async () => {
     const w = pair();

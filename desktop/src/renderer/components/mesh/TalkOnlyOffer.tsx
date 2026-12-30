@@ -207,7 +207,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     // WHY the chat id comes from the facts (review M1): a popup opened from a watch strip names only a version
     const chat = facts.facts.chat;
     if (target.version) carryPick(target.version, chat);
-    const started = await startCopy(chat, facts.facts, existing);
+    const started = await startCopy(chat, facts.facts, existing, true);
     if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
     // WHY (live run 9): the holder can refuse right after the engine accepted the job (its refusal can even arrive before the answer to "start"); a refusal already known is shown here, in the card, with its approved sentence, and nothing else is changed (no chat is opened)
     const early = earlyRefusal(chat, started.job);
