@@ -60,6 +60,8 @@ interface MainCopy {
   complete: boolean;
   /** Is this version the one the log names as the chat (whatever has arrived of it)? */
   names(version: string): boolean;
+  /** The line the chat stood at when the log last gave it to a device ("Continue here", a move): the chat has it. null: the log names none. */
+  at: { lines: number; hash: string } | null;
 }
 interface OpenSession {
   /** It writes a copy the chat has moved on from: it takes no messages any more. */
@@ -170,7 +172,7 @@ export class Eraser {
     const main = await d.main(chat);
     // WHY a signature: this runs on every tick; reading the chat again is only worth it when a flag, a copy, a file or the open session changed
     const signature = async (): Promise<string> => JSON.stringify([Object.keys(flags).filter((n) => [ERASE, KEPT, SIDE].some((p) => n.startsWith(p)) && flags[n]).sort(),
-      [!!session, session?.losing, session?.working], [main.settled, main.version, main.complete],
+      [!!session, session?.losing, session?.working], [main.settled, main.version, main.complete, main.at?.hash],
       await Promise.all(chatWires().map((w) => d.rep.localId(w).then((l) => d.store.head(l)).then((h) => h.hash, () => '-'))),
       await Promise.all([...await d.chatFiles(chat), ...await d.backupFiles(chat), ...this.#notes.get(chat) ?? [], ...await walk(mirror)].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}:${recent(s.mtimeMs)}`, () => f)))]);
     const seen = await signature();
@@ -225,9 +227,20 @@ export class Eraser {
     if (written.length) { await keep(written); return this.#apply(chat); }
     // WHY nothing happens before the log is settled and the chat's own copy is here: a delete that names the chat itself must lose, never remove it
     if (!main.settled) return;
-    const isChat = [...targets].filter((v) => main.names(v) || (main.complete && v === main.version));
+    // WHY not the guess alone: "the longest copy by the chat's device" can be the deleted one itself, when that device's new copy has not arrived yet, and that
+    // cancelled the delete. A copy without the line the log names is not shown to be the chat; one elsewhere that has it is. With none here: not known, wait.
+    let current = main.version;
+    if (current && targets.has(current) && !main.names(current) && main.at && !(await this.#has(locals.get(current), main.at))) {
+      const holders: Array<{ wire: string; lines: number }> = [];
+      for (const [wire, local] of locals) if (!targets.has(wire) && await this.#has(local, main.at)) holders.push({ wire, lines: copies.get(wire)!.marks.length });
+      const holder = holders.sort((a, b) => b.lines - a.lines || (a.wire < b.wire ? -1 : 1))[0];
+      // (a copy that is only the holder's first part may be the chat itself still arriving: nothing is decided on it)
+      if (!holder || await this.#startOf(locals.get(current), locals.get(holder.wire)!)) return;
+      current = holder.wire;
+    }
+    const isChat = [...targets].filter((v) => main.names(v) || (main.complete && v === current));
     if (isChat.length) { await keep(isChat); return this.#apply(chat); }
-    if (!main.version || !copies.has(main.version)) return;
+    if (!current || !copies.has(current)) return;
     // a copy this device never had is marked at once, so it is never fetched
     const absent = [...targets].filter((v) => !copies.has(v) && d.rep.erased(Buffer.from(v, 'hex')) === null);
     if (absent.length) {
@@ -236,12 +249,12 @@ export class Eraser {
     }
 
     const counting = (c: Copy | undefined): string[] => (c?.marks ?? []).filter((m): m is string => m !== null);
-    const mainMarks = new Set(counting(copies.get(main.version)));
+    const mainMarks = new Set(counting(copies.get(current)));
     const gone = new Set(note.lines);
     for (const v of targets) for (const m of counting(copies.get(v))) if (!mainMarks.has(m)) gone.add(m);
     // other copies that hold deleted lines and nothing of their own are pieces of the deleted version (an older copy, a device's file read again)
     for (const c of copies.values()) {
-      if (c.wire === main.version || targets.has(c.wire)) continue;
+      if (c.wire === current || targets.has(c.wire)) continue;
       const own = counting(c).filter((m) => !mainMarks.has(m));
       if (own.length && own.every((m) => gone.has(m))) { targets.add(c.wire); await d.setFlag(chat, eraseFlag(c.wire, c.marks.length), true); }
     }
@@ -372,6 +385,15 @@ export class Eraser {
     d.refollow(chat);
     step('done');
     if (!waiting) this.#seen.set(chat, seen);   // (what this pass changed makes the next one look once more)
+  }
+
+  async #has(local: Buffer | undefined, at: { lines: number; hash: string }): Promise<boolean> {
+    return !!local && (await this.#d.store.head(local)).lines >= at.lines && (at.lines === 0 || (await this.#d.store.hashAt(local, 0, at.lines)) === at.hash);
+  }
+  async #startOf(part: Buffer | undefined, whole: Buffer): Promise<boolean> {
+    if (!part) return true;
+    const head = await this.#d.store.head(part);
+    return (await this.#d.store.head(whole)).lines >= head.lines && (head.lines === 0 || (await this.#d.store.hashAt(whole, 0, head.lines)) === head.hash);
   }
 
   /** Another chat beside this one (forked from it in a terminal) can still point into this chat's folder for a saved tool result: that keeps it.
