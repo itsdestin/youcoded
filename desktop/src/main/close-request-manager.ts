@@ -57,7 +57,8 @@ export interface CloseRequestManager {
 
 export interface CloseAnswerEffects {
   untrack: (sessionId: string) => void;
-  destroySession: (sessionId: string) => void;
+  /** End the program, not the chat: nobody is told it was closed (session-manager.ts endForWindowClose). */
+  endKeepingChat: (sessionId: string) => void;
   releaseSession: (sessionId: string) => void;
 }
 
@@ -74,7 +75,7 @@ export function applyCloseAnswer(
   if (!answer.close) return false;
   // Closing a window or quitting is not closing a chat: they stay listed and open again at the next launch.
   for (const sid of currentlyOwned) {
-    effects.destroySession(sid);
+    effects.endKeepingChat(sid);
     effects.releaseSession(sid);
   }
   return true;

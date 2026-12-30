@@ -29,7 +29,9 @@ import { registerWithRuntime } from './helpers/register-ipc';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
 import { MESH_LOAD_LIMIT_MS, noteMeshStarting, setActiveMeshUi } from '../src/main/mesh/active';
-import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
+import { bindMeshHost, onAfterExit } from '../src/main/mesh/watch/app-bridge';
+import { applyCloseAnswer } from '../src/main/close-request-manager';
+import { SessionManager } from '../src/main/session-manager';
 import { moveHost } from '../src/main/mesh/move-bridge';
 import { SessionRecords } from '../src/main/session-record';
 import { lastModeOf } from '../src/main/chat-modes';
@@ -91,6 +93,22 @@ const transcriptOfMode = (name: string, id: string, mode: string) => {
   fs.writeFileSync(file, `{"type":"permission-mode","permissionMode":"${mode}","sessionId":"${id}"}\n`);
   return file;
 };
+
+describe('a chat that ends here, and what a device watching it is told', () => {
+  const told = () => { const ids: string[] = []; const stop = onAfterExit((id, push) => { if (push.type === IPC.SESSION_DESTROYED) ids.push(id); }); return { ids, stop }; };
+  it('a window closed on it is not the chat being closed: nothing is said, so the watching tab stays', () => {
+    const keptOpen = new Set<string>();
+    const a = app({ manager: { keptOpen } });
+    const real = new SessionManager();
+    const endForWindowClose = (id: string): void => { real.endForWindowClose(id); if (real.keptOpen.has(id)) keptOpen.add(id); a.manager.emit('session-exit', id, 0); };
+    const t = told();
+    applyCloseAnswer({ close: true, reopen: true }, ['desktop-1'], { endKeepingChat: endForWindowClose, releaseSession: () => {}, untrack: () => {} });
+    expect(t.ids).toEqual([]);
+    a.manager.emit('session-exit', 'desktop-2', 0);   // the program ending any other way is still said, and closes the tab there
+    expect(t.ids).toEqual(['desktop-2']);
+    t.stop();
+  });
+});
 
 describe('a resume the window makes, with the Mesh on', () => {
   // there -> here -> there -> back: what a screen saved earlier (a page's chat, a reopen list, an ended tab) names a file the chat has since left

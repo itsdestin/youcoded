@@ -262,8 +262,8 @@ export function registerIpcHandlers(
   const announceEnded = (sessionId: string, exitCode: number, ...resume: unknown[]): void => {
     const chatId = movedAway.get(sessionId);
     if (chatId === undefined) {
-      // Devices watching the chat hear of the end by the same rule as these screens. Not for a quit (the chat comes back) or a take-over (the tab stays).
-      if (!sessionManager.isShuttingDown() && !takenOver.has(sessionId)) notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode } });
+      // Devices watching the chat hear of the end by the same rule as these screens. Not for a quit or a closed window (the chat was not closed: it comes back) or a take-over (the tab stays).
+      if (!sessionManager.isShuttingDown() && !sessionManager.keptOpen?.has(sessionId) && !takenOver.has(sessionId)) notifyMeshAfterExit(sessionId, { type: IPC.SESSION_DESTROYED, payload: { sessionId, exitCode } });
       // WHY the chat's name too: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it.
       const chat = chatNameOf(sessionId);
       return void sendForSession(sessionId, IPC.SESSION_DESTROYED, chat ? [sessionId, exitCode, resume[0], chat] : [sessionId, exitCode, ...resume]);
