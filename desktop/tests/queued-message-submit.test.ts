@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { routeSessionLive } from '../src/renderer/state/transcript-batch';
 import { sendToClaudeCode, settleSavedQueueSends, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
 import { reusableSend, allUnconfirmedSends } from '../src/renderer/state/unconfirmed-sends';
 import { announce } from '../src/renderer/utils/announce';
@@ -181,5 +182,23 @@ describe('sending to a Claude Code chat goes through the host queue', () => {
     window.localStorage.setItem('youcoded:pending-queue-send:s:odd', JSON.stringify({ kind: 'enqueue', queueId: 'root' }));
     const { action } = queue(); send('still works');
     await vi.waitFor(() => expect(enqueues(action).some(a => a.payload.originalText === 'still works')).toBe(true)); expect(announce).not.toHaveBeenCalled();
+  });
+});
+
+describe('a send pressed while the chat is still linking', () => {
+  const notYet = { status: 'rejected', retryable: true, message: 'Conversation queue is still starting.' };
+  const linked = () => routeSessionLive({ kind: 'queue', sessionId: 'early', queue: [] } as never, { batcher: { push: vi.fn() }, contextTokens: () => null });
+  it('goes as soon as the computer says the queue is there, once, without waiting for the next retry', async () => {
+    let ready = false; const sent: string[] = [];
+    const action = vi.fn(async (_s: string, a: any) => (a.kind === 'identity' ? (ready ? { status: 'identity', identity: ID } : notYet) : (sent.push(a.payload.originalText), queued(a))));
+    (window as any).claude = { session: { queue: { action }, sendInput: vi.fn() } };
+    vi.useFakeTimers();
+    try {
+      send('/compact', {}, 'early'); send('second', {}, 'early');
+      await vi.advanceTimersByTimeAsync(100); expect(sent).toEqual([]);
+      ready = true; linked(); await vi.advanceTimersByTimeAsync(50);
+      expect(sent).toEqual(['/compact', 'second']);
+      await vi.advanceTimersByTimeAsync(20_000); expect(sent).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
   });
 });
