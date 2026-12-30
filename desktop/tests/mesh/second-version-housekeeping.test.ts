@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc, native, nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
+import { wouldBeMissed } from '../../src/main/mesh/entry-copy';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -27,6 +28,34 @@ const CASES: Record<Kind, { talk: Buffer[]; extra: Buffer[]; half: Buffer[]; typ
   native: { talk: ours, extra: [native.modelSwitch(), nl({ type: 'subagent-usage', uuid: 'su1', data: {} })], half: [native.user('half 2'), native.toolUse()], typed: [native.user('typed and never answered')] },
   antigravity: { talk: ours, extra: [nl({ type: 'agy-set', set: { title: 't' }, at: 1 }), nl({ type: 'agy-ignore', uuid: 'none', at: 2 })], half: [native.user('half 2'), native.toolUse()], typed: [native.user('typed and never answered')] },
 };
+
+// What Claude Code 2.1.358 writes on Windows after the last reply, while it closes (the shapes a real computer wrote; the text is made up).
+const system = (subtype: string, more: object = {}): Buffer => ccLine({ type: 'system', subtype, uuid: `y-${subtype}`, version: '2.1.358', ...more });
+const attached = (type: string): Buffer => ccLine({ type: 'attachment', uuid: `a-${type}`, version: '2.1.358', attachment: { type } });
+const plain = (type: string): Buffer => ccLine({ type });
+const CLOSING: Buffer[] = [
+  attached('prompt_snapshot'), plain('last-prompt'), plain('mode'), plain('permission-mode'), plain('atis-latch'), plain('api-request-route'),
+  system('stop_hook_summary', { hookCount: 1 }), system('turn_duration', { durationMs: 822, messageCount: 25 }), plain('cost-state'), plain('data-flow-records'),
+  plain('session-owner'), plain('ai-title'), plain('pr-link'), system('away_summary', { content: 'a recap' }),
+  attached('hook_success'), attached('hook_additional_context'), attached('total_tokens_reminder'), attached('environment'), attached('model'), attached('auto_mode'),
+  attached('deferred_tools_delta'), attached('agent_listing_delta'), attached('mcp_instructions_delta'), attached('skill_listing'),
+];
+describe('lines Claude Code writes while closing', () => {
+  it('none of them is something a person would miss', () => {
+    expect(CLOSING.filter(wouldBeMissed).map(String)).toEqual([]);
+  });
+  it('what a person or the assistant made still counts, and so does a kind nobody knows', () => {
+    const real = [cc.user('typed', { sessionId: SESSION }), cc.block('r', 'end_turn', 'text', { sessionId: SESSION }), attached('file'), attached('queued_command'), system('local_command'), system('a-new-kind'), plain('a-new-kind'), attached('a_new_kind')];
+    expect(real.filter((l) => !wouldBeMissed(l)).map(String)).toEqual([]);
+  });
+  it('an old copy that is longer only in them is not listed, and one with a message of its own still is', async () => {
+    const quiet = await carriedOn('claude-code', CLOSING);
+    expect(await quiet.versions()).toEqual([1, 1]);
+    await W.stopAll();
+    const said = await carriedOn('claude-code', CLOSING, CASES['claude-code'].typed);
+    expect(await said.versions()).toEqual([2, 2]);
+  }, 240_000);
+});
 
 const dirOf = (d: Dev, kind: Kind): string => ({ 'claude-code': d.claudeDir, native: d.nativeDir, antigravity: d.agyDir })[kind];
 

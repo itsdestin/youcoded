@@ -462,10 +462,10 @@ export class ChatStore {
     if (n !== startN || st.passEnd !== end) await this.saveScrubMark(st);
     return report();
   }
-  /** Best effort (N5): the mark is a convenience, and a READ must never fail because the disk is full. */
+  /** Best effort (N5): the mark is a convenience, and a READ must never fail because it could not be written. */
   private async saveScrubMark(st: VState): Promise<void> {
     try { await writeSideFor(this.fs, nodePath.join(st.dir, 'scrub.json'), { role: 'scrub', key: st.key }, { lines: st.scrubMark, passEnd: st.passEnd }); } // DESTRUCTIVE-OK(hint): a progress mark; losing it only repeats work
-    catch (e) { if (!isDiskFull(e)) throw e; }
+    catch { /* benign: a progress mark; losing it only repeats work */ }
   }
 
   /** Run one bounded slice of the rolling integrity scrub (the caller schedules this in the background). */
