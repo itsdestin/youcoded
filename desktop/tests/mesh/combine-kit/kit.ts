@@ -60,7 +60,7 @@ export class SimDev {
       hashAt: async (l: Buffer, _s: number, n: number) => rawHashAt(copyOf(l).lines, n),
       // WHY `i`, not `i + 1`: the real store's reply ends are 0-based positions of the reply's last line (a stand-in with a different rule hid an off-by-one in the takeover point)
       // WHY the real rule (review T1): "every assistant line is a finished reply" hid that a tool call or a lone last reply is NOT confirmed; the takeover cut for such a chat needs the real answer
-      replyEnds: async (l: Buffer) => { let rs: ReplyState | null = null; const confirmed: number[] = []; copyOf(l).lines.forEach((x, i) => { const st = replyEndStep('claude-code', rs, analyseLine('claude-code', x), i); rs = st.rs; confirmed.push(...st.confirmed); }); return { confirmed, pending: null }; },
+      replyEnds: async (l: Buffer) => { let rs: ReplyState | null = null; const confirmed: number[] = []; copyOf(l).lines.forEach((x, i) => { const st = replyEndStep('claude-code', rs, analyseLine('claude-code', x), i); rs = st.rs; confirmed.push(...st.confirmed); }); return { confirmed, pending: (rs as ReplyState | null)?.cand?.n ?? null }; },
       summary: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, conversationLines: c.lines.length, replyEnds: 0, title: null, cwd: null, model: null, lastAppendMs: 1 }; },
     };
     const rv = { decideView: () => ({ devices: () => this.net.devs.map((d) => d.hex), isKnown: () => true, isRemoved: () => false }) };

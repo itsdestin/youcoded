@@ -70,6 +70,16 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
   return best;
 }
 
+// The reply tracker counts a reply only once a later line shows its message is complete, and a copy can end before any does (the computer switched off, no next message). The line says it itself: Claude Code
+// marks every block of a message with its stop reason (what `pending` holds), and the written answer is the message's last block, so a copy ending on it holds a finished answer.
+async function answerAtEnd(store: Pick<ChatStore, 'read'>, local: Buffer, pending: number | null): Promise<number> {
+  if (pending === null) return 0;
+  const got = await store.read(local, 0, pending, pending + 1);
+  if (got === 'evicted' || !got[0]) return 0;
+  const content = (parseLine(got[0])?.message as { content?: Array<{ type?: string }> } | undefined)?.content;
+  return Array.isArray(content) && content.at(-1)?.type === 'text' ? pending + 1 : 0;
+}
+
 /**
  * HOW MUCH of a copy a new host starts with, as a count of lines: the one rule, for taking a chat over and for placing an entry an older build signed with no point.
  *  1. A SEALED head (the holder named its complete chat: no reply was running) is taken whole. Nothing is judged from the lines.
@@ -81,10 +91,11 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
  */
 export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'replyEnds'>, local: Buffer, runtime: RuntimeKind, o: { handed: number | null }): Promise<number> {
   const head = (await store.head(local)).lines;
-  const ends = (await store.replyEnds(local)).confirmed;
+  const { confirmed: ends, pending } = await store.replyEnds(local);
   // WHY +1: a reply end is the 0-based POSITION of its last line, the point is a COUNT of lines kept
   const finished = Math.max(ends.length ? Math.max(...ends) + 1 : 0, o.handed === null ? 0 : Math.min(o.handed, head));
   // (looked for from the FINISHED part, not from the last message: the stopped turn's own prompt is what tells it from a marker left over from before)
   const stopped = await stoppedTurnEnd(store as ChatStore, local, finished, head, runtime);
-  return Math.max(finished, await keepThroughLastPrompt(store, local, runtime, finished), stopped === null ? 0 : stopped + 1);
+  const last = await answerAtEnd(store, local, pending);
+  return Math.max(finished, last, await keepThroughLastPrompt(store, local, runtime, finished), stopped === null ? 0 : stopped + 1);
 }
