@@ -11,7 +11,9 @@ describe('SessionCardMeta shrink order', () => {
     const project = container.querySelector('[data-meta-segment="project"]') as HTMLElement;
     const device = container.querySelector('[data-meta-segment="device"]') as HTMLElement;
     expect(Number(project.style.flexShrink)).toBeGreaterThan(Number(device.style.flexShrink) * 10);
-    expect(parseFloat(project.style.minWidth)).toBeGreaterThanOrEqual(12);
+    // styling-hook: the floor is the name's grid track plus no min-w-0 on the segment (jsdom measures nothing)
+    expect((project.querySelector('.grid') as HTMLElement).style.gridTemplateColumns).toBe('minmax(12ch, max-content) max-content');
+    expect(project.className).not.toContain('min-w-0');
   });
   it('with no device chip and the project here (the Mesh off), the row shrinks as it did before the Mesh', () => {
     const s = { projectPath: '/h/a-rather-long-project-name', size: 230_000, lastModified: Date.now() - 3600_000, sessionId: 's' } as never;
