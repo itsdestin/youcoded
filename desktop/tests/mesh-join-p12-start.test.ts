@@ -29,7 +29,9 @@ import { registerWithRuntime } from './helpers/register-ipc';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
 import { MESH_LOAD_LIMIT_MS, noteMeshStarting, setActiveMeshUi } from '../src/main/mesh/active';
-import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
+import { bindMeshHost, onAfterExit } from '../src/main/mesh/watch/app-bridge';
+import { applyCloseAnswer } from '../src/main/close-request-manager';
+import { SessionManager } from '../src/main/session-manager';
 import { moveHost } from '../src/main/mesh/move-bridge';
 import { SessionRecords } from '../src/main/session-record';
 import { lastModeOf } from '../src/main/chat-modes';
@@ -92,7 +94,42 @@ const transcriptOfMode = (name: string, id: string, mode: string) => {
   return file;
 };
 
+describe('a chat that ends here, and what a device watching it is told', () => {
+  const told = () => { const ids: string[] = []; const stop = onAfterExit((id, push) => { if (push.type === IPC.SESSION_DESTROYED) ids.push(id); }); return { ids, stop }; };
+  it('a window closed on it is not the chat being closed: nothing is said, so the watching tab stays', () => {
+    const real = new SessionManager();
+    const a = app({ manager: { keptOpen: real.keptOpen } });
+    // (the real end: the program's exit is heard inside destroySession, before it returns)
+    real.destroySession = (id: string) => { a.manager.emit('session-exit', id, 0); return true; };
+    const endForWindowClose = (id: string): void => { real.endForWindowClose(id); };
+    const t = told();
+    applyCloseAnswer({ close: true, reopen: true }, ['desktop-1'], { endKeepingChat: endForWindowClose, releaseSession: () => {}, untrack: () => {} });
+    expect(t.ids).toEqual([]);
+    a.manager.emit('session-exit', 'desktop-1', 0);   // the same chat reopened under the same id, then really closed
+    expect(t.ids).toEqual(['desktop-1']);
+    a.manager.emit('session-exit', 'desktop-2', 0);   // the program ending any other way is still said, and closes the tab there
+    expect(t.ids).toEqual(['desktop-1', 'desktop-2']);
+    t.stop();
+  });
+});
+
 describe('a resume the window makes, with the Mesh on', () => {
+  // there -> here -> there -> back: what a screen saved earlier (a page's chat, a reopen list, an ended tab) names a file the chat has since left
+  it('a chat named by an earlier file of it starts on the file it is in now, and the tab says which chat it is', async () => {
+    mesh({ chatKeyFor: () => 'claude-code:own', placedSessionOf: () => 'now-file' });
+    const a = app();
+    const info = await a.create({ resumeSessionId: 'own', cwd: '/tmp' });
+    expect(a.launched().resumeSessionId).toBe('now-file');
+    expect(info.chatId).toBe('claude-code:own');
+  });
+  it('an older file the Resume list hides does too; one holding messages of its own opens as itself', async () => {
+    mesh({ chatKeyFor: () => 'claude-code:own', placedSessionOf: () => 'now-file', chatFacts: async () => [{ chatId: 'claude-code:own', leftovers: ['was-file'] }] });
+    const a = app();
+    await a.create({ resumeSessionId: 'was-file', cwd: '/tmp' });
+    expect(a.launched().resumeSessionId).toBe('now-file');
+    await a.create({ resumeSessionId: 'own-words', cwd: '/tmp' });
+    expect(a.launched().resumeSessionId).toBe('own-words');
+  });
   it('a chat another device has is not started, and the refusal names it', async () => {
     const startPlanFor = vi.fn(async () => null);
     mesh({ startGate: async () => 'claude-code:ord-9', startPlanFor });

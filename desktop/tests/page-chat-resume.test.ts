@@ -46,6 +46,14 @@ describe('reopening a page chat without naming the page', () => {
     expect((await svc.current.assistantChats.list('personal:chores'))[0].usedAt).toBe(before.usedAt);
   });
 
+  it('knows the chat when it is resumed under a newer file than the page saved (moved away and back)', async () => {
+    const { page } = await preparePageChat({ cwd: '/p', resumeSessionId: 'now-file' } as any, ['c1']);
+    const info = { id: 's7', provider: 'claude', cwd: '/p' } as unknown as SessionInfo;
+    pageChatStarted(info, page!, 'now-file', () => {}, () => {});
+    await vi.waitFor(async () => expect(await svc.current.assistantChats.list('personal:chores'))
+      .toMatchObject([{ conversationId: 'c1', sessionId: 's7', live: true }]));
+  });
+
   it('leaves a conversation that is no page’s alone, and one whose page is gone', async () => {
     expect((await preparePageChat({ cwd: '/p', resumeSessionId: 'other' } as any)).page).toBeNull();
     svc.current.store.pageDir = async () => null;

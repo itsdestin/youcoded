@@ -36,3 +36,18 @@ describe('a chat that could not start at launch', () => {
     expect(hook.result.current.state.sessions.map((s) => s.id)).toEqual(['c1', 'c3', 'c2']);
   });
 });
+
+describe('a chat that could not start at launch and has been on another device', () => {
+  it('loses its placeholder when it starts from a newer file of the same chat', async () => {
+    (window as any).claude = { session: { reopenList: async () => [{ id: 'own', skipPermissions: false, provider: 'claude', name: 'Back', cwd: '/w', projectSlug: '-w', place: 0 }] } };
+    const hook = renderHook(() => {
+      const [state, registry] = useSessionRegistry();
+      useUnopenedChats({ ready: true, sessions: state.sessions, registry, select: () => {}, remove: (id) => registry.dispatch({ type: 'remove', id }) });
+      return { state, registry };
+    }, { wrapper: ChatProvider as React.FC<{ children: React.ReactNode }> });
+    await act(async () => {});
+    expect(hook.result.current.state.sessions.map((s) => s.id)).toEqual(['unopened:own']);
+    await act(async () => hook.result.current.registry.dispatch({ type: 'add', arriving: [arriving({ id: 't1', name: 'Back', cwd: '/w', provider: 'claude', resumeSessionId: 'now-file', chatId: 'claude-code:own' } as never, { started: true })] }));
+    expect(hook.result.current.state.sessions.map((s) => s.id)).toEqual(['t1']);
+  });
+});

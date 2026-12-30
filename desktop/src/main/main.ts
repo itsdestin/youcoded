@@ -331,7 +331,7 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   // Ends the chats a closing window's person agreed to end.
   const endSessions = {
     untrack: (sid: string) => untrackClosedChat(sid),
-    destroySession: (sid: string) => sessionManager.destroySession(sid),
+    endKeepingChat: (sid: string) => sessionManager.endForWindowClose(sid),
     releaseSession: (sid: string) => windowRegistry.releaseSession(sid),
   };
   const win = buildAppWindow(opts, {

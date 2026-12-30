@@ -50,6 +50,26 @@ describe('the takeover point', () => {
     const take = [...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number };
     expect(take.atLines).toBe(3); // the question is there once, and nothing after it
   });
+  // Real Claude Code files often end on the answer with only its own bookkeeping after it (no next message, no turn time): a computer switched off then still holds a finished answer.
+  const block = (content: object, stop: string | null, id = 'msg_2') => Buffer.from(JSON.stringify({ type: 'assistant', uuid: `b-${JSON.stringify(content).length}-${stop}`, message: { id, role: 'assistant', stop_reason: stop, content: [content] } }) + '\n');
+  const hook = Buffer.from(JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', uuid: 'sh-1' }) + '\n');
+  const pointFor = async (lines: Buffer[]): Promise<number> => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn(lines);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    return ([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines;
+  };
+  it('a finished answer at the very end of the file comes along', async () => {
+    expect(await pointFor([u1, a1, u2, a2])).toBe(4);
+    expect(await pointFor([u1, a1, u2, block({ type: 'thinking', thinking: 'hm' }, 'end_turn'), a2, hook])).toBe(5);
+    expect(await pointFor([u1, a1, u2, block({ type: 'text', text: 'cut at the length limit' }, 'max_tokens')])).toBe(4);
+  });
+  it('an unfinished one stays out: no stop reason yet, only its thinking so far, or a tool call without its result', async () => {
+    expect(await pointFor([u1, a1, u2, block({ type: 'text', text: 'half a sent' }, null)])).toBe(3);
+    expect(await pointFor([u1, a1, u2, block({ type: 'thinking', thinking: 'hm' }, 'end_turn'), hook])).toBe(3);
+    expect(await pointFor([u1, a1, u2, block({ type: 'text', text: 'let me look' }, 'tool_use'), block({ type: 'tool_use', id: 't1', name: 'Read', input: {} }, 'tool_use')])).toBe(3);
+  });
   // WHY (run 19c): the point is right after the reply, so the copy the new host resumes from holds no line that CONFIRMS that reply. What it was handed as finished still counts when the chat moves on without a new message.
   it('a chat moved on again before any new message keeps the last reply it was handed', async () => {
     const turnTime = Buffer.from(JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid: 'td-1' }) + '\n');
@@ -107,8 +127,8 @@ describe('the takeover point', () => {
   it('no finished reply: a trailing tool result is not a prompt, so the cut stays before the tool call', async () => {
     expect(await cutFor([u1, u2, L.assistantTool('msg_9'), L.toolResult()])).toBe(2);
   });
-  it('a single finished reply that is not yet confirmed is cut off (it reaches the new device as the other copy; nothing is lost)', async () => {
-    expect(await cutFor([u1, a1])).toBe(1);
+  it('a single finished reply comes along although no later line has confirmed it', async () => {
+    expect(await cutFor([u1, a1])).toBe(2);
   });
   it('a helper agent\'s own user line is not the person\'s prompt', async () => {
     expect(await cutFor([u1, L.assistantTool('msg_9'), L.sidechainUser('helper')])).toBe(1);

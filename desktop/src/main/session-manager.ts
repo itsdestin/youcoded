@@ -1112,6 +1112,11 @@ export class SessionManager extends EventEmitter {
   /** True once the app has started quitting (destroyAll ran): closing pipes and queues that are already gone is then expected. */
   isShuttingDown(): boolean { return this.#quitting; }
 
+  /** Sessions ended because their window closed: the program stops, the chat does not. A device watching one is told nothing, as at a quit, and keeps its tab. */
+  readonly keptOpen = new Set<string>();
+  // WHY forgotten at once ('session-exit' is heard before destroySession returns): a reopened chat can get the same id, and closing that one must be said
+  endForWindowClose(id: string): boolean { this.keptOpen.add(id); try { return this.destroySession(id); } finally { this.keptOpen.delete(id); } }
+
   destroyAll(): void {
     this.#quitting = true;
     for (const [id] of this.sessions) {

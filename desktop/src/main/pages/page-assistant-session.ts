@@ -13,6 +13,8 @@ import type { TranscriptEvent } from '../../shared/transcript-event-types';
 /** `reopened`: a page's saved chat opened by another door (Welcome back, the Resume list). */
 export interface PageChatStart {
   id: string; note: string; reopened?: boolean;
+  /** A reopened one: the id the page's record knows this chat by. */
+  savedAs?: string;
   /** The page's name, worn by a new chat until it is titled, so unused page chats can be told apart. */
   standInName?: string;
 }
@@ -23,16 +25,20 @@ export interface PageChatStart {
  *  instructions to the model come from the page on disk, never from a window's or a phone's request. A NEW page
  *  chat starts in the page's project folder (the folder holding Pages/<page>/, so it sits under a real project in
  *  Resume); a resumed one keeps its conversation's own folder. */
-export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: CreateSessionOpts; page: PageChatStart | null }> {
+/** `otherNames`: the other ids this chat has had on this device (a moved chat is resumed under a newer file than the one a page saved). */
+export async function preparePageChat(raw: CreateSessionOpts, otherNames?: string[]): Promise<{ opts: CreateSessionOpts; page: PageChatStart | null }> {
   const { appendSystemPrompt: _callerPrompt, pageId: asked, ...opts } = raw;
   if (opts.provider === 'shell') return { opts, page: null };
   const svc = getPagesService();
   const named = typeof asked === 'string' && asked ? asked : null;
   // WHY looked up: Welcome back and the Resume list reopen a conversation without saying it is a page's chat. The
   // page then thought its chat was closed, asked to open it again, and was thrown back to the main chat.
-  const pageId = named ?? (opts.resumeSessionId
-    ? await svc?.assistantChats.pageOfConversation(opts.resumeSessionId).catch(() => null) // benign: it reopens as an ordinary chat
-    : null);
+  let pageId = named;
+  let savedAs = opts.resumeSessionId;
+  for (const id of named || !opts.resumeSessionId ? [] : [opts.resumeSessionId, ...(Array.isArray(otherNames) ? otherNames : [])]) {
+    pageId = (await svc?.assistantChats.pageOfConversation(id).catch(() => null)) ?? null; // benign: it reopens as an ordinary chat
+    if (pageId) { savedAs = id; break; }
+  }
   if (!pageId) return { opts, page: null };
   const dir = svc ? await svc.store.pageDir(pageId) : null;
   const summary = dir ? (await svc!.store.list()).find((p) => p.id === pageId) : undefined;
@@ -45,7 +51,7 @@ export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: C
   const standInName = !opts.resumeSessionId && !isRealSessionName(opts.name) ? summary.name : undefined;
   return {
     opts: { ...opts, cwd, ...(standInName ? { name: standInName } : {}), ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) },
-    page: { id: summary.id, note, ...(standInName ? { standInName } : {}), ...(named ? {} : { reopened: true }) },
+    page: { id: summary.id, note, ...(standInName ? { standInName } : {}), ...(named ? {} : { reopened: true, savedAs }) },
   };
 }
 
@@ -57,7 +63,7 @@ export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSe
   if (page.standInName) markStandIn(info.id, page.standInName);
   // WHY no pageId on a reopened one: a window that sees it does not switch to the chat, and the person asked for this one.
   if (page.reopened) {
-    void getPagesService()?.assistantChats.reopened(info.id, resumeSessionId!)
+    void getPagesService()?.assistantChats.reopened(info.id, page.savedAs ?? resumeSessionId!)
       .catch((e) => log('WARN', 'Pages', 'could not remember the page chat', { error: String(e) }));
     return;
   }

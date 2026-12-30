@@ -128,7 +128,7 @@ describe('applyCloseAnswer', () => {
       untracked, destroyed, released,
       effects: {
         untrack: (id: string) => untracked.push(id),
-        destroySession: (id: string) => destroyed.push(id),
+        endKeepingChat: (id: string) => destroyed.push(id),
         releaseSession: (id: string) => released.push(id),
       },
     };
