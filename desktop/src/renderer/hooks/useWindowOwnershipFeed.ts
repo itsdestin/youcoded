@@ -64,7 +64,9 @@ export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, set
       if (registry.has(sid) && 'initialAttachments' in info) registry.dispatch({ type: 'patch', id: sid,
         patch: { initialInput: info.initialInput, initialAttachments: info.initialAttachments } });
       // A transfer fires no session:created; a started one must not count as starting.
-      registry.dispatch({ type: 'add', arriving: [arriving(info, { started: !info.awaitingStart })] });
+      // (a moved tab goes last: its place at launch belongs to the window it was put back in)
+      const { launchPlace: _place, ...moved } = info;
+      registry.dispatch({ type: 'add', arriving: [arriving(moved, { started: !info.awaitingStart })] });
       dispatch({ type: 'SESSION_INIT', sessionId: sid });
       if (freshWindow) setSessionId(sid);
       // Always `refill`: main holds this window's pushes until it answers.
