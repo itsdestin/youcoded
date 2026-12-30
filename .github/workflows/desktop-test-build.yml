@@ -144,7 +144,14 @@ jobs:
         run: |
           set -f
           [ "$TEST_ARGS" = all ] && TEST_ARGS=
-          npx vitest run $TEST_ARGS --shard="$SHARD" --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs
+          rc=0; SKIP=
+          # WHY: newest.test's disk-heavy case passes its limit only beside other files on Windows, so in a sharded run it goes first, alone.
+          if [ "$RUNNER_OS" = Windows ] && [ "${SHARD#*/}" -gt 1 ] && [[ " $TEST_ARGS " == *" tests/mesh "* || -z "$TEST_ARGS" ]]; then
+            SKIP=1
+            if [ "${SHARD%/*}" = 1 ]; then npx vitest run tests/mesh/newest.test.ts --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs || rc=1; fi
+          fi
+          MESH_SKIP_NEWEST=$SKIP npx vitest run $TEST_ARGS --shard="$SHARD" --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs || rc=1
+          exit $rc
       - name: Failures and totals
         if: always()
         run: node scripts/mesh-ci-summary.mjs
