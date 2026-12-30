@@ -55,10 +55,33 @@ describe.skipIf(!APART)('two folders that differ only in capitals, on a real dis
     // "Rename all" on the first device brings the other folder over
     const changes = w.devs.get('A')!.project.attentionNow().filter((a) => a.reason === 'capitals-rename').map((a) => ({ path: a.path!, to: a.to! }));
     expect(changes.length).toBeGreaterThan(0);
-    expect(await renameNames(w.devs.get('A')!.root, changes, 0)).toEqual({ renamed: changes.length, left: [] });
+    expect(await renameNames(w.devs.get('A')!.root, changes, -60_000)).toEqual({ renamed: changes.length, left: [] });
     await settle('after the rename'); w.write('B', 'later.txt', 'l\n'); await settle('B saves again');
     expect(steps).toEqual([]);
     expect(w.files('B')).toEqual(w.files('A'));
     for (const d of ['A', 'B']) expect(w.files(d).map((f) => w.read(d, f)!).sort()).toEqual([`edited on B ${round}\n`, 'l\n', `${round % 2 ? 'lower' : 'capital'} ${round}\n`, `mine ${round}\n`, 'new\n', 't\n', `theirs ${round}\n`, 'y\n'].sort());
+  }, 600_000);
+
+  it('two devices that fold names making one new folder two ways, with different files: merged, and both go on syncing', async () => {
+    const w = new FilesWorld(['A', 'B']); const base = (w as unknown as { base: string }).base;
+    if (process.env.CF) for (const n of ['A', 'B']) { const at = path.join(base, n, 'work'); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.symlinkSync(fs.mkdtempSync(path.join(process.env.CF, 'm-')), at); }
+    const extra = process.env.CF ? { foldsNames: true } : {};
+    await w.device('A', extra); await w.device('B', extra);
+    w.write('A', 'start.txt', 's\n'); await w.quiesce({ cap: 80 });
+    w.write('A', 'Trip/plan.md', 'plan\n'); w.write('B', 'trip/photos.md', 'photos\n'); await w.quiesce({ cap: 80 });
+    w.write('A', 'Trip/more.md', 'more\n'); w.write('B', 'trip/plan.md', 'plan, edited\n'); await w.quiesce({ cap: 80 });
+    for (const d of ['A', 'B']) expect(['more', 'photos', 'plan'].map((n) => w.read(d, `trip/${n}.md`))).toEqual(['more\n', 'photos\n', 'plan, edited\n']);
+  }, 600_000);
+
+  it('a clash arriving in a folder already merged: nothing is lost and saving goes on', async () => {
+    const w = new FilesWorld(['A', 'B']); const base = (w as unknown as { base: string }).base;
+    const at = path.join(base, 'A', 'work'); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.symlinkSync(fs.mkdtempSync(path.join(APART!, 'p-')), at, 'junction');
+    if (process.env.CF) { const b = path.join(base, 'B', 'work'); fs.mkdirSync(path.dirname(b), { recursive: true }); fs.symlinkSync(fs.mkdtempSync(path.join(process.env.CF, 'b-')), b); }
+    await w.device('A', { foldsNames: false }); await w.device('B', process.env.CF ? { foldsNames: true } : {});
+    w.write('A', 'Docs/x.md', 'capital\n'); w.write('A', 'docs/y.md', 'y\n'); await w.quiesce({ cap: 80 });
+    w.write('A', 'docs/x.md', 'lower\n'); await w.quiesce({ cap: 80 });
+    w.write('B', 'mine.txt', 'mine\n'); await w.quiesce({ cap: 80 }); await w.quiesce({ cap: 80 });
+    expect([w.read('A', 'mine.txt'), w.read('A', 'Docs/x.md'), w.read('A', 'docs/x.md'), w.read('A', 'docs/y.md')]).toEqual(['mine\n', 'capital\n', 'lower\n', 'y\n']);
+    expect(w.files('A').length).toBeLessThanOrEqual(5);
   }, 600_000);
 });

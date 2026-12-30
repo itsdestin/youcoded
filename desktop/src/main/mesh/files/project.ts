@@ -1310,8 +1310,11 @@ export class MeshProject {
    */
   private async keepAsideMarked(): Promise<void> {
     if (!this.state.aside?.length) return;
-    const listed = new Set((await this.sgit.run(['ls-files', '-z'], { workTree: this.root })).out.split('\0'));
-    const marks = this.state.aside.filter((p) => listed.has(p));
+    const listed = new Set((await this.sgit.run(['ls-files', '-t', '-z'], { workTree: this.root })).out.split('\0'));
+    // (one already without its mark may hold the other file's text: it goes back to what the history has first)
+    const lost = this.state.aside.filter((p) => listed.has(`H ${p}`));
+    if (lost.length) await this.sgit.run(['reset', '-q', 'refs/heads/main', '--', ...lost.slice(0, 200)]);
+    const marks = this.state.aside.filter((p) => listed.has(`H ${p}`) || listed.has(`S ${p}`));
     if (marks.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: marks.join('\0') + '\0' });
   }
 
