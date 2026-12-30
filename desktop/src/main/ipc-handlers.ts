@@ -621,6 +621,8 @@ export function registerIpcHandlers(
     // The page's assistant (pages-finish step 3): a chat for a page gets its note and folder (page-assistant-session.ts).
     const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
     const info = sessionManager.createSession(opts);
+    // (set before the announcement goes out, on the next tick)
+    if (typeof opts.launchPlace === 'number') info.launchPlace = opts.launchPlace;
     if (opts.conversationId && isClaudeCode(opts.provider)) chosenConversationIds.set(info.id, opts.conversationId);
     // A chat that arrives with "Continue when my limit resets" armed goes on waiting here.
     const ownChat = opts.resumeSessionId && sharesWithDevices(opts.provider) && opts.provider !== 'antigravity' ? activeMeshUi()?.chatKeyFor(meshKindOf(opts.provider), opts.resumeSessionId) : undefined;

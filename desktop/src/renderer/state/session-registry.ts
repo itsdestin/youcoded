@@ -133,6 +133,14 @@ function unlist(sessions: any[], id: string): any[] {
   return sessions.some((s) => s.id === id) ? sessions.filter((s) => s.id !== id) : sessions;
 }
 
+const placeOf = (s: any): number | undefined => s.launchPlace ?? s.restored?.place;
+/** A tab put back at launch goes before the ones listed after it and before any with no place; any other tab goes last. */
+function atItsPlace<T>(sessions: T[], info: T): T[] {
+  const place = placeOf(info);
+  const at = place === undefined ? -1 : sessions.findIndex((s) => (placeOf(s) ?? Infinity) > place);
+  return at < 0 ? [...sessions, info] : [...sessions.slice(0, at), info, ...sessions.slice(at)];
+}
+
 export function sessionRegistryReducer(state: SessionRegistryState, action: SessionRegistryAction): SessionRegistryState {
   switch (action.type) {
     case 'add': {
@@ -140,7 +148,7 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
       for (const a of action.arriving) {
         const id = a.info.id;
         if (action.listed !== false) {
-          if (!sessions.some((s) => s.id === id)) sessions = [...sessions, a.info];
+          if (!sessions.some((s) => s.id === id)) sessions = atItsPlace(sessions, a.info);
           else if (action.rename) sessions = withAnnouncedName(sessions, a.info);
         }
         views = fill(views, id, a.view);

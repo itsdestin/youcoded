@@ -475,9 +475,9 @@ export class MeshProjects {
       if (id === THEMES_ID) continue;   // the switch decides: its owner asks again at every start
       // WHY asked again for each one: this list was read before a long loop, and a chat may have moved a record since
       const folder = (await this.folderNow(ids, id)) ?? listedAt;
-      if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
-      { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
+      const seen = await this.lookAt(id, folder);
+      if (seen !== 'ok') { await this.noteAbsent(id, folder, seen); continue; }
       if (this.#closed) return;
       // WHY a stop already known is carried out here, with its record: refused by registerProject instead, a switch-on arriving a moment later found no record to take up
       // (in turn with every other look at the stops: two at once would both set the history aside)
@@ -496,11 +496,12 @@ export class MeshProjects {
   /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
   readonly #absent = new Map<string, { folder: string; told: string; at?: number }>();
   #absentTimer: { cancel(): void } | null = null;
-  private async noteAbsent(id: string, folder: string, because?: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone'): Promise<void> {
-    const why = because ?? await fs.promises.stat(folder).then((st) => (st.isDirectory() ? 'unreadable' : 'missing'), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'unreadable') /* benign: the answer IS the reason */);
-    if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files', scope: id });
+  private async noteAbsent(id: string, folder: string, why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone'): Promise<void> {
+    const before = this.#absent.get(id)?.told;
+    if (before !== why) reportFailure({ what: 'sync a project (its folder is not here, cannot be opened or is not this project\'s; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files', scope: id });
     { const prev = this.#absent.get(id); this.#absent.set(id, { folder, told: why, at: prev?.told === why ? prev.at : this.mesh.now() }); this.#tellAttention(); }
-    this.heldAt(folder)?.project.noteAttention(`project-root-gone:${why}`); this.armAbsent();
+    // WHY cleared first: the earlier answer must not stay listed beside the new one
+    const held = this.heldAt(folder)?.project; if (before && before !== why) held?.clearAttention('project-root-gone'); held?.noteAttention(`project-root-gone:${why}`); this.armAbsent();
     this.lookAtProjects();   // the list of projects must be read again: an open page changes to the missing folder
   }
   private armAbsent(): void {
@@ -521,10 +522,14 @@ export class MeshProjects {
   }
   /** What a look at one project's folder finds: 'ok', or why not. `unreadable` also when the look did not answer in time: a folder that cannot be asked is never "gone" or "empty". */
   private async lookAt(id: string, folder: string): Promise<'ok' | 'missing' | 'unreadable' | 'other' | 'history-gone'> {
+    // WHY "gone" needs the disk to say there is nothing there: a refused or failed look is "cannot be opened", never gone and never "history lost"
+    const notThere = (e: NodeJS.ErrnoException): boolean => e.code === 'ENOENT' || e.code === 'ENOTDIR';
     return this.within((async () => {
-      if (!(await projectFolderIsHere(folder))) return 'missing' as const;
+      if (!(await projectFolderIsHere(folder))) return fs.promises.stat(folder).then((st) => (st.isDirectory() ? 'unreadable' as const : 'missing' as const), (e: NodeJS.ErrnoException) => (notThere(e) ? 'missing' as const : 'unreadable' as const) /* benign: the answer IS the reason */);
       const ident = await meshFolderIdentity(folder, id);
-      return ident === 'ok' ? 'ok' as const : ident === 'none' ? 'history-gone' as const : 'other' as const;
+      if (ident !== 'none') return ident === 'ok' ? 'ok' as const : 'other' as const;
+      const refused = await fs.promises.readdir(path.join(folder, '.youcoded')).then(() => false, (e: NodeJS.ErrnoException) => !notThere(e) /* benign: the answer IS the reason */);
+      return refused ? 'unreadable' as const : 'history-gone' as const;
     })(), 10_000, 'unreadable' as const);
   }
   /** One look at every running project, and at the ones that were told as absent. Never two at once (a second caller gets the run in progress, so nothing is reported twice). */
@@ -542,7 +547,7 @@ export class MeshProjects {
     void this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]).catch((cause) => reportFailure({ what: 'let go of prepared project copies that are no longer wanted', cause, where: 'mesh.files' }));
     const running = [...this.#sharedProjects.values()].filter((h) => !this.#absent.has(h.id));
     const seen = await Promise.all(running.map(async (h) => ({ h, r: await this.lookAt(h.id, h.folder) })));
-    for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r === 'missing' ? undefined : r);
+    for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r);
     for (const [id, a] of [...this.#absent]) {
       const ids = this.#projectIds;
       // WHY within: a hung drive must not end the minute look for good, and one bad record must not stop the others
@@ -552,12 +557,12 @@ export class MeshProjects {
         await this.shareFolder(now).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
         continue;
       }
-      const r = await this.lookAt(id, a.folder);
-      if (r === 'missing' || r === 'unreadable') continue;
+      // WHY decided anew every time: what an earlier look found (a slow drive, a delete still finishing) is never kept for good
+      let r: Awaited<ReturnType<typeof this.lookAt>> | 'empty' = await this.lookAt(id, a.folder);
       // WHY: a folder that was told as empty or unreadable is back only when it has files / can be read again (else it would be "found" and reported again every minute)
-      if (a.told === 'empty' || a.told === 'unreadable') {
+      if (r === 'ok' && (a.told === 'empty' || a.told === 'unreadable')) {
         const names = await this.within(fs.promises.readdir(a.folder).catch(() => null /* benign: still unreadable */), 10_000, null);
-        if (!names || (a.told === 'empty' && names.every((n) => n === '.youcoded'))) continue;
+        if (!names) r = 'unreadable'; else if (a.told === 'empty' && names.every((n) => n === '.youcoded')) r = 'empty';
       }
       if (r === 'ok') {
         this.#absent.delete(id); this.heldAt(a.folder)?.project.clearAttention('project-root-gone'); this.#tellAttention();
@@ -565,8 +570,7 @@ export class MeshProjects {
         this.#projectWatchers.get(this.foldKey(path.resolve(a.folder)))?.nudge();
         await this.registerProject({ id: `project:${id}`, kind: 'project', root: a.folder }, id).catch((cause) => { this.#absent.set(id, a); reportFailure({ what: 'share a project folder again after it came back', cause, where: 'mesh.files' }); });
       } else if (a.told !== r) {
-        this.#absent.set(id, { ...a, told: r, at: this.mesh.now() }); this.#tellAttention(); this.heldAt(a.folder)?.project.clearAttention('project-root-gone'); this.heldAt(a.folder)?.project.noteAttention(`project-root-gone:${r}`);
-        reportFailure({ what: 'sync a project (a different folder is at its place now; it is never taken over)', cause: new Error(`project-root-gone:${r}`), where: 'mesh.files', scope: id });
+        await this.noteAbsent(id, a.folder, r);
       }
     }
   }
@@ -896,7 +900,7 @@ export class MeshProjects {
     if (this.#closed || !held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
     if (held.id === PERSONAL_FILES_ID) for (const d of UNWATCHED_PERSONAL) held.project.unwatched.add(d);
-    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), failingChanged: () => this.onFailingSaves?.(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.mesh.o.log('files', { note: n.slice(0, 80) }), ...this.mesh.o.projectWatch });
+    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), failingChanged: () => this.onFailingSaves?.(), rootGone: (why) => { void (why === 'empty' ? this.noteAbsent(held.id, held.folder, why) : this.lookAt(held.id, held.folder).then((r) => this.noteAbsent(held.id, held.folder, r === 'ok' ? why : r))); }, log: (n) => this.mesh.o.log('files', { note: n.slice(0, 80) }), ...this.mesh.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);

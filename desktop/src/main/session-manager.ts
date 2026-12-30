@@ -53,6 +53,8 @@ export interface CreateSessionOpts {
   skipPermissions: boolean;
   cols?: number;
   rows?: number;
+  /** A chat put back at launch: its tab's place (SessionInfo.launchPlace). */
+  launchPlace?: number;
   /** Resume a previous session by its Claude Code session ID */
   resumeSessionId?: string;
   model?: string;
