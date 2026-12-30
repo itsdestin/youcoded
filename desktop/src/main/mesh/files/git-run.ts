@@ -97,6 +97,14 @@ export class CarrierGit {
   constructor(private readonly o: { gitDir: string; cwd: string; workTree?: string; timeoutMs?: number }) {}
   get gitDir(): string { return this.o.gitDir; }
 
+  private listings: Map<string, GitBytesResult> | null = null;
+  /** While `work` runs, a file list of a version named by its full id is read once. WHY only inside one piece of work and not always: a version never changes,
+   *  but a history can get damaged, and the next round must still meet that. */
+  async readingListsOnce<T>(work: () => Promise<T>): Promise<T> {
+    const outer = this.listings; this.listings ??= new Map();
+    try { return await work(); } finally { this.listings = outer; }
+  }
+
   /** The full argument list a call gets, exposed so a test can assert it. */
   static fullArgs(args: string[]): string[] {
     return [
@@ -144,6 +152,17 @@ export class CarrierGit {
 
   /** Run git; output as bytes. */
   async bytes(args: string[], o: RunOpts = {}): Promise<GitBytesResult> {
+    const list = this.listings;
+    if (!list || args[0] !== 'ls-tree' || o.input !== undefined || o.env || o.maxStdout !== undefined || !args.some((a) => /^[0-9a-f]{40}$/.test(a))) return this.start(args, o);
+    const key = `${o.workTree ?? ''}\0${args.join('\0')}`;
+    const had = list.get(key);
+    if (had) return had;
+    const r = await this.start(args, o);
+    if (r.code === 0) list.set(key, r);
+    return r;
+  }
+
+  private async start(args: string[], o: RunOpts): Promise<GitBytesResult> {
     const timeout = o.timeoutMs ?? this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     // WHY a rejected promise and not a throw out of a sync path: callers already await and handle git failures; this one is named so they can tell it from a broken git
     if (!programsAllowed) return Promise.reject(new CarrierProgramsRefused());
