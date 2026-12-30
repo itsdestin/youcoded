@@ -499,6 +499,7 @@ export class MeshProjects {
   private async noteAbsent(id: string, folder: string, why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone'): Promise<void> {
     const before = this.#absent.get(id)?.told;
     if (before !== why) reportFailure({ what: 'sync a project (its folder is not here, cannot be opened or is not this project\'s; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files', scope: id });
+    process.stderr.write(`DIAG note ${why} ${folder}\n`);
     { const prev = this.#absent.get(id); this.#absent.set(id, { folder, told: why, at: prev?.told === why ? prev.at : this.mesh.now() }); this.#tellAttention(); }
     // WHY cleared first: the earlier answer must not stay listed beside the new one
     const held = this.heldAt(folder)?.project; if (before && before !== why) held?.clearAttention('project-root-gone'); held?.noteAttention(`project-root-gone:${why}`); this.armAbsent();
@@ -510,6 +511,7 @@ export class MeshProjects {
     // WHY re-armed in `finally` (review S5): a look that threw used to end the loop for good
     this.#absentTimer = this.mesh.clock.setTimeout(() => {
       this.#absentTimer = null;
+      process.stderr.write(`DIAG tick ${this.mesh.o.homeFolder?.slice(-12)} ${this.mesh.now()}\n`);
       void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })).finally(() => this.armAbsent());
     }, 60_000);
   }
@@ -547,6 +549,7 @@ export class MeshProjects {
     void this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]).catch((cause) => reportFailure({ what: 'let go of prepared project copies that are no longer wanted', cause, where: 'mesh.files' }));
     const running = [...this.#sharedProjects.values()].filter((h) => !this.#absent.has(h.id));
     const seen = await Promise.all(running.map(async (h) => ({ h, r: await this.lookAt(h.id, h.folder) })));
+    for (const { h, r } of seen) process.stderr.write(`DIAG look ${this.mesh.o.homeFolder?.slice(-12)} ${r} ${fs.existsSync(h.folder)} ${h.folder}\n`);
     for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r);
     for (const [id, a] of [...this.#absent]) {
       const ids = this.#projectIds;
@@ -745,6 +748,7 @@ export class MeshProjects {
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
       // WHY the screens are told: a window that last read the problems while the folder was gone would keep "Sync problem" until something else changed
+      if (this.#absent.has(projectId)) process.stderr.write(`DIAG cleared-by-register ${space.root} ${new Error().stack}\n`);
       if (this.#absent.delete(projectId)) { this.#tellAttention(); this.lookAtProjects(); }   // wherever it is now, it is no longer missing
       if (stop) { await fs.promises.rm(this.stopRecord(projectId), { force: true }); if (stop.folder) setMeshStopped(stop.folder, false); }
     } catch (e) {
