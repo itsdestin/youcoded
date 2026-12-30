@@ -243,6 +243,7 @@ import { handToBuilder, handToView } from './components/automations/use-automati
 import { AUTOMATIONS_PAGE_ID, type AutomationSummary } from '../shared/automation-types';
 import { meshKindOf } from '../shared/mesh-chat-kind';
 import { copyOfCursor } from '../shared/chatsearch-refs';
+import { rowForChat } from '../shared/chat-identity';
 
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
@@ -948,7 +949,7 @@ function AppInner() {
         // project paths; the normal main resume route asks for a model the buddy
         // did not pick and asks consent against the current holder again.
         void window.claude.session.browse().then((rows: any[]) => {
-          const row = rows.find((s) => s.sessionId === action.sessionId);
+          const row = rowForChat(rows, action.sessionId);
           // the buddy window's box, carried over: it is a window of its own
           if (row) keepModelPick(row.mesh?.chatId ?? `${meshKindOf(row.provider)}:${row.sessionId}`, action.binding ? { binding: action.binding } : action.model ? { model: action.model } : null);
           if (row?.projectSlug && row?.projectPath && !row.missingProject) {
@@ -1860,7 +1861,7 @@ function AppInner() {
             // WHY: moved/deep-link entry points have no selected row; look up
             // its display name after opening the tab, never delay consent UI.
             void window.claude.session.browse().then((rows: any[]) => {
-              const row = rows.find((entry) => entry.sessionId === claudeSessionId);
+              const row = rowForChat(rows, claudeSessionId) as any;
               if (typeof row?.name === 'string' && row.name.trim() && attempt.active?.tabId === tab.tabId) {
                 attempt.rename(tab.tabId, row.name);
                 registry.dispatch({ type: 'patch', id: tab.tabId, patch: { name: row.name } });

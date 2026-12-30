@@ -495,6 +495,7 @@ export function registerIpcHandlers(
       // Past the limit nothing can put back a swept file, so a chat without its file is not started empty; it starts once the load ends.
       if (meshStillLoading() && !(await (await import('./mesh/chat-roots')).chatFileHere(resumed.kind, resumed.id))) throw new Error('mesh-start-check-failed');
       checkWindow();
+      opts = await onCurrentFile(opts);   // (putting the chat's lines in place above can have given it a newer file)
     }
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && sharesWithDevices(opts.provider) && opts.cwd) {
       // WHY the alias first: the chat records the folder as the other device has it; a project copied to this device lives at this device's own place for it (and the chat resumes THERE)
@@ -618,13 +619,15 @@ export function registerIpcHandlers(
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     // The page's assistant (pages-finish step 3): a chat for a page gets its note and folder (page-assistant-session.ts).
-    const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
+    const prepared = await preparePageChat(opts, opts.resumeSessionId && isClaudeCode(opts.provider) ? activeMeshUi()?.earlierIds?.(opts.resumeSessionId) : undefined); opts = prepared.opts; checkWindow();
     const info = sessionManager.createSession(opts);
     // (set before the announcement goes out, on the next tick)
     if (typeof opts.launchPlace === 'number') info.launchPlace = opts.launchPlace;
     if (opts.conversationId && isClaudeCode(opts.provider)) chosenConversationIds.set(info.id, opts.conversationId);
     // A chat that arrives with "Continue when my limit resets" armed goes on waiting here.
     const ownChat = opts.resumeSessionId && sharesWithDevices(opts.provider) && opts.provider !== 'antigravity' ? activeMeshUi()?.chatKeyFor(meshKindOf(opts.provider), opts.resumeSessionId) : undefined;
+    // the tab says which chat it runs when its file is named otherwise (renderer: shared/chat-identity.ts)
+    if (ownChat && ownChat !== `${meshKindOf(opts.provider)}:${opts.resumeSessionId}`) info.chatId = ownChat;
     if (ownChat) void activeMeshUi()?.settingsOf(ownChat).then(async (s) => {
       const at = Number(s.limitWait || 0);
       if (at > 0 && sessionManager.getSession(info.id)) await limitResume.carry(info.id, at);
@@ -876,12 +879,26 @@ export function registerIpcHandlers(
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
   // SECOND process on the same conversation. The conversation is registered here, before the first await, on every path (window, phone and Mesh all come through this function), and cleared when the start ends either way.
   const startingConversations = new Map<string, number>();
-  const createSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0], own?: NewChatOwn) => {
-    if (!opts.resumeSessionId) return startSession(event, opts, undefined, own);
-    const conv = opts.resumeSessionId;
-    startingConversations.set(conv, (startingConversations.get(conv) ?? 0) + 1);
-    try { return await createResumed(event, opts); }
-    finally { const n = (startingConversations.get(conv) ?? 1) - 1; if (n <= 0) startingConversations.delete(conv); else startingConversations.set(conv, n); }
+  // WHY: a screen may name a chat by a file it has since left (a page's chats, the reopen list, an ended tab). What starts is the chat's file here now; the older one lacks the newer turns.
+  // Only the chat's own id and the older files the Resume list hides: a file holding messages the chat's file lacks has a row of its own and opens as itself.
+  const onCurrentFile = async <O extends Parameters<SessionManager['createSession']>[0]>(o: O): Promise<O> => {
+    const id = o.resumeSessionId;
+    if (!id || o.meshStart || !isClaudeCode(o.provider)) return o;
+    const ui = activeMeshUi(); const chat = ui?.chatKeyFor('claude-code', id); const now = chat ? ui!.placedSessionOf?.(chat) : null;
+    if (typeof now !== 'string' || now === id) return o;
+    const older = chat === `claude-code:${id}` || !!(await ui!.chatFacts?.(chat!))?.find((f) => f.chatId === chat)?.leftovers?.includes(id);
+    return older ? { ...o, resumeSessionId: now } : o;
+  };
+  const createSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, asked: Parameters<SessionManager['createSession']>[0], own?: NewChatOwn) => {
+    if (!asked.resumeSessionId) return startSession(event, asked, undefined, own);
+    const names = [asked.resumeSessionId];
+    const starting = (conv: string, by: number): void => { const n = (startingConversations.get(conv) ?? 0) + by; if (n <= 0) startingConversations.delete(conv); else startingConversations.set(conv, n); };
+    starting(names[0], 1);
+    try {
+      const opts = await onCurrentFile(asked);
+      if (opts.resumeSessionId !== names[0]) { names.push(opts.resumeSessionId!); starting(names[1], 1); }
+      return await createResumed(event, opts);
+    } finally { for (const conv of names) starting(conv, -1); }
   };
   const createResumed = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0]) => {
     if (!opts.resumeSessionId) return startSession(event, opts);

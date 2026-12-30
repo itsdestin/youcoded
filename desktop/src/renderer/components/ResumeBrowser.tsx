@@ -64,6 +64,7 @@ import { confirmStarted } from './mesh/confirm-started';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
 import { useContentSearch } from './resume-browser/use-content-search';
 import { SearchSnippet } from './resume-browser/SearchSnippet';
+import { rowForChat } from '../../shared/chat-identity';
 
 // ── The conversation preview panel ──────────────────────────────────────────
 // The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
@@ -1071,10 +1072,11 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
   /** `unasked`: the row of a chat continued without the popup; the popup then appears only to say something. */
   const handleMeshContinue = async (p: MeshPrompt | null = meshPrompt, unasked?: PastSession) => {
     const mine = meshPress.current = stopFlag();
-    const s = unasked ?? (p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null);
+    // WHY by the chat's own identity: a chat taken over here before is listed under that file's name, not under the id the Mesh calls it by
+    const s = unasked ?? (p ? rowForChat(sessions, p.fact.chatId) : undefined);
     if (!p) return;
     // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
-    if (!s) { setMeshPrompt({ ...p, busy: false, failure: continueFailure({ reason: 'error' }, p.fact.deviceName) }); return; }
+    if (!s) { reportFailure({ what: 'continue this chat here (the list has no row for it; nothing was asked of the Mesh)', cause: 'no-row', where: 'ResumeBrowser.meshContinue', show: 'log-only' }); setMeshPrompt({ ...p, busy: false, failure: continueFailure({ reason: 'error' }, p.fact.deviceName) }); return; }
     if (!unasked) setMeshPrompt({ ...p, busy: true, failure: undefined });
     // WHY the sign-in stop before taking the chat over (DECISIONS §4; two-computer test: a device with no Claude sign-in took the chat and stalled at Claude's theme chooser). The same question the other "Continue here" asks.
     const why = await refusedHere(p.fact.chatId);

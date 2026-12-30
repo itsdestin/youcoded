@@ -2,6 +2,7 @@
 import type { MeshFetchEvent, MeshFetchFactsResult, MeshFetchFailure, MeshFetchStartResult } from '../../../shared/mesh-devices-types';
 import { abandonCopy, beginCopy, getCopy, noteCopyEvent, rememberCopyMeta } from '../../state/project-copy';
 import { byKind, kindOfChatId } from '../../../shared/mesh-chat-kind';
+import { tabRunsChat } from '../../../shared/chat-identity';
 
 const mesh = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 const failed = (reason: MeshFetchFailure['reason']): { ok: false; failure: MeshFetchFailure } => ({ ok: false, failure: { reason } });
@@ -50,9 +51,9 @@ export const SHOW_CHAT_EVENT = 'youcoded:show-chat';
 export async function showChatHere(chat: string, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<boolean> {
   const id = chat.slice(chat.indexOf(':') + 1);
   for (let i = 0; i < 20; i++) {
-    let list: Array<{ id: string; provider?: string; resumeSessionId?: string; status?: string }> = [];
+    let list: Array<{ id: string; provider?: string; resumeSessionId?: string; chatId?: string; status?: string }> = [];
     try { list = ((await window.claude?.session?.list?.()) ?? []) as typeof list; } catch { /* benign: asked again below */ }
-    const t = list.find((x) => x.status !== 'destroyed' && byKind(kindOfChatId(chat), { 'claude-code': x.resumeSessionId === id, native: x.id === id, antigravity: x.id === id }));
+    const t = list.find((x) => x.status !== 'destroyed' && byKind(kindOfChatId(chat), { 'claude-code': tabRunsChat(x, chat), native: x.id === id, antigravity: x.id === id }));
     if (t) { window.dispatchEvent(new CustomEvent(SHOW_CHAT_EVENT, { detail: { info: t } })); return true; }
     await wait(500);
   }

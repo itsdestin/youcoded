@@ -93,6 +93,22 @@ const transcriptOfMode = (name: string, id: string, mode: string) => {
 };
 
 describe('a resume the window makes, with the Mesh on', () => {
+  // there -> here -> there -> back: what a screen saved earlier (a page's chat, a reopen list, an ended tab) names a file the chat has since left
+  it('a chat named by an earlier file of it starts on the file it is in now, and the tab says which chat it is', async () => {
+    mesh({ chatKeyFor: () => 'claude-code:own', placedSessionOf: () => 'now-file' });
+    const a = app();
+    const info = await a.create({ resumeSessionId: 'own', cwd: '/tmp' });
+    expect(a.launched().resumeSessionId).toBe('now-file');
+    expect(info.chatId).toBe('claude-code:own');
+  });
+  it('an older file the Resume list hides does too; one holding messages of its own opens as itself', async () => {
+    mesh({ chatKeyFor: () => 'claude-code:own', placedSessionOf: () => 'now-file', chatFacts: async () => [{ chatId: 'claude-code:own', leftovers: ['was-file'] }] });
+    const a = app();
+    await a.create({ resumeSessionId: 'was-file', cwd: '/tmp' });
+    expect(a.launched().resumeSessionId).toBe('now-file');
+    await a.create({ resumeSessionId: 'own-words', cwd: '/tmp' });
+    expect(a.launched().resumeSessionId).toBe('own-words');
+  });
   it('a chat another device has is not started, and the refusal names it', async () => {
     const startPlanFor = vi.fn(async () => null);
     mesh({ startGate: async () => 'claude-code:ord-9', startPlanFor });

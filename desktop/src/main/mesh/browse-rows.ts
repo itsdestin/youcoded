@@ -44,7 +44,8 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   const older = new Set<string>();
   // WHY the older file is hidden ONLY when the placed file really has a row (review fix): hiding it on the fact alone made a chat vanish from the list
   // whenever the placed file was missing from `rows`; a duplicate-looking row is better than no row.
-  const listed = new Set(rows.map((r) => r.sessionId));
+  // (a file that is open in a tab is left out of the rows; its chat is no less there)
+  const listed = new Set([...rows.map((r) => r.sessionId), ...(openIds ?? [])]);
   for (const f of facts) if (f.placedAs) { byId.set(f.placedAs, f); if (listed.has(f.placedAs)) older.add(f.sessionId); }
   // WHY (run 16): every move places a fresh file; the older ones are files of this device's own and showed as chats of their own. They are hidden while the chat itself has a row (its own id's, or its placed file's)
   for (const f of facts) if (f.leftovers && (listed.has(f.sessionId) || (!!f.placedAs && listed.has(f.placedAs)))) for (const id of f.leftovers) if (id !== f.sessionId && id !== f.placedAs) older.add(id);
