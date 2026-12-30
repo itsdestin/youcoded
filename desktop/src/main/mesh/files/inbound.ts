@@ -251,6 +251,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
   if (entries.length > MAX_TREE_ENTRIES) issues.push({ code: 'too-many', path: '', detail: `${entries.length} entries` });
   const seen = new Map<string, string>();
   const seenDirs = new Map<string, string>();
+  const spelled = new Map<string, string>();   // each folder as the first kept file under it writes it
   // WHY the ones already set aside go last: the name a device has keeps being the one it has
   const ordered = o.setAside?.size ? [...entries].sort((a, b) => Number(o.setAside!.has(a.path)) - Number(o.setAside!.has(b.path))) : entries;
   // the presentations this tree holds: a file by what is in it, a folder by what it holds at its top
@@ -274,6 +275,10 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
       // a file "a" and a folder "A/b" collide too
       const dirs = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'));
       if (dirs.some((dir) => seen.has(dir)) || (seenDirs.get(key) ?? e.path) !== e.path) { setAside(e.path); continue; }
+      // WHY the whole second folder stays behind ("Docs/" beside "docs/"): git names one folder one way, and with both in play it refuses every save
+      const mine = dirs.map((_, i) => e.path.split('/').slice(0, i + 1).join('/'));
+      if (mine.some((dir, i) => (spelled.get(dirs[i]) ?? dir) !== dir)) { setAside(e.path); continue; }
+      mine.forEach((dir, i) => spelled.set(dirs[i], dir));
       seen.set(key, e.path);
       for (const dir of dirs) if (!seenDirs.has(dir)) seenDirs.set(dir, e.path);
     }
