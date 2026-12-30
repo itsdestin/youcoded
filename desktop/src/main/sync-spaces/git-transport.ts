@@ -407,11 +407,9 @@ export class GitTransport implements SyncTransport {
     if (!fs.existsSync(path.join(gd, 'HEAD'))) {
       fs.mkdirSync(gd, { recursive: true });
       await this.git(space, ['init', '--initial-branch=main']);
-      await this.git(space, ['config', 'user.name', `YouCoded Sync (${this.deviceName})`]);
-      await this.git(space, ['config', 'user.email', 'sync@youcoded.local']);
       // `* -text` in info/attributes: no EOL conversion, so bytes round-trip on every platform.
       // NOT `text=auto`, which overrides core.autocrlf=false and rewrites line endings.
-      await this.git(space, ['config', 'core.autocrlf', 'false']);
+      await this.writeOwnSettings(gd);
       // The phone's git has an empty template folder, so `git init` makes no info/ there.
       await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
       await fs.promises.writeFile(path.join(gd, 'info', 'attributes'), '* -text\n');
@@ -421,6 +419,17 @@ export class GitTransport implements SyncTransport {
     // Async: init runs on the main process (main-blocking-calls.test.ts).
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
     await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), this.baseIgnores(space).join('\n') + '\n');
+  }
+
+  /** WHY written here and not with `git config`: each of those is a program start, and each changes the file, so the next call inspects it again (Windows: most of a
+   *  second on a first copy). The `worktree` line `git init` wrote is left out (forgetWorkFolder). */
+  private async writeOwnSettings(gd: string): Promise<void> {
+    const file = path.join(gd, 'config');
+    const made = (await fs.promises.readFile(file, 'utf8')).replace(/^[ \t]*worktree[ \t]*=.*\r?\n/gim, '');
+    const quoted = (v: string): string => `"${v.replace(/[\x00-\x1f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    const mine = `[user]\n\tname = ${quoted(`YouCoded Sync (${this.deviceName})`)}\n\temail = sync@youcoded.local\n[core]\n\tautocrlf = false\n`;
+    await fs.promises.writeFile(`${file}.yc-new`, made + mine);
+    await fs.promises.rename(`${file}.yc-new`, file);
   }
 
   /** WHY the hidden history never names its folder: `git init` writes it (core.worktree), and the history moves with the folder (a downloaded copy is built under a temporary

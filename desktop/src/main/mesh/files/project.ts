@@ -2669,7 +2669,7 @@ export class MeshProject {
   /** The other half: a whole bundle that was downloaded from `sender` is brought in through the SAME checks an arriving update gets (the carrier repository, the whole-tree scan, the
    *  refusals, secrets kept out of the folder) and written into this folder. `file` is removed. Returns what was brought in and what was refused or held; never throws for a refusal. */
   adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; refused: string | null; dirty: string[] }> {
-    return this.serial(async () => {
+    return this.serial(() => this.sgit.readingListsOnce(async () => {
       await this.loadState();
       const seen: FilesEvent[] = [];
       const prev = this.o.onEvent; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = (e) => { seen.push(e); prev?.(e); };
@@ -2683,7 +2683,7 @@ export class MeshProject {
       const dirty = head ? await this.dirtyFiles() : [];
       // WHY no-room by itself: the caller tells the person why the copy failed, and "out of room" must not read as "unsafe files"
       return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type === 'blocked' && refused.noRoom ? 'no-room' : refused.type) : null, dirty };
-    });
+    }));
   }
 
   // ---- the loop --------------------------------------------------------------------------------------------------------------
