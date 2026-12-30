@@ -15,7 +15,7 @@
 //
 // WHY THE VERSION ID IS COMPUTED, NOT STORED. A chat's first version id is `deriveRootId(set, chat, this device, nonce)` with a nonce that is a plain
 // function of the chat id and a "generation" number. So a lost note cannot make a second, duplicate version: the same chat always maps to the
-// same version id, and "which generation is current" is the highest one this device has already announced.
+// same version id, and "which generation is current" is the highest one this device has already announced (counted from the takeover child, if it has one).
 //
 // WHEN A FILE STOPS BEING A PURE EXTENSION (shrunk, replaced by different bytes, edited in the middle) the old version stays exactly as it was
 // everywhere and the file's new content starts a NEW version of the same chat from line zero (design 5.3, "rewritten"). A diagnostic is logged
@@ -126,6 +126,8 @@ interface Chat {
   pinned?: boolean;
   /** Set on the SECOND file of a chat that exists as two files (same chat id in two folders): the key this file is kept under here, its own copy (version) in the store, its own progress note. The first file keeps the plain chat id. */
   lane?: string;
+  /** What `gen` counts within: the key, or the key plus the takeover child the chat is written into (set by attach). */
+  line?: string;
 }
 /** The key a followed file is kept under: the chat id for the first file of a chat, the lane key for a second file. */
 const keyOf = (c: Chat): string => c.lane ?? c.chatId;
@@ -551,13 +553,15 @@ export class ChatFeed {
   /** Find this chat's current generation (the highest version this device has announced), create the first one if none exists, load the progress note. */
   private async attach(c: Chat): Promise<void> {
     const max = this.#o.maxGenerations ?? 16;
-    let gen = 0;
     const key = keyOf(c);
     const deleted = (v: Buffer): boolean => this.#o.rep.erased?.(v) != null;
-    while (gen + 1 < max && (this.#o.rep.describe(this.versionFor(key, gen + 1)) || deleted(this.versionFor(key, gen)))) gen++;
-    // WHY the takeover child replaces generation 0 only: a chat this device took over writes into the child of that takeover; a later rewrite of the file (generation 1 and up) is a new root version as ever
-    const hosted = gen === 0 && !c.lane ? (await this.#o.hostedVersion?.(c.chatId)) ?? null : null;
-    const version = hosted && !deleted(hosted) ? hosted : this.versionFor(key, gen);
+    // WHY rewrites are numbered from the takeover child: each "Continue here" makes a fresh one, so the limit counts rewrites of a file since it arrived here, never over the chat's whole life
+    const hosted = !c.lane ? (await this.#o.hostedVersion?.(c.chatId)) ?? null : null;
+    const line = hosted ? `${key}\u0000after\u0000${hosted.toString('hex')}` : key;
+    const nth = (n: number): Buffer => (n === 0 && hosted ? hosted : this.versionFor(line, n));
+    let gen = 0;
+    while (gen + 1 < max && (this.#o.rep.describe(nth(gen + 1)) || deleted(nth(gen)))) gen++;
+    const version = nth(gen);
     let state = initAdapterState(this.seedsFor(c.chatId));
     const raw = await readFileIfExists(this.notePath(key));
     if (raw) {
@@ -570,11 +574,12 @@ export class ChatFeed {
         if (n.v === NOTE_VERSION && n.chatId === key && n.gen === gen && sameVersion && s && Number.isSafeInteger(s.offset) && s.offset >= 0 && Number.isSafeInteger(s.lines) && s.lines >= 0 && typeof s.chain === 'string' && /^[0-9a-f]{64}$/.test(s.chain) && typeof s.conv === 'string') state = s;
       } catch (cause) { reportFailure({ what: 'read a chat progress note (the chat is read again from the start; nothing is lost)', cause, where: 'mesh.chat-feed' }); }
     }
+    c.line = line;
     if (!this.#o.rep.describe(version)) await this.create(c, gen, version);   // (a takeover child already exists: become-host.ts made it)
     c.gen = gen; c.version = version; c.state = state; c.attached = true;
   }
   private async create(c: Chat, gen: number, version: Buffer): Promise<void> {
-    await this.#o.rep.createVersion({ version, chatId: c.chatId, runtime: c.runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce: this.nonceFor(keyOf(c), gen) });
+    await this.#o.rep.createVersion({ version, chatId: c.chatId, runtime: c.runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce: this.nonceFor(c.line ?? keyOf(c), gen) });
   }
   private async saveNote(c: Chat, state: AdapterState): Promise<void> {
     await writeFileDurable(this.notePath(keyOf(c)), Buffer.from(JSON.stringify({ v: NOTE_VERSION, chatId: keyOf(c), file: c.path, gen: c.gen, ver: (c.version as Buffer).toString('hex'), state })));
@@ -590,7 +595,7 @@ export class ChatFeed {
       return false;
     }
     this.#o.log?.('chat-rewritten', { reason: why, generation: c.gen + 1, runtime: c.runtime });
-    const gen = c.gen + 1; const version = this.versionFor(keyOf(c), gen);
+    const gen = c.gen + 1; const version = this.versionFor(c.line ?? keyOf(c), gen);
     await this.create(c, gen, version);
     c.gen = gen; c.version = version; c.state = initAdapterState(this.seedsFor(c.chatId));
     await this.saveNote(c, c.state);
