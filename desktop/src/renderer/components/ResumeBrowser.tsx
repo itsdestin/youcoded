@@ -39,8 +39,6 @@ import { useTagRegistry, refreshTagRegistry } from '../hooks/useTagRegistry';
 import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
-import { SyncProblemMark } from './mesh/SyncProblems';
-import { ChatTroubleMark } from './mesh/ChatTrouble';
 import { ChatDot } from './mesh/ChatDot';
 import { failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { announce } from '../utils/announce';
@@ -58,7 +56,7 @@ import { SignInHere } from './mesh/MoveChat';
 import { dropWanted, onWanted, takeWanted } from './mesh/resume-elsewhere';
 import { refusedHere } from './mesh/refused-here';
 import { beginOpening } from './mesh/chat-opening';
-import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
+import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, promptAfterFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
 import { continueWhenArrived, stopFlag } from './mesh/continue-wait';
 import type { MeshContinueResult } from '../../shared/mesh-devices-types';
 import { reportFailure } from '../utils/report-failure';
@@ -1094,7 +1092,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     if (!r?.ok && mine.stopped) return;
     // WHY the offer instead of the dead end: the chat can still continue here without its project
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ chatId: p.fact.chatId }); return; }
-    if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
+    if (!r?.ok) { setMeshPrompt(promptAfterFailure(p, r?.failure ?? { reason: 'error' })); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
     // WHY the engine's model unless the box was changed: it names one picked a moment ago, and the box's default may be a model this computer lacks
@@ -1361,9 +1359,6 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
               Segments joined by "·" rather than a template string, because two are conditional. The timestamp is
               not on the title line: the two icon buttons own the top-right corner. */}
           <SessionCardMeta session={s} showProject={!!showPath} device={s.mesh ? <DeviceChip fact={s.mesh} /> : undefined} />
-          {/* Sync problem mark (owner deck project-copy-3 Q-1): a quiet line under the project, only for a project the engine says needs a person (on this device's own rows too: the engine's list is per device); draws nothing when sync is off */}
-          <SyncProblemMark projectPath={s.projectPath} chatId={s.mesh?.chatId} />
-          <ChatTroubleMark fact={s.mesh} />
         </div>
       </button>
       {/* The two icon buttons, overlaid on the card's top-right corner rather

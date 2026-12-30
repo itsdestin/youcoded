@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): the channels, the store, the mark, the list, "Set up sync again" and the 1,000-project pin.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { meshChannels } from '../src/main/ipc/mesh';
 import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
 import { setActiveMeshUi } from '../src/main/mesh/active';
-import { SyncProblemMark, SyncProblemsDialog, PROBLEM_CHUNK } from '../src/renderer/components/mesh/SyncProblems';
-import { problemLine, problemWords } from '../src/renderer/components/mesh/mesh-words';
+import { SyncProblemNotice, SyncProblemsDialog, PROBLEM_CHUNK } from '../src/renderer/components/mesh/SyncProblems';
+import { problemLine, problemWords, sameProjectWords } from '../src/renderer/components/mesh/mesh-words';
 import { resetSyncProblems, refreshSyncProblems, RETRY_AFTER_MS } from '../src/renderer/state/sync-problems';
 import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
 
@@ -50,19 +50,19 @@ describe('the words', () => {
   });
 });
 
-describe('the mark and the list', () => {
-  it('draws the mark only under a project with a problem, and again after main says "ask again"', async () => {
+describe('the notice in the chat and the list', () => {
+  it('draws the notice only for a project that needs the person, and again after main says "ask again"', async () => {
     const { poke, mesh } = install([]);
-    render(<><SyncProblemMark projectPath="/home/x/notes" /><SyncProblemMark projectPath="/home/x/quiet" /></>);
+    render(<><SyncProblemNotice projectPath="/home/x/notes" /><SyncProblemNotice projectPath="/home/x/quiet" /></>);
     await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
     expect(screen.queryByText('Sync problem')).toBeNull();
-    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'update-never-arrived')], canResetup: true });
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'diverged')], canResetup: true });
     poke();
     expect(await screen.findAllByText('Sync problem')).toHaveLength(1);
   });
-  it('newer files on a device that is off are no "Sync problem": no mark', async () => {
-    const { mesh } = install([{ ...proj('a', 'notes', 'newer-files-elsewhere'), chatIds: ['claude-code:c1'] }]);
-    render(<SyncProblemMark projectPath="/home/x/notes" chatId="claude-code:c1" />);
+  it('what the app retries by itself is not said in the chat', async () => {
+    const { mesh } = install(['newer-files-elsewhere', 'file-kept-changing', 'update-never-arrived', 'transfer-stopped', 'history-rebuilt'].map((r) => ({ ...proj('a', 'notes', r), chatIds: ['claude-code:c1'] })));
+    render(<SyncProblemNotice projectPath="/home/x/notes" chatId="claude-code:c1" />);
     await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalled());
     await refreshSyncProblems();
     expect(screen.queryByText('Sync problem')).toBeNull();
@@ -70,16 +70,17 @@ describe('the mark and the list', () => {
   it('a refused or failing read shows nothing and invents no cause', async () => {
     install([], { syncProblems: vi.fn(async () => ({ ok: false, failure: { reason: 'error' } })) });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);
     await refreshSyncProblems();
     expect(screen.queryByText('Sync problem')).toBeNull();
     warn.mockRestore();
   });
   it('the mark opens that project\'s list with its sentence; same reason for many files is said once', async () => {
-    install([{ ...proj('a', 'notes', 'file-kept-changing', 'a.mov'), items: [{ reason: 'file-kept-changing', path: 'a.mov', at: 1 }, { reason: 'file-kept-changing', path: 'b.mov', at: 2 }] }, proj('b', 'other', 'update-never-arrived')]);
-    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    install([{ ...proj('a', 'notes', 'diverged', 'a.mov'), items: [{ reason: 'diverged', path: 'a.mov', at: 1 }, { reason: 'diverged', path: 'b.mov', at: 2 }] }, proj('b', 'other', 'update-never-arrived')]);
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);
     fireEvent.click(await screen.findByText('Sync problem'));
-    expect(await screen.findAllByText(problemWords.keptChanging)).toHaveLength(1);
+    // once in the list (the notice behind it says it too), however many files have that reason
+    expect(await within(await screen.findByRole('dialog')).findAllByText(sameProjectWords.diverged)).toHaveLength(1);
     expect(screen.queryByText('other')).toBeNull();
   });
   it('"Set up sync again" shows only for a stopped project, asks first, and asks the engine only after the yes', async () => {
@@ -113,37 +114,37 @@ describe('the mark and the list', () => {
   });
   it('the mark shows on this device\'s own rows too (the engine\'s list is per device): it depends only on the project, not on where the chat runs', async () => {
     install([proj('a', 'notes', 'project-root-gone:missing')]);
-    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
   });
   it('two projects with the same name: only the one with the problem is marked (the whole location is compared, slashes and a drive letter\'s case aside)', async () => {
-    install([proj('a', 'notes', 'file-kept-changing')]); // its folder is /home/x/notes
-    render(<><div data-testid="same"><SyncProblemMark projectPath="/home/x/notes/" /></div><div data-testid="other"><SyncProblemMark projectPath="/home/y/notes" /></div></>);
+    install([proj('a', 'notes', 'diverged')]); // its folder is /home/x/notes
+    render(<><div data-testid="same"><SyncProblemNotice projectPath="/home/x/notes/" /></div><div data-testid="other"><SyncProblemNotice projectPath="/home/y/notes" /></div></>);
     await screen.findByText('Sync problem');
     expect(screen.getAllByText('Sync problem')).toHaveLength(1);
     expect(screen.getByTestId('same')).toHaveTextContent('Sync problem');
     expect(screen.getByTestId('other')).not.toHaveTextContent('Sync problem');
   });
   it('a row from another device is marked by its chat id (exact), not by name; a same-named project without that chat is not marked', async () => {
-    install([proj('a', 'notes', 'file-kept-changing', undefined, ['claude-code:c1'])]);
+    install([proj('a', 'notes', 'diverged', undefined, ['claude-code:c1'])]);
     render(<>
-      <div data-testid="mine"><SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c1" /></div>
-      <div data-testid="samename"><SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c2" /></div>
-      <div data-testid="nochat"><SyncProblemMark projectPath="/home/phone/notes" /></div>
+      <div data-testid="mine"><SyncProblemNotice projectPath="/home/phone/notes" chatId="claude-code:c1" /></div>
+      <div data-testid="samename"><SyncProblemNotice projectPath="/home/phone/notes" chatId="claude-code:c2" /></div>
+      <div data-testid="nochat"><SyncProblemNotice projectPath="/home/phone/notes" /></div>
     </>);
     await screen.findByText('Sync problem');
     expect(screen.getAllByText('Sync problem')).toHaveLength(1);
     expect(screen.getByTestId('mine')).toHaveTextContent('Sync problem');
     fireEvent.click(screen.getByText('Sync problem'));
-    expect(await screen.findByText(problemWords.keptChanging)).toBeInTheDocument();
+    expect(await within(await screen.findByRole('dialog')).findByText(sameProjectWords.diverged)).toBeInTheDocument();
   });
   it('an older, slower read never lands after a newer one', async () => {
     let release!: (v: unknown) => void;
     const { mesh } = install([]);
     mesh.syncProblems.mockImplementationOnce(() => new Promise((res) => { release = res; }) as never);
-    render(<SyncProblemMark projectPath="/home/x/notes" />);          // read 1 starts and waits
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);          // read 1 starts and waits
     await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
-    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-kept-changing')], canResetup: true });
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'diverged')], canResetup: true });
     await refreshSyncProblems();                                       // read 2 finishes first: the mark shows
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
     // read 1 finishes last, with old (empty) data; act() flushes its continuation, so no fixed wait is needed
@@ -152,9 +153,9 @@ describe('the mark and the list', () => {
   });
   it('a good older read still lands when the newer read failed (a real "all clear" is not missed)', async () => {
     let releaseOld!: (v: unknown) => void;
-    const { mesh } = install([proj('a', 'notes', 'file-kept-changing')]);
+    const { mesh } = install([proj('a', 'notes', 'diverged')]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
     mesh.syncProblems.mockImplementationOnce(() => new Promise((res) => { releaseOld = res; }) as never);   // read A waits
     const a = refreshSyncProblems();
@@ -170,7 +171,7 @@ describe('the mark and the list', () => {
       const { mesh } = install([]);
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       mesh.syncProblems.mockRejectedValue(new Error('blip'));
-      const { unmount } = render(<SyncProblemMark projectPath="/home/x/notes" />);
+      const { unmount } = render(<SyncProblemNotice projectPath="/home/x/notes" />);
       await vi.advanceTimersByTimeAsync(0);
       expect(mesh.syncProblems).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS + 10);
@@ -180,10 +181,10 @@ describe('the mark and the list', () => {
       unmount(); warn.mockRestore();
     } finally { vi.useRealTimers(); }
   });
-  it('a failed or refused read keeps the last marks', async () => {
-    const { mesh } = install([proj('a', 'notes', 'file-kept-changing')]);
+  it('a failed or refused read keeps the last notice', async () => {
+    const { mesh } = install([proj('a', 'notes', 'diverged')]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
     mesh.syncProblems.mockRejectedValueOnce(new Error('blip')); await refreshSyncProblems();
     expect(screen.getByText('Sync problem')).toBeInTheDocument();
@@ -192,11 +193,11 @@ describe('the mark and the list', () => {
     warn.mockRestore();
   });
   it('a chat newly attached to a project that already has a problem is marked after the chat list changes', async () => {
-    const { mesh, pokeChats } = install([proj('a', 'notes', 'file-kept-changing', undefined, ['claude-code:c1'])]);
-    render(<SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c2" />);
+    const { mesh, pokeChats } = install([proj('a', 'notes', 'diverged', undefined, ['claude-code:c1'])]);
+    render(<SyncProblemNotice projectPath="/home/phone/notes" chatId="claude-code:c2" />);
     await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
     expect(screen.queryByText('Sync problem')).toBeNull();
-    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-kept-changing', undefined, ['claude-code:c1', 'claude-code:c2'])], canResetup: true });
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'diverged', undefined, ['claude-code:c1', 'claude-code:c2'])], canResetup: true });
     pokeChats();
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
   });
@@ -214,7 +215,7 @@ describe('the mark and the list', () => {
     expect(await screen.findByText(problemWords.setUpFailed)).toBeInTheDocument();
   });
   it('1,000 projects in: no more than one chunk is drawn, and "Show more" adds one more', async () => {
-    install(Array.from({ length: 1000 }, (_, i) => proj(`p${i}`, `project-${i}`, 'file-kept-changing', `f${i}`)));
+    install(Array.from({ length: 1000 }, (_, i) => proj(`p${i}`, `project-${i}`, 'diverged', `f${i}`)));
     render(<SyncProblemsDialogHost />);
     await screen.findByText('project-0');
     expect(document.querySelectorAll('[data-sync-problem]').length).toBe(PROBLEM_CHUNK);
@@ -224,5 +225,5 @@ describe('the mark and the list', () => {
 });
 
 // the list opened by itself (the mark opens the same dialog, narrowed to one project)
-function SyncProblemsDialogHost() { return <><SyncProblemMark projectPath="/x/none" /><Opener /></>; }
+function SyncProblemsDialogHost() { return <><SyncProblemNotice projectPath="/x/none" /><Opener /></>; }
 function Opener() { return <SyncProblemsDialog open onClose={() => undefined} />; }

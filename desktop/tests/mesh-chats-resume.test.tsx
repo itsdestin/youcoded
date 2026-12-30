@@ -193,7 +193,8 @@ describe('the list', () => {
   });
   it('a device that is off reads "Phone (offline)"; this device reads "This computer"', async () => {
     mount([row('a', 'off one', { deviceOnline: false }), row('b', 'own one', { isThisDevice: true, deviceName: 'Laptop' })]);
-    expect(await screen.findByText('Phone (offline)')).toBeInTheDocument();
+    // two spans, so a narrow row shortens the name and never "(offline)"
+    expect((await screen.findByText('(offline)', { exact: false })).parentElement?.textContent).toBe('Phone (offline)');
     expect(screen.getByText('This computer')).toBeInTheDocument();
   });
   it('with no second device a row is exactly today’s: its model, no device chip', async () => {

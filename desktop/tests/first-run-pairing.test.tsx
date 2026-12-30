@@ -29,7 +29,7 @@ const press = async (name: string | RegExp) => {
   await act(async () => {});
 };
 const mesh = { on: true, inSet: true, relay: 'ready', devices: [], hosting: null, joining: null, stale: null };
-const card = new RegExp(W.setupJoinTitle);
+const card = /Join an existing network/;
 
 describe('pairing from the first setup screen', () => {
   it('offers no card where devices cannot be paired', async () => {

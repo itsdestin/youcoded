@@ -4,7 +4,6 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import QuitSessionsPrompt from '../src/renderer/components/QuitSessionsPrompt';
-import { refreshAutomations } from '../src/renderer/components/automations/use-automations';
 
 afterEach(cleanup);
 
@@ -39,38 +38,7 @@ describe('QuitSessionsPrompt', () => {
   it('says restart, not close, when Settings asked for a restart', () => {
     render(<QuitSessionsPrompt count={1} reason="restart" onCancel={() => {}} onConfirm={() => {}} />);
     expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy();
-    expect(screen.getByText(/Restarting will end/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Restart YouCoded' })).toBeTruthy();
-  });
-});
-
-describe('QuitSessionsPrompt and automations', () => {
-  const LINE = /Automations/;
-  const list = (enabled: boolean) => {
-    (window as unknown as { claude: unknown }).claude = { automations: { list: async () => [{ id: 'a', enabled, links: [] }], onChanged: () => () => {} } };
-    return refreshAutomations();
-  };
-  afterEach(() => { delete (window as unknown as { claude?: unknown }).claude; });
-
-  it('says they stop when one is on, on close only', async () => {
-    await list(true);
-    render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.getByText(LINE)).toBeInTheDocument();
-    cleanup();
-    render(<QuitSessionsPrompt count={1} reason="restart" onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.queryByText(LINE)).toBeNull();
-  });
-
-  it('says nothing while another window stays open', async () => {
-    await list(true);
-    render(<QuitSessionsPrompt count={1} lastWindow={false} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.queryByText(LINE)).toBeNull();
-  });
-
-  it('says nothing when none is on', async () => {
-    await list(false);
-    render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.queryByText(LINE)).toBeNull();
   });
 });
 

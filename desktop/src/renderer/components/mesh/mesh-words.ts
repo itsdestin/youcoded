@@ -100,8 +100,7 @@ export const W = {
   addedBy: (name: string) => `Added by ${name}`,
   addDevice: 'Add a device',
   joinOther: 'Join another set of devices',
-  // DRAFT: the fourth card of the first setup screen (Q-88)
-  setupJoinTitle: 'Join your devices',
+  // the fourth card of the first setup screen (title approved; the line is a draft)
   setupJoinLine: 'If you already use YouCoded.',
   remove: 'Remove',
   // DRAFT: what pairing lets the other devices do, on the page and behind its (i)
@@ -112,7 +111,7 @@ export const W = {
   aboutBody: ['It can read your chats and files, type into chats on your other devices, and run commands there.', 'Only pair devices that are yours.'],
   // DRAFT: Linux without a password safe, the one start failure whose cause is known
   noSafeExplainer: 'This computer has no password safe to keep your device key in. Set one up (GNOME Keyring or KWallet), then restart YouCoded.',
-  listJoin: 'Join your devices',
+  listJoin: 'Join an existing network',
 
   addTitle: 'Add a device',
   // Destin's words (simplification deck, round 10); the minutes are live.
@@ -120,7 +119,7 @@ export const W = {
   addRenewing: 'a new code',
   addOpening: 'Making a code',
 
-  joinTitle: 'Join your devices',
+  joinTitle: 'Join an existing network',
   joinHow: 'On a device you already use, open Settings > Devices > Add a device. Point this camera at the code.',
   joinTypeInstead: 'Type a code instead',
   joinTypeTitle: 'Type the code',
@@ -255,18 +254,19 @@ export const copyWords = {
   // the strip above the message box (V-1, Q-2 "two", Q-3 "two")
   copying: 'Copying the project',
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
-  // DRAFT, the owner has not decided it
-  stillMissing: (names: string[]) => (names.length === 1 ? `${names[0]} gets the latest changes when it’s back on.` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} get the latest changes when they’re back on.`),
-  // DRAFT, the owner has not decided these
+  // DRAFT, the owner has not decided these: the box behind a project's label, one row per device or per file (the row's title names it)
+  missingHint: 'Gets the latest changes when it’s back on.',
+  waitingHint: 'This carries on by itself when it’s back on.',
   notSynced: {
-    unreadable: (name: string) => `“${name}” can’t be read on this device yet. Close it if it’s open; it carries on by itself.`,
-    unwritable: (name: string) => `“${name}” can’t be updated on this device yet. Close it if it’s open; it carries on by itself.`,
-    blocked: (name: string) => `“${name}” can’t be saved on this device yet. It carries on by itself.`,
-    missing: (name: string) => `“${name}” isn’t on this device yet. It carries on by itself.`,
-    link: (name: string) => `“${name}” is a shortcut, so it isn’t synced.`,
-    repository: (name: string) => `“${name}” is its own Git project, so it isn’t synced.`,
+    unreadable: 'Can’t be read yet. Close it if it’s open.',
+    unwritable: 'Can’t be updated yet. Close it if it’s open.',
+    blocked: 'Can’t be saved yet. It carries on by itself.',
+    missing: 'Not on this device yet. It carries on by itself.',
+    link: 'A shortcut, so it isn’t synced.',
+    repository: 'Its own Git project, so it isn’t synced.',
   },
-  notSyncedMore: (n: number) => (n === 1 ? '1 more file or folder isn’t syncing.' : `${n} more files or folders aren’t syncing.`),
+  notSyncedMore: (n: number) => (n === 1 ? '1 more file or folder' : `${n} more files or folders`),
+  notSyncedMoreHint: 'Not syncing.',
   waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
   // DRAFT: a copy that is queued behind another one, or picked up again after the app restarted (no device is named yet)
   queued: 'Waiting for its turn',
@@ -338,11 +338,11 @@ export const problemWords = {
   renameAll: 'Rename all',
   renameOne: 'Rename',
   renameTitle: (n: number) => `Rename ${n} ${n === 1 ? 'file' : 'files'}`,
-  renameBody: 'The new names appear on every device. Anything that points to an old name won’t find it.',
-  renameNow: 'Now',
-  renameNew: 'New name',
+  renameNewName: (to: string) => `New name: ${to}`,
+  // DRAFT: the window's second title line
+  renameBody: 'Links to the old names will stop working.',
   // DRAFT: the ones that were left out
-  renameLeft: (n: number) => `${n === 1 ? 'This file was' : `These ${n} files were`} not renamed: open or changing, or the new name is taken.`,
+  renameLeft: (n: number) => `Not renamed: ${n === 1 ? 'file' : 'files'} in use, or name taken.`,
   renameFailed: 'The files could not be renamed.',
   general: "This project's sync needs a look.",
   // his words (q10#Q-2); the second form, for a device whose name is not known, is DRAFT
@@ -468,9 +468,9 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
     case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
     // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
+    // the server's room is nothing the person can act on: what opens the chat is the same as when it is simply away
+    case 'server-full':
     case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
-    // DRAFT wording: Destin has not approved it.
-    case 'server-full': return { message: `Our server is full, so this chat can’t be brought here until ${deviceName ?? 'the device that has it'} is on.` };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: stuckWords.downloading };
@@ -644,6 +644,9 @@ export const goneWords = {
   otherProject: 'That folder belongs to a different project, so it was not used.',
 };
 
+/** DRAFT words: in the open chat, when its file can no longer be followed. */
+export const chatStoppedWords = { line: 'This chat has stopped syncing. Your other devices may not have its newest messages.' };
+
 /** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
 export const sameProjectWords = {
   diverged: 'These copies have diverged',
@@ -655,9 +658,3 @@ export const sameProjectWords = {
   no: 'No or not sure, keep both',
 };
 
-/** DRAFT words, not yet approved. */
-export const chatTroubleWords = {
-  waiting: { line: 'Waiting', chip: 'Waiting' },
-  stopped: { line: 'This chat has stopped syncing.', chip: 'Stopped syncing' },
-  unreadable: { get line() { return `An older copy of this chat on this ${deviceNoun()} can't be read.`; }, chip: "Part can't be read" },
-} as const;

@@ -1,4 +1,3 @@
-import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 // Fixed by the interim: a file the chat is bound to is its own file (chat-feed), and a move names a copy only when it is not behind the chat's file (service.finalTranscriptOf).
 // Replays live run 13 (resumed in place, as every reported session id showed; a big first message so the taker's look at the placed file overlaps its re-pointing, which is what the real 500 KB transcripts did):
 // the taker's feed sees the placed file as a SECOND file of the chat (log: chat-in-two-places, kept) and writes it into a separate root copy, so the chat's own copy stops growing and the next taker resumes a stale one. Was: Replays live run 12 (two computers, a chat moved back and forth, four of the moves made mid-reply) through the REAL services, in one process, and asks the only question that matters:
@@ -216,12 +215,10 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     // run 19c: a file made by a move ends right at its reply, with no line confirming it; a turn only that file holds must still keep its row
     fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([...lines.slice(0, 3), prompt(SESSION, 'only here'), reply(SESSION, 'only-here')]));
     expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover holding a finished, unconfirmed turn the chat lacks is not hidden').toEqual([]);
-    // an older file that cannot be read may hold anything: it keeps its row, and the chat says which one cannot be read
+    // an older file that cannot be read may hold anything: it keeps its row
     if (process.platform !== 'win32') {
       const stray = path.join(dir, `${STRAY_A}.jsonl`); fs.writeFileSync(stray, Buffer.concat(lines.slice(0, 3))); fs.chmodSync(stray, 0);
       expect(await A.svc.hideableLeftoversOf(CHAT), 'not hidden').toEqual([]);
-      expect(await A.svc.unreadableLeftoversOf(CHAT)).toEqual([STRAY_A]);
-      expect((await new MeshDevicesUi(A.svc).chatFacts())?.find((f) => f.chatId === CHAT)?.unreadable).toEqual([STRAY_A]);
       fs.chmodSync(stray, 0o600);
     }
     for (const D of [A, B]) {
