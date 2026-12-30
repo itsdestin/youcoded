@@ -103,4 +103,29 @@ describe('a move over a link that leaves questions unanswered', () => {
     release();
     await W.until(there, 'the files arrived after all', 120_000);
   }, 180_000);
+
+  it('asks the computer that has the chat while the files are still coming, not after them', async () => {
+    const { A, B, to, runsOn } = await world();
+    let release!: () => void; const gate = new Promise<void>((done) => { release = done; });
+    const real = SideFiles.prototype.prefetchSideFiles;
+    vi.spyOn(SideFiles.prototype, 'prefetchSideFiles').mockImplementation(function (this: SideFiles, ...a) { return gate.then(() => real.apply(this, a)); });
+    const roles = heardBy(A.svc.status().deviceId);
+    // pressed on B, the computer the chat is going to
+    const pressed = B.svc.moveChatTo(to, CHAT, false, undefined, { press: 'p1', start: false });
+    await W.until(() => roles.includes('give'), 'A was asked while B still waits for the files', 4_000);
+    expect(await runsOn()).toBe(A.svc.status().deviceId);
+    release();
+    expect(await W.during(pressed, 'the move answered')).toEqual({ ok: true });
+  }, 180_000);
 });
+
+/** The requests the device `id` hears, by role. */
+function heardBy(id: string): string[] {
+  const roles: string[] = [];
+  const serve = ChatMover.prototype.serve;
+  vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(function (this: ChatMover, from, a) {
+    if (from !== id) roles.push(a.role);
+    return serve.call(this, from, a);
+  });
+  return roles;
+}

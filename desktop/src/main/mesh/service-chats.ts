@@ -1619,6 +1619,7 @@ export class MeshChats {
     try {
       // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
       let press: string | undefined;
+      let ahead: ReturnType<ChatMover['askAhead']> | undefined;
       if (!check) {
         press = o.press ?? randomBytes(12).toString('hex');
         const p = this.presses.of(chat, press, true); p.to = deviceHex;
@@ -1630,11 +1631,14 @@ export class MeshChats {
           const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };
           // WHY before the move: the move holds the chat, and a fetch can take minutes. A Cancel or a close ends the wait at once
           const ended = new Promise<null>((done) => { p.ended.signal.addEventListener('abort', () => done(null), { once: true }); });
-          const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), press }), ended]);
+          const wanted = { ...o, ...(model ? { model } : {}), press };
+          const fetching = this.#mover.prepare(deviceHex, chat, wanted);
+          ahead = this.#mover.askAhead(deviceHex, chat, wanted);
+          const coming = await Promise.race([fetching, ended]);
           const off = this.presses.refusal(press) ?? coming; if (off) { if (off !== 'chat-arriving') this.mesh.bg('let waiting messages go', this.#mover.release(chat)); return { ok: false, reason: off }; }
         }
       }
-      const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}) });
+      const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}), ...(ahead ? { ahead } : {}) });
       if (!check && !r.ok && !['reply-running', 'message-waiting', 'chat-arriving'].includes(r.reason)) this.mesh.bg('let waiting messages go', this.#mover.release(chat));
       if (!check) this.mesh.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
     } finally { if (!check) { this.#initiated.delete(chat); this.#showOwed(chat); } }
