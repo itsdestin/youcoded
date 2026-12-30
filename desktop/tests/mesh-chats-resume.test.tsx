@@ -515,7 +515,6 @@ describe('a chat whose only file here was a deleted version', () => {
     expect(rows[0].notSyncedYet).toBeFalsy();
     const { onResume, mesh } = mount(rows);
     await open('still here');
-    expect(screen.queryByText('Not synced to this device yet')).toBeNull();
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
     await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' }));

@@ -7,7 +7,7 @@ import { chatsearchDir, metaPath } from './index-store';
 import { asMetaFile, resolveShortIds } from './meta-reader';
 import { readTranscriptSlice, isNativeSpecialist, SESSION_UUID_RE, type SliceCacheEntry } from './transcript-reader';
 import { activeMeshUi } from '../mesh/active';
-import { notHereYet } from '../mesh/browse-rows';
+import { notHereYet } from '../../shared/chat-identity';
 import { meshKindOf } from '../../shared/mesh-chat-kind';
 import { COPY, previewSessionKey } from '../../shared/chatsearch-refs';
 import type { ChatsearchMetaFile } from './index-format';
