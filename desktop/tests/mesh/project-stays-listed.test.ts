@@ -67,6 +67,28 @@ async function pair() {
 }
 const listed = (list: string): Record<string, string> => JSON.parse(fs.readFileSync(list, 'utf8')).projects;
 
+describe('a project folder renamed by hand', () => {
+  // WHY: on the real PC the project page used the new name while sync went on saying the folder was missing
+  it('is followed when the list only names it after the start, and never by name', async () => {
+    const { B, rb, lists } = await pair();
+    await W.stop('B'); const moved = `${rb} renamed`; fs.renameSync(rb, moved);
+    lists.B = { on: [], off: [], all: [] }; const names: string[] = [];
+    const again = await W.boot('B', { oldSyncTwoWay: () => false, syncedProjects: async () => lists.B, listedFolders: () => names });
+    const look = () => (again.svc.projectOwner as unknown as { recheckAbsent(): Promise<void> }).recheckAbsent();
+    const missing = async () => (await again.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).filter((r) => r === 'project-root-gone:missing').length;
+    await W.until(async () => (await missing()) === 1, 'it is told as missing', 60_000);
+    const other = marked('mine\n'); fs.writeFileSync(path.join(other, '.youcoded/mesh-files/owner'), 'mesh-files\nproject: another\n');
+    names.push(other); await look();
+    expect([again.svc.projectShared(other), await missing()]).toEqual([false, 1]);
+    // two folders with the same mark (someone copied it): no guessing, it stays missing
+    const copy = `${rb} copy`; fs.cpSync(moved, copy, { recursive: true }); names.push(moved, copy); await look();
+    expect([again.svc.projectShared(moved), again.svc.projectShared(copy), await missing()]).toEqual([false, false, 1]);
+    names.pop(); await look();
+    expect([again.svc.projectShared(moved), await missing()]).toEqual([true, 0]);
+    expect(await again.svc.localProjectFolder(rb)).toBe(moved);
+  }, 400_000);
+});
+
 describe('a project whose own record cannot be read', () => {
   it('goes on syncing and says so until the record reads again', async () => {
     const { B, rb, lists } = await pair();
