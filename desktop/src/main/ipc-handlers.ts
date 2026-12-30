@@ -56,7 +56,11 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyAfterExit as notifyMeshAfterExit, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
+<<<<<<< HEAD
 import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation, restoreViewWhenLoaded } from './mesh/active';
+=======
+import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation, settleSessionFolder, restoreViewWhenLoaded } from './mesh/active';
+>>>>>>> origin/session/64-mesh-join
 import { noteReopening, reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
@@ -688,7 +692,7 @@ export function registerIpcHandlers(
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
           const resumed = await runtime.agy.resume(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ?? ownEffort ? { effort: opts.effort ?? ownEffort } : {}) });
-          info.cwd = resumed.cwd; // the folder holding the saved chat (manager.ts), which may not be the one the Resume row passed
+          settleSessionFolder(info, resumed.cwd); // the folder holding the saved chat (manager.ts), which may not be the one the Resume row passed
           if (movedNote) runtime.agy.noteForNextMessage(info.id, movedNote);
         } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
@@ -768,7 +772,7 @@ export function registerIpcHandlers(
             throw new Error(refusal);
           } else if (resolvedCwd) {
             // WHY a talk-only chat keeps its scratch folder in the SessionInfo (the window shows a real folder); the host alone is told the store key
-            if (!opts.talkOnly) info.cwd = resolvedCwd; // fix the SessionInfo so downstream (noteSessionStarted, eager model, renderer) reads the validated cwd
+            if (!opts.talkOnly) settleSessionFolder(info, resolvedCwd); // fix the SessionInfo so downstream (noteSessionStarted, eager model, renderer) reads the validated cwd
             didResume = await nativeHost.resume(opts.resumeSessionId, resolvedCwd, opts.binding, opts.talkOnly || opts.contextNote ? { talkOnly: !!opts.talkOnly, note: opts.contextNote } : undefined);
             // Existence is not readability; false means no harness was started.
             if (!didResume) throw new Error('This conversation could not be resumed — its saved data could not be read.');

@@ -34,7 +34,7 @@ const CLOCK_NOTICE = 'mesh-clock';
 /** The clock box at the top of Devices. While it is on screen the floating notice with the same sentence waits unseen (design-2 S-6 has both). */
 export function ClockBox({ skew }: { skew: Parameters<typeof clockWords.line>[0] }) {
   useEffect(() => holdNeedsYouKey(CLOCK_NOTICE), []);
-  return <Callout tone="warning" title={clockWords.title}>{clockWords.line(skew)} {clockWords.fix}</Callout>;
+  return <Callout tone="warning" title={clockWords.title}>{clockWords.line(skew)} {skew.own ? clockWords.fixOwn : clockWords.fix}</Callout>;
 }
 
 export default function DeviceNotices() {

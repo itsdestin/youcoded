@@ -259,6 +259,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       unlistProject: (folder) => { if (removeFolder(folder)) projectsNowChanged(); },
       managedProjects: () => getManagedRoots()?.listProjects().map((p) => p.path) ?? [],
       folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
+      folderTrust: { says: async (folder) => (await import('../mcp-reconciler')).claudeTrustsFolder(folder), record: async (folder) => (await import('../mcp-reconciler')).trustCopiedProject(folder) },
       projectNickname: { get: (folder) => readFolders().find((f) => pathKey(f.path) === pathKey(folder))?.nickname, set: (folder, name) => { if (renameFolder(folder, name)) projectsNowChanged(); } },
       folderCounts: async (folder) => (await import('../artifacts/projects-index')).countsForPeer(folder),
       onRosterChange: () => { tell?.(); svc.lookAtProjects(); },
@@ -388,6 +389,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     });
     // WHY (sync problems, owner deck project-copy-3 Q-1): the windows are poked when any project's list of problems changes, and read the list themselves
     svc.onProjectAttention(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
+    // once now too: a window that asked while the Mesh was starting got an empty list, and what was found meanwhile had nobody to tell
+    pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED);
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
     // WHY a trailing poke (review T4): a poke inside the first second used to be dropped, so a change that came just after another (a placed file) was never announced
     chatsThrottle = trailingThrottle(pokeAll, 1000);

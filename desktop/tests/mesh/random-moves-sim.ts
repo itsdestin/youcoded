@@ -558,7 +558,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if ((await as(d, () => dev[d].svc.mustContinue(CHAT))) || (await as(d, () => dev[d].svc.runsElsewhere(CHAT)))) breaksNow('out-but-gated', `${d}, ${when}, may not start its own chat`);
     };
     dev[d].carrier.setOnline(true);
-    try { await W.until(() => dev[d].svc.removedHere(), `${d} learns it was removed`, 300_000, 1_000); } catch { throw new Broken('hung', `${d} never learned it was removed`); }
+    try { await W.until(() => dev[d].svc.removedHere(), `${d} learns it was removed`, 300_000, 1_000); } catch {
+      const st = dev[d].svc.status() as unknown as Record<string, unknown>;
+      console.log('DIAG114 ' + JSON.stringify({ d, dead: dead.has(d), runs, online: online(d), st, logs: W.logs.filter((l) => /remov|refus|relay|mesh\.|fail/i.test(l)).slice(-60) }));
+      throw new Broken('hung', `${d} never learned it was removed`); }
     await W.quiet(); await free('removed');
     if (leave) { await drive(d, `${d} leaves`, () => dev[d].svc.forgetRemovedSet()); await W.quiet(); await free('having left'); }
     await W.stop(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); await W.elapse(3_000, 1_000); await free('restarted');

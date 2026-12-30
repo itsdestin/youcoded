@@ -116,6 +116,17 @@ describe('random moves between devices', () => {
       }, 120_000);
     }
   }
+  it('DIAG114 sweep', async () => {
+    const out: string[] = [];
+    for (let seed = 96; seed <= 114; seed++) { try { await run(sequence(seed)); dropTmp(); } catch (e) { out.push(`seed ${seed}: ${(e as Error).message}`); } }
+    for (const after of [0, 4, 8, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25, 30, 40]) for (const settle of [true, false]) {
+      const seen: string[] = [];
+      try { await run({ seed: 114, devices: 3, steps: [{ k: 'kill', d: 0, after, settle }, { k: 'remove', d: -1, settle: true }], both: 'more' } as Sequence, (l) => { seen.push(l); }); dropTmp(); }
+      catch (e) { out.push(`after=${after} settle=${settle}: ${(e as Error).message} :: ${seen.filter((l) => /killed|^\d\./.test(l.trim())).join(' / ')}`); }
+      console.log(`DIAG114 done after=${after} settle=${settle} failures=${out.length}`);
+    }
+    console.log('DIAG114 RESULT ' + JSON.stringify(out));
+  }, 2_400_000);
   it(`${seeds.length} seeded sequences keep every promise`, async () => {
     const failed: string[] = []; const shortened = new Set<string>(); let clean = 0;
     for (const seed of seeds) {

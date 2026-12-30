@@ -4,11 +4,13 @@ import { render, cleanup, fireEvent, within, screen, waitFor, act } from '@testi
 import { join } from 'path';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import SessionStrip from '../src/renderer/components/SessionStrip';
+import { SessionDropZone } from '../src/renderer/components/SessionDropZone';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { SESSION_DRAG_MIME, endLocalSessionDrag } from '../src/renderer/session-drag-model';
 import { STATUS_LABEL, type SessionStatusColor } from '../src/renderer/components/StatusDot';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { readStripped, RENDERER } from './helpers/guard-scope';
+import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
 
 // The chat-tab strip (header pills) and its "All sessions" menu, mounted for real. Every
 // scenario is something a person does with a mouse, a finger or the keyboard.
@@ -70,6 +72,7 @@ function freshBody() {
 beforeEach(() => {
   vi.clearAllMocks();
   endLocalSessionDrag();
+  resetWatchStates();
   platform = { platform: 'linux', wayland: true };
   naming = true;
   freshBody();
@@ -370,6 +373,60 @@ describe('dragging a tab on Linux/Wayland (the browser carries the drag)', () =>
     expect(item.getAttribute('aria-disabled') === 'true' || (item as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(item);
     expect(detach.openDetached).not.toHaveBeenCalled();
+  });
+
+  // A tab showing another computer's chat can't be opened in a window of its own yet, so no route offers it.
+  const watchBeta = () => applyWatchState({ sessionId: 'b', hostDevice: 'laptop', version: 'ab', state: 'live' });
+  const isDisabled = (el: HTMLElement) => {
+    const item = el.closest('button, [role="menuitem"]') as HTMLButtonElement;
+    return item.getAttribute('aria-disabled') === 'true' || item.disabled;
+  };
+
+  it('a tab showing another computer\'s chat greys both move entries, as an ended tab does', () => {
+    watchBeta();
+    const { pills, getByText } = mountStrip({ windowDirectory: { leaderWindowId: MY_WINDOW, windows: [
+      { window: { id: 7, label: 'window 2', createdAt: 0 }, sessions: [sess('z', 'zeta')] },
+    ] } as any });
+    fireEvent.contextMenu(pills[1], { clientX: 50, clientY: 20 });
+    expect(isDisabled(getByText(/new window/i))).toBe(true);
+    expect(isDisabled(getByText(/window 2/i))).toBe(true);
+  });
+
+  it('dragged out of the window on Windows or macOS it stays, and still reorders', async () => {
+    platform = { platform: 'win32', wayland: false };
+    watchBeta();
+    const { pills, onReorderSessions } = mountStrip();
+    fireEvent.pointerDown(pills[1], { ...mouse, clientX: 150, clientY: 10 });
+    fireEvent.pointerMove(pills[1], { ...mouse, buttons: 1, clientX: 20, clientY: 400 });
+    fireEvent.pointerUp(pills[1], { ...mouse, clientX: 20, clientY: 400 });
+    await act(async () => { await Promise.resolve(); });
+    expect(detach.detachLive).not.toHaveBeenCalled();
+    expect(detach.detachStart).not.toHaveBeenCalled();
+    expect(detach.dragStarted).not.toHaveBeenCalled();
+    expect(detach.dropResolve).not.toHaveBeenCalled();
+    expect(onReorderSessions).toHaveBeenCalled();
+  });
+
+  it('dragged out on Linux it opens no window', () => {
+    watchBeta();
+    const { pills } = mountStrip();
+    const dt = transfer();
+    fireEvent.pointerDown(pills[1], { ...mouse, clientX: 150, clientY: 10 });
+    fireEvent.dragStart(pills[1], { dataTransfer: dt, clientX: 150, clientY: 10 });
+    dt.dropEffect = 'none';
+    fireEvent.dragEnd(pills[1], { dataTransfer: dt });
+    expect(detach.openDetached).not.toHaveBeenCalled();
+  });
+
+  it('dragged from the list onto the chat it opens no window and offers none', () => {
+    watchBeta();
+    const h = mountStrip({}, { menu: true });
+    const zone = render(<SessionDropZone sessions={THREE} />);
+    const dt = transfer();
+    fireEvent.dragStart(h.grips[1], { dataTransfer: dt });
+    fireEvent.dragEnter(document.body, { dataTransfer: dt });
+    expect(zone.container.querySelector('[data-session-drop-zone]')).toBeNull();
+    fireEvent.dragEnd(h.grips[1], { dataTransfer: dt });
   });
 
   it('on other platforms the pills are not browser drags and a dropped session is not claimed', () => {
