@@ -86,7 +86,7 @@ const MAX_PIECES = 100;
 const LOOK_BACK_MS = 8 * 24 * 3600_000;
 // DRAFT words, not yet approved (also automation-words.ts).
 const UNREACHED = 'Didn’t run: your other devices were out of reach';
-const NOT_STARTED = 'Didn’t run: Devices couldn’t start';
+const NOT_STARTED = 'Not run: syncing with your other devices couldn’t start';
 
 interface Shared { job: StoredAutomation; zone: string; since: number }
 type Fields = Record<string, string | boolean>;
