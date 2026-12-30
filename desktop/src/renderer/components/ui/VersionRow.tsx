@@ -4,7 +4,7 @@ import { SettingRow } from './SettingRow';
 
 /**
  * One kept version of something (a file, a document, a plugin, a theme, a page): when, why, and its button.
- * Shared so the version lists cannot drift apart.
+ * Shaped to fit every version list; only FileVersionsDialog uses it so far.
  */
 export function VersionRow({ title, description, action = 'Restore', busyLabel = 'Restoring…', busy = false, disabled = false, onAction, unavailable }: {
   title: React.ReactNode;
