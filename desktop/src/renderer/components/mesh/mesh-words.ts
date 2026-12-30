@@ -110,7 +110,7 @@ export const W = {
   aboutHeading: 'What a paired device can do',
   aboutBody: ['It can read your chats and files, type into chats on your other devices, and run commands there.', 'Only pair devices that are yours.'],
   // DRAFT: Linux without a password safe, the one start failure whose cause is known
-  noSafeExplainer: 'This computer has no password safe to keep your device key in. Set one up (GNOME Keyring or KWallet), then restart YouCoded.',
+  noSafeExplainer: 'Set up a password manager (GNOME Keyring or KWallet), then restart YouCoded.',
   listJoin: 'Join an existing network',
 
   addTitle: 'Add a device',
@@ -156,7 +156,7 @@ export const W = {
   removeOne: (name: string) => `Remove ${name}`,
   removeMany: (n: number) => `Remove ${n} devices`,
   removing: 'Removing',
-  removePending: 'The removal is saved here and will reach your other devices when this device is back online.',
+  removePending: 'Removal will finish when this device is back online.',
   partialRemoved: (removed: string[], notRemoved: string[]) => `${joinNames(removed)} ${removed.length === 1 ? 'was' : 'were'} removed.${notRemoved.length ? ` ${joinNames(notRemoved)} ${notRemoved.length === 1 ? 'was' : 'were'} not removed.` : ''}`,
 
   // C-9
@@ -203,7 +203,7 @@ export const watchWords = {
   offline: (name: string) => `${name} is offline.`,
   behindOffline: (name: string, lines: number) => `${name} has ${lines} newer ${lines === 1 ? 'line' : 'lines'} and is offline`,
   notSent: (name: string) => `Not sent. ${name} went offline.`,
-  notConfirmed: (name: string) => `${name} did not confirm it got your message.`,
+  notConfirmed: (name: string) => `Your message may not have reached ${name}. Check before sending it again.`,
   stillConnecting: (name: string) => `Not sent. Still connecting to ${name}.`,
   updateNeeded: 'Update YouCoded to keep using this chat.',
   update: 'Update',
@@ -282,9 +282,9 @@ export const copyWords = {
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
   holderOff: (deviceName: string) => `${deviceName} turned off before the copy could start. Nothing was copied.`,
   // DRAFT: the other device will not share this project's location (U8)
-  cannotShare: "The other device will not share this project's location, so it cannot be copied. Nothing was copied.",
+  cannotShare: "This project can’t be copied from that device.",
   // DRAFT: the chat is no longer in the list of chats (U8)
-  chatGone: 'This chat is no longer in your list of chats. Nothing was copied.',
+  chatGone: 'This chat was removed. Nothing was copied.',
   alreadyThere: 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
   // the restricted chat was reopened as it was, with the unsent text
   switchFailed: "The project is here, but the chat could not switch to using its files. The chat is open as before.",
@@ -312,26 +312,26 @@ export const problemWords = {
   confirmBody: (name: string) => `Sync will be set up again for ${name} from its files as they are on this device.`,
   // DRAFT: when setting it up again did not work
   setUpFailed: "Couldn't set up sync again.",
-  neverArrived: 'An update from another device has not arrived yet. It will carry on by itself.',
+  neverArrived: 'Still waiting for changes from another device.',
   // the drawing's own sentence when the device's name is known (the hex id is never shown)
-  neverArrivedFrom: (name: string) => `An update from ${name} has not arrived yet. It will carry on by itself.`,
+  neverArrivedFrom: (name: string) => `Still waiting for changes from ${name}.`,
   // DRAFT: a repair of the project's history could not run right now (usually the disk is full); nothing was changed
-  repairPostponed: 'Sync for this project needs a repair that could not run right now, often because the disk is full. Nothing was changed, and it will be tried again later.',
+  repairPostponed: 'This project may be behind. Check the free space on this device.',
   notSyncing: 'Files in this project aren’t syncing.',
   notSyncingOne: 'A file in this project isn’t syncing.',
   fix: 'Fix',
   stopped: 'Files in this project aren’t syncing.',
   // DRAFT, one per reason
-  rootMissing: "This project's location is missing on this device. Sync carries on by itself when it is back.",
-  rootUnreadable: "This project's location cannot be read right now. Sync carries on by itself when it can.",
-  rootEmpty: "This project's location is empty, so nothing was synced. This keeps your other devices' files safe.",
+  rootMissing: 'Files in this project can’t be found on this device.',
+  rootUnreadable: 'Files in this project can’t be opened right now.',
+  rootEmpty: 'This project is empty here. Put its files back to sync them.',
   rootOther: "A different project is at this project's location now, so this one isn't syncing.",
-  refused: 'Another device keeps refusing updates for this project. Sync for it has stopped.',
-  keptChanging: 'A file kept changing, so it was not synced yet. It will be tried again by itself.',
+  refused: 'Files in this project aren’t syncing.',
+  keptChanging: 'A file isn’t synced yet. Close it if it’s open.',
   // DRAFT: the engine rebuilt a damaged history by itself; it clears itself
-  historyRebuilt: 'Sync for this project had a problem and was repaired. It is catching up with your other devices by itself.',
+  historyRebuilt: 'This project is catching up.',
   // DRAFT: a file another device deleted could not be moved to the trash, so it stayed
-  trashFailed: 'A file deleted on another device could not be moved to the trash, so it was left in place here.',
+  trashFailed: 'A file deleted on another device is still on this one.',
   windowsName: (name: string, to: string) => `Windows can’t save “${name}”. Rename it to “${to}” to sync it there.`,
   // his picture (Q-79); "Rename" for one file
   windowsNames: (n: number) => `Windows can’t save ${n} files.`,
@@ -351,7 +351,7 @@ export const problemWords = {
   // DRAFT: the ones that were left out
   renameLeft: (n: number) => `Not renamed: ${n === 1 ? 'file' : 'files'} in use, or name taken.`,
   renameFailed: 'The files could not be renamed.',
-  general: "This project's sync needs a look.",
+  general: 'Files in this project aren’t syncing.',
   // his words (q10#Q-2); the second form, for a device whose name is not known, is DRAFT
   newerElsewhere: (name?: string) => (name ? `${name} has newer files and is offline` : 'Another device has newer files and is offline'),
 } as const;
@@ -359,7 +359,7 @@ export const problemWords = {
 export const QUIET_PROBLEMS: ReadonlySet<string> = new Set(['repair-postponed', 'history-rebuilt', 'trash-failed', 'newer-files-elsewhere']);
 
 /** The sentence for one reason code. `file` is what the engine named, with the name it suggests. */
-export function problemLine(reason: string, deviceName?: string, file?: { path?: string; to?: string }): string {
+export function problemLine(reason: string, deviceName?: string, file?: { path?: string; to?: string }, fallback: string = problemWords.general): string {
   const P = problemWords;
   if (reason === 'windows-name' && file?.path) return file.to ? P.windowsName(file.path, file.to) : P.windowsNameHere(file.path);
   if (reason === 'capitals-name' && file?.path && file.to) return P.capitalsName(file.to, file.path);
@@ -377,8 +377,11 @@ export function problemLine(reason: string, deviceName?: string, file?: { path?:
   if (reason === 'trash-failed') return P.trashFailed;
   if (reason.startsWith('transfer-stopped')) return P.refused;
   if (reason.startsWith('file-kept-changing')) return P.keptChanging;
-  return P.general;
+  return fallback;
 }
+
+/** WHY not a comparison with the general sentence: known reasons say the same words, and only an unknown one offers a bug report. */
+export const unknownReason = (i: { reason: string; path?: string; to?: string }): boolean => problemLine(i.reason, undefined, i, '') === '';
 
 /** The size as the app writes sizes elsewhere (GB with one decimal from 1 GB up, MB below). */
 export function copySize(bytes: number): string { return formatBytes(bytes); }
@@ -446,46 +449,46 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
   if (f.here && f.reason !== 'update-needed' && f.reason !== 'claude-missing' && f.reason !== 'chat-not-found' && !f.reason.startsWith('agy-')) return { message: "This device couldn't start this chat." };
   switch (f.reason) {
     case 'off': return { message: 'Devices is not switched on.' };
-    case 'not-in-set': return { message: 'This device is not part of a set of devices yet.' };
-    case 'relay-not-ready': return { message: 'This device is offline right now, so it cannot make a code.' };
-    case 'joining-another': return { message: 'This device is joining another set, so it cannot add a device at the same time.' };
-    case 'hosting-invite': return { message: 'This device is showing a code. Close it before joining another device.' };
+    case 'not-in-set': return { message: 'Pair this device first.' };
+    case 'relay-not-ready': return { message: 'Connect to the internet to get a code.' };
+    case 'joining-another': return { message: 'Finish joining first, then add a device.' };
+    case 'hosting-invite': return { message: 'Close your code first, then join.' };
     case 'removed-device': return { message: 'The other devices removed this device earlier, so they cannot add it back this way.' };
-    case 'bad-code': return { message: 'That is not a full code. It is 19 letters and digits.' };
-    case 'wrong-code': return { message: 'The other device did not accept that code. Check it and try again.' };
-    case 'code-closed': return { message: 'The other device closed that code. Make a new one there.' };
-    case 'busy': return { message: 'The other device is busy with another pairing. Try again in a moment.' };
+    case 'bad-code': return { message: 'Enter all 19 letters and digits.' };
+    case 'wrong-code': return { message: 'That code didn’t work. Check it and try again.' };
+    case 'code-closed': return { message: 'That code closed. Get a new one on the other device.' };
+    case 'busy': return { message: 'The other device is busy. Try again in a moment.' };
     case 'declined': return { message: 'The other device did not pair this device.' };
     case 'declined-here': return { message: 'You cancelled. Nothing was paired.' };
-    case 'meeting-ended': return { message: 'The other device ended the pairing before it finished.' };
+    case 'meeting-ended': return { message: 'Pairing didn’t finish. Try again.' };
     case 'cannot-reach': return { message: 'This device could not connect to start pairing.' };
     case 'too-many-devices': return { message: 'Together these would be more devices than one set can hold. Remove some first.' };
     case 'same-set': return { message: 'These devices are already paired.' };
     case 'refused-other': return { message: 'The other device could not combine these two sets.' };
-    case 'question-changed': return { message: 'The question changed while you were looking. Check the new one.' };
+    case 'question-changed': return { message: 'This just changed. Check it again.' };
     // Super-host refusals (phase 2). DRAFT wording for the wording pass: each says only what was checked.
     case 'phone': return { message: 'A phone cannot be the super-host. Choose a computer.' };
-    case 'no-secret-store': return { message: 'This computer has no safe place to keep the key, so it cannot be the super-host.' };
-    case 'no-chat-store': return { message: 'Chats are not being kept on this device, so it cannot be the super-host.' };
+    case 'no-secret-store': return { message: 'This computer can’t be the super-host.' };
+    case 'no-chat-store': return { message: 'This device can’t be the super-host.' };
     case 'not-holder': return { message: 'Only the super-host itself can stop being the super-host.' };
     case 'name-empty': return { message: 'The name cannot be blank.' };
     case 'name-too-long': return { message: 'That name is too long. Use 120 characters or fewer.' };
     case 'not-an-active-device': return { message: 'That device is no longer in your list.' };
-    case 'not-in-preview': return { message: 'Those devices are not the ones that were shown. Nothing was removed. Open Remove again.' };
+    case 'not-in-preview': return { message: 'Nothing was removed. Open Remove again.' };
     case 'device-is-on': return { message: 'That device is on now, so it was not removed.' };
-    case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
-    case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
+    case 'not-stale-now': return { message: 'That device was used recently, so it was kept.' };
+    case 'chat-checking': return { message: 'Still checking this chat. Try again in a moment.' };
     // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
     // the server's room is nothing the person can act on: what opens the chat is the same as when it is simply away
     case 'server-full':
-    case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
+    case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'Turn on your other devices to open this chat.' };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: stuckWords.downloading };
     case 'already-here': return { message: 'This device already runs this chat.' };
     case 'reply-running': return { message: REPLY_RUNNING_LINE };
     case 'message-waiting': return { message: MESSAGE_WAITING_LINE };
-    case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
+    case 'model-missing': return { message: 'That device can’t run this chat’s model. Pick another device.' };
     case 'signed-out': return { message: `Claude isn’t signed in on ${deviceName ?? 'that device'}.` };
     // the Cloud providers card's own words
     case 'claude-missing': return { message: 'Claude Code is not installed' };
@@ -497,8 +500,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'update-needed': return { message: watchWords.updateNeeded };
     case 'agy-notice': return { message: `Start a new Antigravity chat ${f.here ? 'here' : 'there'} once, to accept its notice.` };
     case 'cannot-start': return { message: `${deviceName ?? 'That device'} couldn’t start this chat.` };
-    case 'device-offline': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: 'That device is not connected right now. Try again when it is on.' };
-    case 'no-answer': return { message: 'That device did not answer.' };
+    case 'device-offline': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: 'That device is off. Turn it on and try again.' };
+    case 'no-answer': return { message: 'That device didn’t answer. Try again.' };
     case 'project-missing': return { message: 'That device does not have this chat\'s project.' };
     // DRAFT: told to the device that lost when two devices tried to take one chat; names where it runs now
     case 'chat-moved-first': return { message: `This chat moved to ${typeof f.detail === 'string' && f.detail ? f.detail : (deviceName ?? 'another device')} first.` };
@@ -546,6 +549,7 @@ export const backupWords = {
 export const clockWords = {
   title: "Clocks don't match",
   fix: 'Turn on automatic date and time on both devices.',
+  fixOwn: 'Turn on automatic date and time.',
   // "about 5 minutes", "about 1 hour": the gap is always over two minutes when this is shown
   gap(seconds: number): string {
     const m = Math.round(Math.abs(seconds) / 60);
@@ -553,7 +557,7 @@ export const clockWords = {
   },
   line(c: { peerName: string | null; seconds: number; own?: boolean }): string {
     // DRAFT words, not yet approved.
-    if (c.own) return `This device's clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead'}, so automations don't run on it.`;
+    if (c.own) return 'Automations are off here because this device’s clock is wrong.';
     const who = c.peerName ?? 'A paired device';
     return `${who}'s clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead of'} this device's, so direct connections at home are paused.`;
   },
@@ -657,7 +661,7 @@ export const chatStoppedWords = { line: 'This chat isn’t syncing to your other
 
 /** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
 export const sameProjectWords = {
-  diverged: 'These copies have diverged',
+  diverged: 'Two copies of this project don’t match.',
   title: 'Is this the same project?',
   has: (name: string, device: string) => `This device already has a project called “${name}”, and so does ${device}.`,
   combined: 'If they are the same project, they are combined and no file is replaced.',

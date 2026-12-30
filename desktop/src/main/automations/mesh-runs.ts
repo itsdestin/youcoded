@@ -85,8 +85,8 @@ const MAX_PIECES = 100;
 /** Far enough back for a weekly schedule's last time. */
 const LOOK_BACK_MS = 8 * 24 * 3600_000;
 // DRAFT words, not yet approved (also automation-words.ts).
-const UNREACHED = 'Not run: couldn’t reach your other devices';
-const NOT_STARTED = 'Not run: syncing with your other devices couldn’t start';
+const UNREACHED = 'Didn’t run: your other devices were out of reach';
+const NOT_STARTED = 'Didn’t run: Devices couldn’t start';
 
 interface Shared { job: StoredAutomation; zone: string; since: number }
 type Fields = Record<string, string | boolean>;
@@ -380,7 +380,7 @@ export class MeshRuns {
         why = await this.d.cannotRun(job);
         // Pass it on: the others now pick without this device. When nobody is left, the next look records why.
         if (why) { await mesh.write(job.id, { cannot: `${slot}|${[...not, set.self].join(',')}` }); return; }
-      } else why = (await this.d.cannotRun(job)) ?? 'No device that is on can run it.';
+      } else why = (await this.d.cannotRun(job)) ?? 'Turn on a device that can run it.';
 
       const read = await mesh.records();
       const stuck = (why = UNREACHED): void => { this.blocked.set(job.id, { slot, why }); };
