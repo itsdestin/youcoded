@@ -56,7 +56,7 @@ const CLOCK_SLACK_MS = 60_000;
 /** Is what is on disk later than `time`? Data written without a `savedAt` is dated by the file. */
 async function newerThan(file: string, savedAt: unknown, time: number): Promise<boolean> {
   let stamp = typeof savedAt === 'string' ? Date.parse(savedAt) : NaN;
-  if (Number.isNaN(stamp)) stamp = (await fs.stat(file)).mtimeMs;
+  if (Number.isNaN(stamp)) stamp = Math.floor((await fs.stat(file)).mtimeMs);   // whole milliseconds, like a savedAt: a file and an edit of the same one are not "later"
   return stamp > time && stamp <= Date.now() + CLOCK_SLACK_MS;
 }
 const PINS_DIR = '.pins';
