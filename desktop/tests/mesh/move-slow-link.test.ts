@@ -145,9 +145,6 @@ describe('a move over a link that leaves questions unanswered', () => {
   }, 180_000);
 });
 
-/** B's helper file, wherever Claude keeps it there. */
-const helperOn = (dir: string): string => String(fs.readdirSync(dir, { recursive: true }).find((f) => String(f).endsWith(path.join(ID, 'subagents', 'agent-a1.jsonl'))) ?? '');
-
 /** What B hears from A and asks of A about the files, in order. */
 function sinceHandOver(a: string, b: string) {
   const seen: string[] = heardBy(b);
