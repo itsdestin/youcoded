@@ -56,11 +56,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyAfterExit as notifyMeshAfterExit, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
-<<<<<<< HEAD
-import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation, restoreViewWhenLoaded } from './mesh/active';
-=======
 import { activeMeshUi, meshBootNoted, meshLoaded, meshStillLoading, meshSettled, ownConversation, settleSessionFolder, restoreViewWhenLoaded } from './mesh/active';
->>>>>>> origin/session/64-mesh-join
 import { noteReopening, reopenOpenChats } from './reopen-open-chats';
 import { createReadState } from './read-state-wiring';
 import { chatKeysFor } from './ipc/session';
