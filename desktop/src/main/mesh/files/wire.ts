@@ -33,16 +33,19 @@ const MAX_PROJECT_ID = 64;
 const SHA1_HEX = /^[0-9a-f]{40}$/;
 
 /** "My head is `tip`, which holds `count` commits." `ack`: this is an answer; answers are never answered (so two devices exchange one pair and never loop). */
-export interface TipBody { project: string; tip: string; count: number; ack: boolean; /** this device rebuilt its history after losing it and has not yet taken another device's in (project.ts: rejoin) */ rejoin?: boolean; /** the tree this device held at its last Stop of this project; left out when it was never stopped */ stopped?: string; /** its history names big files that are still on their way here (files/large.ts) */ lacking?: boolean; /** which run of syncing this is (ProjectOptions.run) */ run?: number }
+export interface TipBody { project: string; tip: string; count: number; ack: boolean; /** this device rebuilt its history after losing it and has not yet taken another device's in (project.ts: rejoin) */ rejoin?: boolean; /** the tree this device held at its last Stop of this project; left out when it was never stopped */ stopped?: string; /** its history names big files that are still on their way here (files/large.ts) */ lacking?: boolean; /** what that device can never have here (its own list, LeftOut 'name' and 'capitals') */ cannot?: Cannot[]; /** which run of syncing this is (ProjectOptions.run) */ run?: number }
 // WHY the flag is left out unless true: the usual frame is unchanged
-export const tipBody = (b: TipBody): CborValue => ({ project: b.project, tip: b.tip, count: b.count, ack: b.ack, ...(b.rejoin ? { rejoin: true } : {}), ...(b.stopped ? { stopped: b.stopped } : {}), ...(b.lacking ? { lacking: true } : {}), ...(b.run ? { run: b.run } : {}) });
+export interface Cannot { path: string; why: 'name' | 'capitals' }
+export const CANNOT_MAX = 200;
+const isCannot = (c: unknown): c is Cannot => !!c && typeof (c as Cannot).path === 'string' && (c as Cannot).path.length <= 500 && ((c as Cannot).why === 'name' || (c as Cannot).why === 'capitals');
+export const tipBody = (b: TipBody): CborValue => ({ project: b.project, tip: b.tip, count: b.count, ack: b.ack, ...(b.rejoin ? { rejoin: true } : {}), ...(b.stopped ? { stopped: b.stopped } : {}), ...(b.lacking ? { lacking: true } : {}), ...(b.cannot?.length ? { cannot: b.cannot.map((c) => ({ path: c.path, why: c.why })) } : {}), ...(b.run ? { run: b.run } : {}) });
 export function parseTipBody(body: unknown): TipBody {
   return guard(() => {
     const m = asMap(body, 'tip body'); 
     if (typeof m.ack !== 'boolean') throw new RangeError('ack flag');
     if (m.rejoin !== undefined && m.rejoin !== true) throw new RangeError('rejoin flag');
     const tip = asText(m.tip, 'tip', 40); if (!SHA1_HEX.test(tip)) throw new RangeError('tip id');
-    return { project: projectId(m.project), tip, count: asUint(m.count, 'count', 1 << 28), ack: m.ack, ...(m.rejoin ? { rejoin: true } : {}), ...(typeof m.stopped === 'string' && SHA1_HEX.test(m.stopped) ? { stopped: m.stopped } : {}), ...(m.lacking === true ? { lacking: true } : {}), ...(typeof m.run === 'number' ? { run: m.run } : {}) };
+    return { project: projectId(m.project), tip, count: asUint(m.count, 'count', 1 << 28), ack: m.ack, ...(m.rejoin ? { rejoin: true } : {}), ...(typeof m.stopped === 'string' && SHA1_HEX.test(m.stopped) ? { stopped: m.stopped } : {}), ...(m.lacking === true ? { lacking: true } : {}), ...(Array.isArray(m.cannot) ? { cannot: m.cannot.slice(0, CANNOT_MAX).map((c) => asMap(c, 'cannot entry')).map((c) => ({ path: c.path, why: c.why })).filter(isCannot) } : {}), ...(typeof m.run === 'number' ? { run: m.run } : {}) };
   });
 }
 

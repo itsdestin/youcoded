@@ -6,6 +6,7 @@
 //
 // When the switch is OFF this returns null having done nothing but read `<userData>/mesh-switch.json` (and found nothing):
 // no folder, no file, no socket, no timer.
+import { hasHost, onHostEvent } from '../headless/host-bridge';
 import { chatRootDirs } from './chat-roots';
 import { appAutomationMesh } from './automations-port';
 import os from 'os';
@@ -26,6 +27,7 @@ import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
 import { AgyStore } from '../agy/store';
 import type { MeshChatKind } from '../../shared/mesh-chat-kind';
+import { firstDeviceName } from '../sync-spaces/device-registry';
 
 export interface MeshBootInput {
   userData: string;
@@ -236,7 +238,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const sealer = { get kind() { return under.kind; }, seal: (b: Buffer) => under.seal(b), open: (b: Buffer) => under.open(b) };
     if (dry) {
       // WHY (review S4): the trial start of the switch-over proves the new sync CAN start (the key store opens, the device list reads) without doing any of its work: nothing reads a chat folder, opens a connection, watches a project or places a file.
-      const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
+      const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: await firstDeviceName(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
       started = trial;
       await trial.start();
       return { stop: async () => { await trial.stop(); } };
@@ -262,7 +264,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       onRosterChange: () => { tell?.(); svc.lookAtProjects(); },
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),
-      userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
+      userData: i.userData, sealer, testMode: sw.testMode, deviceName: await firstDeviceName(), platform: i.platform ?? process.platform, log: event,
       // for "Delete this version": the older sync's backup copies of chats, and the chat search index
       transcriptCopies: async () => (await import('../conversations/service')).getConversationStore()?.root() ?? null,
       searchDir: chatsearchDir(os.homedir()),
@@ -274,7 +276,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       replicator: on('YOUCODED_MESH_REPLICATOR'),
       chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
       // The same-wifi direct path (direct/index.ts). A shipped build reads nothing from the environment: a list of addresses there is a rig's tool.
-      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event) },
+      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event), knock: (await import('./direct')).systemKnock(undefined, event) },
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
@@ -282,9 +284,12 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       // WHY the power monitor (review N1): a wake from sleep is the one network change the app is told about; the service dials the relay again and moves its same-wifi listener then (and the carrier's own 5 s look catches the rest). Loaded late so the mesh-off path never pulls electron in.
       networkEvents: (cb) => {
         let off = (): void => undefined; let dead = false;
+        // WHY the phone's "on screen again" too: a phone has no wake event, and this is the moment its connections must be back
+        let shown = true;
+        const unshown = hasHost() ? onHostEvent((name, params) => { if (name !== 'foreground') return; const on = !!(params as { on?: boolean } | null)?.on; if (on && !shown) cb(); shown = on; }) : (): void => undefined;
         void import('electron').then(({ powerMonitor }) => { if (dead) return; powerMonitor.on('resume', cb); off = () => { powerMonitor.removeListener('resume', cb); }; })
           .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer waking so same-wifi can re-listen', cause, where: 'mesh.boot-hook' })));
-        return () => { dead = true; off(); };
+        return () => { dead = true; unshown(); off(); };
       },
       sleepEvents: (cb) => {
         let off = (): void => undefined; let dead = false;
@@ -337,7 +342,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const wentDown = new Promise<unknown>((resolve) => { svc.onLiveFailed = resolve; });
     await svc.start();
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
-    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), alone: () => svc.deviceOwner.noOtherDevice(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0, renamed: (f, name) => svc.renameProject(f, name) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), waiting: () => svc.waitingProjects(), stillMissing: () => svc.stillMissingProjects(), notSyncing: () => svc.notSyncingProjects(), alone: () => svc.deviceOwner.noOtherDevice(), retry: (f) => svc.retryProject(f), stop: (f, everywhere, tokens) => svc.stopFolder(f, everywhere, tokens), stopped: async (f) => (await svc.stoppedProjectAt(f)) !== null, again: (f) => svc.syncAgain(f), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => liveStops(await svc.settingsOf(projectKey(n))).length > 0, renamed: (f, name) => svc.renameProject(f, name) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); svc.lookAtProjects(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');

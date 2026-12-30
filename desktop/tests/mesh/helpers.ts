@@ -24,7 +24,19 @@ export function dropTmp(): void {
     for (const e of fs.readdirSync(path.dirname(d))) if (e.startsWith(`${path.basename(d)}-`)) gone(path.join(path.dirname(d), e));
   }
 }
-afterEach(dropTmp);
+// WHY not dropTmp alone: Windows refuses to remove a folder while a git started in it still runs (seconds after a stop at most), and dropTmp waits without letting this process feed or drain that git,
+// so it would never end. Every test folder is removed here first, waiting with await, and fails if it is still held after 10 s
+afterEach(async () => {
+  for (const d of made) {
+    for (const start = Date.now(); ;) {
+      try { await fs.promises.rm(d, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); break; } catch (e) {
+        if (Date.now() - start > 10_000) throw e;
+        await new Promise((r) => setTimeout(r, 100));   // settle: asked again
+      }
+    }
+  }
+  dropTmp();
+}, 60_000);
 
 /** All files below a folder, relative, sorted. */
 export function listFiles(dir: string): string[] {

@@ -2,7 +2,7 @@
 // of discovery feeding one set of connections, speaking the handshake in proto.ts and the messages in messages.ts.
 //
 // THE RULES THIS FILE ENFORCES (security MUST 7, threat model W-2 to W-5):
-//  * LISTEN only on private-range interfaces we were told about, never a VPN or public address; refuse a caller whose address is not private.
+//  * LISTEN only on private-range and Tailscale interfaces we were told about, never another VPN or a public address; refuse a caller whose address is not of the same kind.
 //  * Plain TCP and the handshake only: a web page can only speak HTTP, which is not a valid first message, so it is hung up on silently.
 //    (The listener never reads an `Origin` header because it never speaks HTTP at all.)
 //  * BEFORE the handshake finishes: exactly one fixed-size message in, nothing out unless the proof checks, a 5-second deadline, a limit
@@ -14,15 +14,17 @@
 // "the device(s) it was meant for took it": the receiving link (Link.receiveOffered) saves the frame and its replay record to disk and only
 // THEN does this side get its acknowledgement. No acknowledgement (a dead wifi, a crash) fails the hold, the link keeps the same sealed bytes
 // and offers them again, on this path or another: the receiver's replay table makes the second copy harmless.
+import { createHash } from 'node:crypto';
 import net from 'net';
 import { reportFailure } from '../../report-failure';
 import { peekHeader } from '../crypto/frames';
 import { random, u32 } from '../crypto/bytes';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { Carrier } from '../link';
-import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
+import { type Discovery, isLoopback, isPrivateAddress, isTailnetRange, tailnetAddresses } from './discovery';
+import type { Knock } from './knock';
 import { encodeAsk, parseAsk, type Ask } from './messages';
-import { MAX_WHERE_HOSTS, sameNetworkPair, networkMark, sameNetworkMark, portsForMinute, type Where } from './where';
+import { MAX_WHERE_HOSTS, sameNetworkPair, tailnetPair, networkMark, sameNetworkMark, portsForMinute, type Where } from './where';
 import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, ReplayCache, Responder } from './proto';
 
 export interface DirectLimits {
@@ -84,6 +86,8 @@ export interface DirectOptions {
   remembered?: { list: Array<[string, Remembered]>; save: (list: Array<[string, Remembered]>) => void };
   /** How other devices are found. Omitted: only devices that dial us (or that `dial()` is told about) connect. */
   discovery?: Discovery | null;
+  /** Says "I am here" to the home network and hears others say it (knock.ts). Omitted: neither. */
+  knock?: Knock | null;
   now?: () => number;
   limits?: Partial<DirectLimits>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -210,6 +214,7 @@ export class DirectCarrier implements Carrier {
     if (this.#recheck) clearInterval(this.#recheck); this.#recheck = null;
     await this.#syncing.catch(() => { /* benign: a failed re-listen is already logged by its caller; this only waits for it to end */ });
     this.#o.discovery?.stop();
+    this.#o.knock?.stop();
     for (const p of [...this.#peers.values()]) this.drop(p, 'switched-off');
     for (const sk of this.#sockets) sk.destroy();
     await Promise.all([...this.#servers.values()].map((sv) => new Promise<void>((r) => sv.close(() => r()))));
@@ -226,12 +231,14 @@ export class DirectCarrier implements Carrier {
       now: () => this.now(),
       found: (h, p, older) => this.dial(h, p, older),
     });
+    this.#o.knock?.start((from) => this.heardKnock(from));
+    this.sayHere();
     // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
     // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
     let ticked = this.now();
     this.#recheck = setInterval(() => {
       // A tick this late means the process was frozen (a phone in the background, a shut lid): coming back counts as a start.
-      const gap = this.now() - ticked; ticked = this.now(); if (gap > this.#lim.recheckMs * 2) this.revive();
+      const gap = this.now() - ticked; ticked = this.now(); if (gap > this.#lim.recheckMs * 2) void this.wake();
       this.revalidate(); void this.refreshIfAddressesChanged(); this.callRemembered();
     }, this.#lim.recheckMs);
     this.#recheck.unref?.();
@@ -270,7 +277,7 @@ export class DirectCarrier implements Carrier {
     if (sig === this.#hostsSeen || this.now() < this.#retryAt) return;
     // WHY remembered only after a bind that worked (review): storing it first made a failed listen look done, and nothing ever tried again. A failure waits 1 s, then 2, 4 ... up to 30 s before the next try.
     const ok = await this.syncServers();
-    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; this.#change.forEach((cb) => cb('addresses')); return; }
+    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; this.#change.forEach((cb) => cb('addresses')); this.callNow(); this.sayHere(); return; }
     this.#retryWait = Math.min(30_000, this.#retryWait ? this.#retryWait * 2 : 1_000);
     this.#retryAt = this.now() + this.#retryWait;
     this.log('direct-refresh-failed');
@@ -278,15 +285,17 @@ export class DirectCarrier implements Carrier {
   // The address list without the "refused" log line hosts() writes (a polled look must not log every few seconds).
   private hostsQuiet(): string[] {
     const want = typeof this.#o.bindHosts === 'function' ? this.#o.bindHosts() : this.#o.bindHosts;
-    return want.filter((h) => isPrivateAddress(h) || (this.#o.allowLoopback === true && isLoopback(h)));
+    const tailnet = tailnetAddresses();
+    return want.filter((h) => isPrivateAddress(h) || tailnet.includes(h) || (this.#o.allowLoopback === true && isLoopback(h)));
   }
   /** The wifi changed: listen on the interfaces that exist now. */
   async refreshInterfaces(): Promise<void> { if (this.#started && !this.#stopped) await this.syncServers(); }
   private hosts(): string[] {
     const want = typeof this.#o.bindHosts === 'function' ? this.#o.bindHosts() : this.#o.bindHosts;
+    const tailnet = tailnetAddresses();
     return want.filter((h) => {
-      const ok = isPrivateAddress(h) || (this.#o.allowLoopback === true && isLoopback(h));
-      if (!ok) this.log('direct-bind-refused'); // WHY refused loudly: a public or VPN address must never get a listener
+      const ok = isPrivateAddress(h) || tailnet.includes(h) || (this.#o.allowLoopback === true && isLoopback(h));
+      if (!ok) this.log('direct-bind-refused'); // WHY refused loudly: a public or other VPN address must never get a listener
       return ok;
     });
   }
@@ -313,22 +322,31 @@ export class DirectCarrier implements Carrier {
       };
       let s: net.Server;
       try {
-        try { s = await bind(this.#port || this.#o.port || 0); }
+        const usual = this.#servers.size ? this.#port : (this.#o.port ?? this.usualPort(h) ?? this.#port);
+        try { s = await bind(usual); }
         // WHY a fallback port only when nothing is listening yet (review): the old port may now belong to another program; with no listener left, a fresh one is better than none. With others still bound the announced port must stay.
-        catch (e) { if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE' && this.#servers.size === 0 && this.#port !== 0) { this.#port = 0; s = await bind(0); } else throw e; }
+        catch (e) { if (['EADDRINUSE', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '') && this.#servers.size === 0 && usual !== 0) { this.#port = 0; s = await bind(0); } else throw e; }
       } catch { this.log('direct-listen-failed'); all = false; continue; }
       // WHY checked after the wait: stop() may have run while this listen was in flight; a listener must not outlive it
       if (this.#stopped) { s.close(); continue; }
-      if (!this.#port) this.#port = (s.address() as net.AddressInfo).port;
+      if (!this.#servers.size) this.#port = (s.address() as net.AddressInfo).port;
       this.#servers.set(h, s);
     }
     return all;
+  }
+  /** WHY made and not picked: the same after every start on the same home network, so the address the others remember still answers. WHY from a secret of this device and the network: nobody watching can follow it from one network to another. */
+  private usualPort(host: string): number | null {
+    const mark = networkMark(host); if (!mark) return null;
+    const [ip, mask] = mark.v4.split('/');
+    const range = ip.split('.').map((x, i) => Number(x) & Number(mask.split('.')[i])).join('.');
+    return 21_000 + createHash('sha256').update('youcoded-mesh/v1/listen-port\0').update(this.#o.identity.signSeed).update(`${range}/${mask}`).digest().readUInt16BE(0) % 10_000;
   }
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#recheck) clearInterval(this.#recheck);
     await this.#syncing.catch(() => { /* benign: a failed re-listen is already logged by its caller; stop() only waits for it to end */ });   // WHY: let a listen already in flight finish (it closes itself, see syncServersNow) before the listeners are counted
     this.#o.discovery?.stop();
+    this.#o.knock?.stop();
     for (const p of [...this.#peers.values()]) this.drop(p, 'stopped');
     for (const s of this.#sockets) s.destroy();
     await Promise.all([...this.#servers.values()].map((s) => new Promise<void>((r) => s.close(() => r()))));
@@ -347,8 +365,11 @@ export class DirectCarrier implements Carrier {
   }
 
   // ---------------------------------------------------------------- the two sides of a handshake
-  private okCaller(addr: string | undefined): boolean {
-    return !!addr && (isPrivateAddress(addr) || (this.#o.allowLoopback === true && isLoopback(addr)));
+  /** `local`: the address of this device the connection is on. A Tailscale address takes callers from Tailscale's range only, every other one private callers only. */
+  private okCaller(addr: string | undefined, local: string | undefined): boolean {
+    if (!addr) return false;
+    if (this.#o.allowLoopback === true && isLoopback(addr)) return true;
+    return local && tailnetAddresses().includes(local) ? isTailnetRange(addr) : isPrivateAddress(addr);
   }
   private track(sock: net.Socket): void {
     this.#sockets.add(sock);
@@ -362,7 +383,7 @@ export class DirectCarrier implements Carrier {
     this.track(sock);
     const addr = sock.remoteAddress?.replace(/^::ffff:/, '');
     // Refused BEFORE any read: not a private caller, or too many handshakes already (W-3).
-    if (!this.okCaller(addr) || this.#stopped || !this.#active || (this.#pre.get(addr as string) ?? 0) >= this.#lim.perAddress || this.#preTotal >= this.#lim.global) { sock.destroy(); return; }
+    if (!this.okCaller(addr, sock.localAddress?.replace(/^::ffff:/, '')) || this.#stopped || !this.#active || (this.#pre.get(addr as string) ?? 0) >= this.#lim.perAddress || this.#preTotal >= this.#lim.global) { sock.destroy(); return; }
     const a = addr as string;
     this.#pre.set(a, (this.#pre.get(a) ?? 0) + 1); this.#preTotal++;
     // Two clocks: a short one for the whole first message (idle callers are dropped fast), a longer one for the finish. A caller counts as "raw" until
@@ -437,16 +458,72 @@ export class DirectCarrier implements Carrier {
       const here = local ? networkMark(local) : null;
       if (this.hasPeer(hex)) continue;
       const same = !!here && sameNetworkMark(r.net, here);
-      this.log('direct-recall', { why: same ? 'calling' : here ? 'other-network' : 'network-unknown' });
-      if (!same || !r.mine) continue;
-      const ports = portsForMinute(r.where.punch, r.mine, slot);
-      this.call(hex, { ...r.where, punch: ports.theirs }, ports.mine);
+      const tail = tailnetPair(this.hostsQuiet(), r.where.hosts);
+      this.log('direct-recall', { why: same || tail ? 'calling' : here ? 'other-network' : 'network-unknown' });
+      if (same && r.mine) {
+        const ports = portsForMinute(r.where.punch, r.mine, slot);
+        this.call(hex, { ...r.where, punch: ports.theirs }, ports.mine);
+      } else if (tail) this.call(hex, { ...r.where, hosts: [tail.remote] }, undefined);
     }
+  }
+  /** Call every remembered device that is not connected now, without waiting for the minute. */
+  private callNow(): void { this.#aloneSlot = -1; this.callRemembered(); }
+  /** This device started using the network again (woke, came to the front): listen afresh, call, and say so. */
+  async wake(): Promise<void> {
+    if (this.#stopped || !this.#started) return;
+    if (!this.#active) return this.refreshInterfaces();
+    this.revive();
+    // WHY the listeners are opened again: an iPhone can leave a sleeping app's listener looking open and answering nothing
+    // (in turn with any other change to the listeners)
+    // (forgotten as seen: a listener that fails to open again is then tried again by the five-second look)
+    this.#syncing = this.#syncing.then(() => true, () => true).then(() => { for (const s of this.#servers.values()) s.close(); this.#servers.clear(); this.#hostsSeen = ''; return true; });
+    await this.refreshInterfaces();
+    if (this.#stopped || !this.#active) return;
+    this.callNow();
+    this.#o.knock?.start((from) => this.heardKnock(from));
+    this.sayHere();
+  }
+  // WHY only with another device remembered: with nobody to call back there is nothing to ask for, and on an iPhone asking brings up the system's home-network question
+  private sayHere(): void { if (this.#last.size) { this.#knocked = this.now(); this.#o.knock?.send(); } }
+  #knocked = 0;
+  readonly #knockFrom = new Map<string, number>();
+  #strangers = { minute: 0, calls: 0 };
+  /** A device on this network just said "I am here" from `from`. It may be anybody: all it gets is a call that only a member can answer. */
+  private heardKnock(from: string): void {
+    const at = this.now();
+    if (this.#stopped || !this.#active || !sameNetworkPair(this.hostsQuiet(), [from], this.#o.allowLoopback === true)) return;
+    if (this.hostsQuiet().includes(from) && this.#o.allowLoopback !== true) return;   // (our own knock, looped back)
+    if (at - (this.#knockFrom.get(from) ?? -Infinity) < 700) return;
+    if (this.#knockFrom.size >= 64) this.#knockFrom.clear();
+    this.#knockFrom.set(from, at);
+    // WHY the mark, as for the minute calls: only on the network a device was told on; anywhere else a stranger could ask to be called
+    const local = sameNetworkPair(this.hostsQuiet(), [from], this.#o.allowLoopback === true)!.local;
+    const here = networkMark(local);
+    const around = here ? [...this.#last].filter(([, r]) => sameNetworkMark(r.net, here)) : [];
+    if (!around.length) return;
+    // WHY only a silent one: a device that was asleep no longer holds its old connection, which would stand in the way of the new one; a connection that is in use is never cut by a knock
+    for (const p of [...this.#peers.values()]) if (p.sock.remoteAddress?.replace(/^::ffff:/, '') === from && at - p.lastRx > this.#lim.pingMs * 1.5) this.drop(p, 'came-back');
+    const known = around.some(([, r]) => r.where.hosts.includes(from));
+    if (!known) {
+      // WHY few: an address nobody has told us about is called only in case a device of ours moved there
+      if (at - this.#strangers.minute > 60_000) this.#strangers = { minute: at, calls: 0 };
+      if (++this.#strangers.calls > 10) return;
+    }
+    for (const [hex, r] of around) {
+      if (this.hasPeer(hex) || (known && !r.where.hosts.includes(from))) continue;
+      const slot = Math.floor(at / ALONE_RETRY_MS);
+      // (no call from the named port to an address nobody told: that try is kept for the real one)
+      const ports = known && r.mine ? portsForMinute(r.where.punch, r.mine, slot) : null;
+      this.call(hex, { ...r.where, hosts: [from], punch: ports?.theirs ?? r.where.punch }, ports?.mine);
+    }
+    // WHY said back (not to every knock): when the other side has a firewall too, both must call at the same moment
+    if (at - this.#knocked > 3_000) this.sayHere();
   }
   /** What to tell `peerHex` about reaching this device; null while nothing is listening. */
   whereFor(peerHex: string, ask: boolean): Where | null {
     if (this.#stopped || !this.#active || !this.#port) return null;
-    const hosts = this.hostsQuiet().filter((h) => h.includes('.')).slice(0, MAX_WHERE_HOSTS);
+    const all = this.hostsQuiet().filter((h) => h.includes('.'));
+    const hosts = [...all.filter((h) => !isTailnetRange(h)).slice(0, MAX_WHERE_HOSTS - 1), ...all.filter(isTailnetRange).slice(0, 1)];   // (a place is kept for the Tailscale one)
     if (!hosts.length) return null;
     // WHY kept for half a minute: both devices may ask at once, and each must go on naming the same port for this round
     let p = this.#punch.get(peerHex);
@@ -457,12 +534,15 @@ export class DirectCarrier implements Carrier {
   reach(peerHex: string, w: Where): void {
     const mine = this.#punch.get(peerHex)?.port;
     const local = sameNetworkPair(this.hostsQuiet(), w.hosts, this.#o.allowLoopback === true)?.local;
-    const net = local ? networkMark(local) : null;
+    // (an empty mark: known by Tailscale only, so no home network ever matches it)
+    const net = (local ? networkMark(local) : null) ?? (tailnetPair(this.hostsQuiet(), w.hosts) ? { v4: '', v6: [] } : null);
     if (net && this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) { this.#last.set(peerHex, { where: w, mine, net, at: this.now() }); this.#o.remembered?.save([...this.#last]); }
     this.call(peerHex, w, mine);
   }
   private call(peerHex: string, w: Where, mine: number | undefined): void {
     if (this.#stopped || !this.#active || this.hasPeer(peerHex) || !this.#o.signKeyFor(Buffer.from(peerHex, 'hex'))) return;
+    const tail = tailnetPair(this.hostsQuiet(), w.hosts);
+    if (tail) { this.#told.add(`${tail.remote}:${w.port}`); this.#retry.delete(`${tail.remote}:${w.port}`); this.dial(tail.remote, w.port); }
     const pair = sameNetworkPair(this.hostsQuiet(), w.hosts, this.#o.allowLoopback === true);
     if (!pair) return;
     const direct = `${pair.remote}:${w.port}`; this.#told.add(direct);
@@ -494,7 +574,8 @@ export class DirectCarrier implements Carrier {
   /** `older`: the device there holds only an earlier secret. It is connected to just long enough to be told of the removals (`greet`); nothing else goes to it. */
   dial(host: string, port: number, older?: Uint8Array): void {
     const ep = `${host}:${port}`;
-    if (this.#stopped || !this.#active || this.#dialing.has(ep) || !this.okCaller(host)) return;
+    const reachable = isTailnetRange(host) ? tailnetAddresses().length > 0 : this.okCaller(host, undefined);
+    if (this.#stopped || !this.#active || this.#dialing.has(ep) || !reachable) return;
     // WHY our own announcement is not dialled (two-computer run 9): the multicast group loops our own packets back, so every announcement we made was "heard" and dialled, and the handshake then refused it as `self` every
     // retry (about every 15 s). That filled the log with refusals and hid whether the OTHER device was ever heard. Own = one of the addresses we listen on, at the port we listen on.
     if (port === this.#port && this.hostsQuiet().includes(host)) return;

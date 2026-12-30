@@ -19,10 +19,18 @@ export const PROJECTS: readonly ScreenEntry[] = [
   pr('projects/context/editor', 'dialog'),
   pr('projects/context/how', 'dialog'),
   // the project's own label and box: red when the person must act or a file is not getting across, a small notice waits inside a "Synced" one
+  // "Synced", the box naming a device that is off and has yet to get the latest
+  { ...pr('projects#synced-device-off', 'view'), params: { sync: 'missing' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects#synced-device-off-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'missing', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  // the box naming what on this device is not syncing
+  { ...pr('projects#not-synced-files', 'view'), params: { sync: 'leftout' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects#not-synced-files-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'leftout', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
   { ...pr('projects#sync-problem', 'view'), params: { sync: 'mesh', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows', 'view'), params: { sync: 'mesh', problems: 'windows' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'windows' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-windows-here', 'view'), params: { sync: 'mesh', mesh: 'sh-on', problems: 'windows-here' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-capitals', 'view'), params: { sync: 'mesh', mesh: 'sh-on', problems: 'capitals' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows-many', 'view'), params: { sync: 'mesh', problems: 'windows-many' }, open: ['Sync status: Sync problem'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows-window', 'dialog'), params: { sync: 'mesh', problems: 'windows-many' }, open: ['Sync status: Sync problem', 'Rename all'], mark: 'projects', waitMs: 800 },
   { ...pr('projects#sync-windows-window-phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android', problems: 'windows-many' }, open: ['Sync status: Sync problem', 'Rename all'], mark: 'projects', waitMs: 800 },
@@ -67,6 +75,9 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/switcher#away-queued-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'queued', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects#none-here', 'view'), params: { mesh: 'flow', away: 'some', projects: 'none' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#none-here-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'some', projects: 'none', platform: 'android' }, mark: 'projects', waitMs: 800 },
+  // the iPhone: other devices' projects are named, with one sentence (their files cannot be held there)
+  { ...pr('projects#none-here-iphone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'iphone', projects: 'none', platform: 'android', ios: '1' }, mark: 'projects', waitMs: 800 },
+  { ...pr('projects/switcher#away-iphone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'iphone', platform: 'android', ios: '1' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects#none-here-coming', 'view'), params: { mesh: 'flow', away: 'coming', projects: 'none' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#none-here-coming-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'coming', projects: 'none', platform: 'android' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects#none-here-queued', 'view'), params: { mesh: 'flow', away: 'queued', projects: 'none' }, mark: 'projects', waitMs: 800 },

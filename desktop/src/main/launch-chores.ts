@@ -1,6 +1,5 @@
 // The launch steps the computer (main.ts) and the phone backend (headless/headless-boot.ts) share, in the order
 // they must run. A step both need goes here; each side passes its own differences in.
-import os from 'os';
 import path from 'path';
 import { app } from 'electron';
 import type { SessionManager } from './session-manager';
@@ -45,6 +44,7 @@ import { startTagRegistry } from './conversations/tag-registry-service';
 import { startChatsearchIndex } from './chatsearch-index/index-service';
 import { probeOwnScope } from './own-scope';
 import { startOutboxDrain } from './chatsearch-index/outbox-drain';
+import { selfDeviceName } from './sync-spaces/device-registry';
 
 export type BootSide = 'Main' | 'Headless';
 
@@ -197,7 +197,7 @@ export function createConversationLeases(userData: string, machineDir: string) {
   const leaseDir = path.join(userData, 'Leases');
   const leaseClient = createLeaseClient({
     deviceId: deviceIdentity.id,
-    deviceName: os.hostname(),
+    deviceName: selfDeviceName(),
     leaseDir: () => leaseDir,
     hubRequest: hubLeaseRequest,
     onTakeoverRequest: (sid, from, transferNonce) => holderTakeoverRef.fn(sid, from, transferNonce),

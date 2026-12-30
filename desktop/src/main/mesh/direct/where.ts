@@ -2,7 +2,7 @@
 // hear announcements, and two such computers cannot be called at all. A device that knows where the other is can call it, and when BOTH call each other at once from the ports they named,
 // each firewall takes the other's call for the answer to its own.
 import { asMap, asText, asUint, type CborValue } from '../crypto/cbor';
-import { isLoopback, isPrivateAddress } from './discovery';
+import { isLoopback, isPrivateAddress, isTailnetRange, tailnetAddresses } from './discovery';
 import { deviceInterfaces } from './interfaces';
 
 export const KIND_WHERE = 'direct.where';
@@ -35,6 +35,13 @@ export function sameNetworkPair(mine: string[], theirs: string[], allowLoopback:
     }
   }
   return null;
+}
+
+/** Their Tailscale address and mine, when both devices have one. Their address is called from anywhere: it stays the same on every network. */
+export function tailnetPair(mine: string[], theirs: string[], ifaces = deviceInterfaces()): { local: string; remote: string } | null {
+  const local = tailnetAddresses(ifaces).find((a) => mine.includes(a));
+  const remote = theirs.find(isTailnetRange);
+  return local && remote ? { local, remote } : null;
 }
 
 /** A mark of the network `local` is on, from what every platform gives without asking: this device's own address and range, and the IPv6 ranges the router hands out there (if any). */

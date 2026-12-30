@@ -26,6 +26,8 @@ export interface FilesTransportOptions {
   online?: (peer: string) => boolean;
   /** See ProjectOptions.mayKeep. */
   mayKeep?: () => boolean | Promise<boolean>;
+  /** See ProjectOptions.holding. */
+  holding?: () => Promise<{ server: boolean; superHosts: string[] }>;
   /** Link group for a project's frames. The service decides (design 6.3 hides ids behind an HMAC); the default is plain. */
   groupFor?: (projectId: string) => string;
   onEvent?: (e: FilesEvent) => void;
@@ -64,7 +66,7 @@ export class MeshFilesTransport {
   register(space: SyncSpace, r: RegisterOptions): MeshProject {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
-      group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online, mayKeep: this.o.mayKeep,
+      group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online, mayKeep: this.o.mayKeep, holding: this.o.holding,
       onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, onArriving: (id) => void this.large.refresh(id), fetchesLarge: this.o.autoLarge !== false, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, largeFileBytes: this.o.largeFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, replaced: this.o.replaced, counterDir: this.o.counterDir,
       ...r.extra,
     });
@@ -76,8 +78,8 @@ export class MeshFilesTransport {
   /** The registered project whose folder this is. */
   projectAt(folder: string): MeshProject | null { const at = path.resolve(folder); return [...this.projects.values()].find((p) => path.resolve(p.o.space.root) === at) ?? null; }
   /** The mesh stops: nothing of a project's is answered or sent again afterwards. */
-  stop(): void { this.large.stop(); for (const p of this.projects.values()) p.dropAcks(); }
-  unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { this.byProjectId.delete(p.o.projectId); p.dropAcks(); this.large.drop(p.o.projectId); } this.projects.delete(space.id); }
+  stop(): void { this.large.stop(); for (const p of this.projects.values()) { p.retired = true; p.dropAcks(); } }
+  unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { p.retired = true; this.byProjectId.delete(p.o.projectId); p.dropAcks(); this.large.drop(p.o.projectId); } this.projects.delete(space.id); }
 
   // ---- frames ------------------------------------------------------------------------------------------------------------------
   /** Is this frame kind ours? (the service routes by this). */

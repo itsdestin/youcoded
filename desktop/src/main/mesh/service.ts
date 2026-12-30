@@ -35,6 +35,7 @@ import path from 'path';
 import { toHex } from './crypto/bytes';
 import { type HoldingCounts } from './crypto/pairing';
 import { type Discovery } from './direct/discovery';
+import type { Knock } from './direct/knock';
 import { FrameReject, Link, type Carrier, type LinkFrame } from './link';
 import { type ChatRoot } from './chat-feed';
 import { GROUP_NEW_CHAT, isNewChatKind } from './new-chat';
@@ -192,7 +193,7 @@ export interface MeshServiceOptions {
   /** How long a set of one that asked for the relay waits, with no pairing under way, before it closes the connection again (default 30 s; a rig shrinks it). */
   relayIdleMs?: number;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
-  direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[]; /** TESTS ONLY: false = never tell the others where this one listens */ tell?: boolean };
+  direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; knock?: Knock | null; bindHosts?: string[]; /** TESTS ONLY: false = never tell the others where this one listens */ tell?: boolean };
 }
 const DATA_BYTES = 8 * 1024;
 const carriesData = (v: unknown): boolean => (typeof v === 'string' || v instanceof Uint8Array ? v.length >= DATA_BYTES : !!v && typeof v === 'object' && Object.values(v instanceof Map ? Object.fromEntries(v) : v).some(carriesData));
@@ -403,6 +404,8 @@ export class MeshService {
   set onFailingSaves(v) { this.projectOwner.onFailingSaves = v; }
   failingProjects(...a: Parameters<MeshProjects['failingProjects']>) { return this.projectOwner.failingProjects(...a); }
   lookAtProjects(...a: Parameters<MeshProjects['lookAtProjects']>) { return this.projectOwner.lookAtProjects(...a); }
+  notSyncingProjects() { return this.projectOwner.notSyncingProjects(); }
+  stillMissingProjects() { return this.projectOwner.stillMissingProjects(); }
   waitingProjects(...a: Parameters<MeshProjects['waitingProjects']>) { return this.projectOwner.waitingProjects(...a); }
   retryProject(...a: Parameters<MeshProjects['retryProject']>) { return this.projectOwner.retryProject(...a); }
   isWatching(...a: Parameters<MeshProjects['isWatching']>) { return this.projectOwner.isWatching(...a); }
@@ -455,7 +458,8 @@ export class MeshService {
   directDial(...a: Parameters<MeshDevices['directDial']>) { return this.deviceOwner.directDial(...a); }
   directCut(...a: Parameters<MeshDevices['directCut']>) { return this.deviceOwner.directCut(...a); }
   cloudCaching(...a: Parameters<MeshDevices['cloudCaching']>) { return this.deviceOwner.cloudCaching(...a); }
-  setCloudCaching(...a: Parameters<MeshDevices['setCloudCaching']>) { return this.deviceOwner.setCloudCaching(...a); }
+  // WHY a round in every project: whether a change is held for a device that is off, so "Synced" or "Waiting", follows this switch
+  async setCloudCaching(...a: Parameters<MeshDevices['setCloudCaching']>) { const r = await this.deviceOwner.setCloudCaching(...a); this.projectOwner.nudgeProjectWatchers(); return r; }
   newerDevices(...a: Parameters<MeshDevices['newerDevices']>) { return this.deviceOwner.newerDevices(...a); }
   unusableDevices(...a: Parameters<MeshDevices['unusableDevices']>) { return this.deviceOwner.unusableDevices(...a); }
   selfName(...a: Parameters<MeshDevices['selfName']>) { return this.deviceOwner.selfName(...a); }
