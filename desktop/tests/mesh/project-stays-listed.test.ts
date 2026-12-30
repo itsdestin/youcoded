@@ -70,7 +70,7 @@ const listed = (list: string): Record<string, string> => JSON.parse(fs.readFileS
 describe('a project folder renamed by hand', () => {
   // WHY: on the real PC the project page used the new name while sync went on saying the folder was missing
   it('is followed when the list only names it after the start, and never by name', async () => {
-    const { B, rb, lists } = await pair();
+    const { rb, lists } = await pair();
     await W.stop('B'); const moved = `${rb} renamed`; fs.renameSync(rb, moved);
     lists.B = { on: [], off: [], all: [] }; const names: string[] = [];
     const again = await W.boot('B', { oldSyncTwoWay: () => false, syncedProjects: async () => lists.B, listedFolders: () => names });
