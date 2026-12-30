@@ -325,7 +325,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       // `?problems=windows-here`: the Windows device's own view, which has none of these files to rename
       const onWindows = v === 'windows-here' ? ['What? notes.md', 'Budget: draft.xlsx', 'aux.txt'].map((path) => ({ reason: 'windows-name', path, device: 'home', at })) : null;
       // `?problems=capitals`: two names that differ only in capitals
-      const capitals = v === 'capitals' ? [{ reason: 'capitals-name', path: 'notes.md', to: 'Notes.md', at }] : null;
+      const capitals = v === 'capitals' ? [{ reason: 'capitals-name', path: 'notes.md', to: 'Notes.md', at }, { reason: 'capitals-rename', path: 'notes.md', to: 'notes 2.md', at }] : null;
       const items = capitals ?? many ?? onWindows ?? (here ? [here] : null);
       if (items) return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items, chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };

@@ -1179,16 +1179,7 @@ export class MeshProject {
     for (const p of this.o.peers()) if (this.state.peerCannot?.[p]?.length && (!this.o.peerHas || await this.o.peerHas(p))) theirs.push(...this.state.peerCannot[p]);
     const holder = (path_: string): string | undefined => this.o.peers().find((p) => this.state.peerHeads[p] && !(this.state.peerCannot?.[p] ?? []).some((c) => c.path === path_))?.slice(0, 8);
     for (const c of this.cantHave) if (c.why === 'name') want.set(c.path, { device: holder(c.path) });
-    // two names that differ only in capitals: said on every device, with both names, and nothing is renamed
-    const both = new Map<string, string>();
-    for (const c of [...this.cantHave, ...theirs.filter((t) => has.has(t.path) && !this.neverHere(t.path))]) {
-      if (c.why !== 'capitals') continue;
-      // WHY skip: a folder pair sets aside every file under it, and each look-up reads every name (seconds on the main process)
-      if ([...both.keys()].some((k) => c.path === k || c.path.startsWith(`${k}/`))) continue;
-      const pair = capitalsPair(c.path, names); if (pair) both.set(pair[0], pair[1]);
-    }
-    for (const a of [...this.attention.values()]) if (a.reason === 'capitals-name' && a.path && both.get(a.path) !== a.to) this.clearAttention('capitals-name', a.path);
-    for (const [p, to] of both) this.noteAttention('capitals-name', p, undefined, to);
+    await this.noteCapitals(names, theirs);
     // no suggestion is a name already there, or one suggested to another
     const taken = [...names];
     for (const c of theirs) {
@@ -1201,6 +1192,53 @@ export class MeshProject {
       if (!w || w.to !== a.to || w.device !== a.device) this.clearAttention('windows-name', a.path);
     }
     for (const [p, w] of want) this.noteAttention('windows-name', p, w.device, w.to);
+  }
+  /**
+   * Two names that differ only in capitals: every device names them. The one that really has both (its disk tells them apart) offers one of them a new
+   * name through "Rename all"; the others say where that can be done. Nothing is renamed until the person presses it.
+   */
+  private async noteCapitals(names: string[], theirs: readonly Cannot[]): Promise<void> {
+    const fold = (p: string): string => p.split('/').map(foldComponent).join('/');
+    const has = new Set(names);
+    const pairs = new Map<string, string[]>();
+    for (const c of [...this.cantHave, ...theirs.filter((t) => has.has(t.path) && !this.neverHere(t.path))]) {
+      if (c.why !== 'capitals') continue;
+      // WHY skip: a folder pair sets aside every file under it, and each look-up reads every name (seconds on the main process)
+      const key = fold(c.path);
+      if ([...pairs.keys()].some((k) => key === k || key.startsWith(`${k}/`))) continue;
+      const pair = capitalsPair(c.path, names);
+      if (pair) pairs.set(fold(pair[0]), pair.sort());   // sorted: two devices that each keep a different one still mean the same rename
+    }
+    const lines = new Map<string, { to: string; device?: string }>(); const renames = new Map<string, string>();
+    const folds = this.o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin');
+    // (every file and folder name in use, as a disk that folds names sees them)
+    const taken = new Set<string>();
+    if (pairs.size) for (const n of names) { const parts = fold(n).split('/'); parts.forEach((_, i) => taken.add(parts.slice(0, i + 1).join('/'))); }
+    const onDisk = (rel: string): Promise<boolean> => this.lstatOrNull(path.join(this.root, rel)).then((s) => !!s);
+    for (const [kept, moved] of pairs.values()) {
+      const mine = names.filter((n) => (n === moved || n.startsWith(`${moved}/`)) && !this.neverHere(n));
+      let offered = !folds && mine.length > 0 && await onDisk(kept);
+      for (const n of offered ? mine : []) if (!(await onDisk(n))) { offered = false; break; }
+      // (a device that lists no such pair of its own has both)
+      const holder = offered ? undefined : this.o.peers().find((p) => this.state.peerHeads[p] && !(this.state.peerCannot?.[p] ?? []).some((c) => c.why === 'capitals'))?.slice(0, 8);
+      lines.set(moved, { to: kept, ...(holder ? { device: holder } : {}) });
+      if (!offered) continue;
+      const parent = path.posix.dirname(moved); const base = path.posix.basename(moved);
+      for (const other of await fs.promises.readdir(path.join(this.root, parent))) taken.add(fold(path.posix.join(parent, other)));
+      const dot = has.has(moved) && base.lastIndexOf('.') > 0 ? base.lastIndexOf('.') : base.length;
+      let next = '';
+      for (let i = 2; !next || taken.has(fold(next)); i++) next = path.posix.join(parent, `${base.slice(0, dot)} ${i}${base.slice(dot)}`);
+      taken.add(fold(next));
+      for (const n of mine) renames.set(n, next + n.slice(moved.length));
+    }
+    for (const a of [...this.attention.values()]) {
+      if (!a.path) continue;
+      const line = lines.get(a.path);
+      if (a.reason === 'capitals-name' && (line?.to !== a.to || line?.device !== a.device)) this.clearAttention('capitals-name', a.path);
+      if (a.reason === 'capitals-rename' && renames.get(a.path) !== a.to) this.clearAttention('capitals-rename', a.path);
+    }
+    for (const [p, l] of lines) this.noteAttention('capitals-name', p, l.device, l.to);
+    for (const [p, to] of renames) this.noteAttention('capitals-rename', p, undefined, to);
   }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
