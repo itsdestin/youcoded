@@ -53,9 +53,9 @@ interface HeroSync {
   /** The device this project is waiting for; '' when nothing may be said about it. */
   waitingFor?: string | null;
   /** Who does not have the latest yet, as a sentence for the "Synced" box. */
-  stillMissing?: string | null;
-  /** What is not syncing, one line each, for the top of the box. */
-  notSynced?: string[];
+  stillMissing?: string[];
+  /** What is not syncing, one row each, for the top of the box. */
+  notSynced?: Array<{ name: string; hint: string }>;
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
   // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
@@ -117,7 +117,7 @@ export function ChevronDown({ size = 18 }: { size?: number }) {
 
 import { createPortal } from 'react-dom';
 import { FolderIcon, GitHubIcon, CogIcon } from './icons';
-import { Button, Dialog, Pill, SectionLabel, TextInput, Textarea } from '../ui';
+import { Button, Callout, Dialog, Pill, SectionLabel, TextInput, Textarea } from '../ui';
 import { SyncBox, type SyncBoxState } from './SyncBox';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
@@ -275,7 +275,7 @@ export function ProjectHero({
     : sync.dot.home ? { short: ONLY_HERE, tone: 'text-fg-2', box: null }
     : sync.dot.color === 'green'
       // The dot carries the colour; the words stay text colour.
-      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop, detail: sync.stillMissing ?? null } }
+      ? { short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced', tone: 'text-fg-2', box: { kind: 'synced', onSyncNow: syncNow, onStop, missing: sync.stillMissing } }
     : sync.dot.color === 'red'
       ? {
           short: 'Sync problem', tone: 'text-fg-2',
@@ -287,7 +287,7 @@ export function ProjectHero({
           },
         }
     : sync.waitingFor != null
-      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: waitingSentence(sync.waitingFor), onStop } }
+      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', device: sync.waitingFor, detail: waitingSentence(sync.waitingFor), onStop } }
     // Same words as the project switcher's chip.
     : sync.stopped
       ? { short: 'Sync paused', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
@@ -307,7 +307,7 @@ export function ProjectHero({
           onReport: problems!.unknown ? syncMenu.choose(() => setReport({ surface: 'Projects sync' })) : null,
         },
       }
-    : problems?.behind && !failedBox ? { short: problems.behind, tone: 'text-fg-2', box: { kind: 'note', text: problems.behind } }
+    : problems?.behind && !failedBox ? { short: problems.behind, tone: 'text-fg-2', box: null }
     : plainPill;
   // Sentences that sit above what the box already offers: the small ones, or those beside a failing save.
   const notices = problems && !onlyThere && offered === plainPill ? problems.lines : [];
@@ -597,10 +597,10 @@ export function ProjectHero({
         <OverlayPanel
           ref={syncMenu.menuRef}
           layer={4}
-          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length && !sync?.notSynced?.length && !sync?.stillMissing ? 'w-max' : 'w-80'}`}
+          className={`overlay-no-drag fixed p-3 ${(syncPill.box.kind === 'synced' || syncPill.box.kind === 'not-synced') && !notices.length && !sync?.notSynced?.length && !sync?.stillMissing?.length ? 'w-max' : 'w-80'}`}
           style={{ top: syncMenu.pos.top, left: syncMenu.pos.left, maxWidth: 'calc(100vw - 1.5rem)', borderRadius: 'var(--radius-lg)' }}
         >
-          {notices.map((line) => <p key={line} className="text-xs text-fg-2 leading-relaxed mb-2">{line}</p>)}
+          {notices.length > 0 && <Callout compact tone="info" className="mb-2">{notices.join(' ')}</Callout>}
           <SyncBox state={syncPill.box} notSynced={sync?.notSynced} />
         </OverlayPanel>,
         document.body,

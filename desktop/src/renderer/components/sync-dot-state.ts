@@ -66,18 +66,17 @@ export const waitingOn = (folderPath: string, status: SyncStatusData | null): st
 };
 
 /** The sentence inside a waiting project's box; '' when there is none to give. */
-/** The line in a "Synced" project's box naming who does not have the latest yet; null when everyone does. */
-export const stillMissingSentence = (folderPath: string, status: SyncStatusData | null): string | null => {
-  const devices = status?.stillMissing?.find((m) => norm(m.folder) === norm(folderPath))?.devices;
-  return devices?.length ? copyWords.stillMissing(devices) : null;
-};
-/** The lines in a project's box for what is not syncing, by name; a long list ends with how many more there are. */
-export const notSyncedLines = (folderPath: string, status: SyncStatusData | null): string[] => {
-  const words: Partial<Record<string, (name: string) => string>> = copyWords.notSynced;
+/** The devices that do not have a "Synced" project's latest yet; each is a row in its box. */
+export const stillMissingDevices = (folderPath: string, status: SyncStatusData | null): string[] =>
+  status?.stillMissing?.find((m) => norm(m.folder) === norm(folderPath))?.devices ?? [];
+
+/** The rows in a project's box for what is not syncing; a long list ends with how many more there are. */
+export const notSyncedRows = (folderPath: string, status: SyncStatusData | null): Array<{ name: string; hint: string }> => {
+  const hints: Partial<Record<string, string>> = copyWords.notSynced;
   // WHY some reasons are left out: a name another kind of computer cannot save has its own warning on the project, and a reason with no sentence is never guessed
-  const files = (status?.notSyncing?.find((n) => norm(n.folder) === norm(folderPath))?.files ?? []).filter((f) => words[f.why]);
-  const lines = files.slice(0, 3).map((f) => words[f.why]!(f.path));
-  return files.length > 3 ? [...lines, copyWords.notSyncedMore(files.length - 3)] : lines;
+  const files = (status?.notSyncing?.find((n) => norm(n.folder) === norm(folderPath))?.files ?? []).filter((f) => hints[f.why]);
+  const rows = files.slice(0, 3).map((f) => ({ name: f.path, hint: hints[f.why]! }));
+  return files.length > 3 ? [...rows, { name: copyWords.notSyncedMore(files.length - 3), hint: copyWords.notSyncedMoreHint }] : rows;
 };
 export const waitingSentence = (device: string): string => device ? copyWords.waitingDetail(device) : reachNow() === 'offline' ? watchWords.offlineHere : '';
 

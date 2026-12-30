@@ -255,18 +255,19 @@ export const copyWords = {
   // the strip above the message box (V-1, Q-2 "two", Q-3 "two")
   copying: 'Copying the project',
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
-  // DRAFT, the owner has not decided it
-  stillMissing: (names: string[]) => (names.length === 1 ? `${names[0]} gets the latest changes when it’s back on.` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} get the latest changes when they’re back on.`),
-  // DRAFT, the owner has not decided these
+  // DRAFT, the owner has not decided these: the box behind a project's label, one row per device or per file (the row's title names it)
+  missingHint: 'Gets the latest changes when it’s back on.',
+  waitingHint: 'This carries on by itself when it is back on.',
   notSynced: {
-    unreadable: (name: string) => `“${name}” can’t be read on this device yet. Close it if it’s open; it carries on by itself.`,
-    unwritable: (name: string) => `“${name}” can’t be updated on this device yet. Close it if it’s open; it carries on by itself.`,
-    blocked: (name: string) => `“${name}” can’t be saved on this device yet. It carries on by itself.`,
-    missing: (name: string) => `“${name}” isn’t on this device yet. It carries on by itself.`,
-    link: (name: string) => `“${name}” is a shortcut, so it isn’t synced.`,
-    repository: (name: string) => `“${name}” is its own Git project, so it isn’t synced.`,
+    unreadable: 'Can’t be read yet. Close it if it’s open.',
+    unwritable: 'Can’t be updated yet. Close it if it’s open.',
+    blocked: 'Can’t be saved yet. It carries on by itself.',
+    missing: 'Not on this device yet. It carries on by itself.',
+    link: 'A shortcut, so it isn’t synced.',
+    repository: 'Its own Git project, so it isn’t synced.',
   },
-  notSyncedMore: (n: number) => (n === 1 ? '1 more file or folder isn’t syncing.' : `${n} more files or folders aren’t syncing.`),
+  notSyncedMore: (n: number) => (n === 1 ? '1 more file or folder' : `${n} more files or folders`),
+  notSyncedMoreHint: 'Not syncing.',
   waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
   // DRAFT: a copy that is queued behind another one, or picked up again after the app restarted (no device is named yet)
   queued: 'Waiting for its turn',
@@ -467,9 +468,9 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
     case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
     // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
-    case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
     // the server's room is nothing the person can act on: what opens the chat is the same as when it is simply away
     case 'server-full':
+    case 'chat-unreachable': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: stuckWords.downloading };
