@@ -89,6 +89,21 @@ describe('moving a chat to another device', () => {
     expect(await settle(b.move(B, CHAT))).toEqual({ ok: true });
     expect(w.host).toBe(B); expect(w.events.indexOf('A closed')).toBeLessThan(w.events.indexOf('started'));
   });
+  it('asked early, the running device is not asked a second time before the move', async () => {
+    const { w, b } = two();
+    const ahead = b.askAhead(B, CHAT);
+    await settle(ahead);
+    expect(w.events).toEqual(['ready -']);
+    expect(await settle(b.move(B, CHAT, false, { ahead }))).toEqual({ ok: true });
+    expect(w.events.filter((e) => e === 'ready -')).toHaveLength(1);
+  });
+  it('a yes that was fetched too long ago is asked for again, not refused as out of date', async () => {
+    const { w, b } = two();
+    const ahead = b.askAhead(B, CHAT);
+    await settle(ahead, 130_000);
+    expect(await settle(b.move(B, CHAT, false, { ahead }))).toEqual({ ok: true });
+    expect(w.host).toBe(B);
+  });
   it('asked by a third device', async () => {
     const { w } = two(); const c = w.add(C);
     expect(await settle(c.move(B, CHAT))).toEqual({ ok: true });
