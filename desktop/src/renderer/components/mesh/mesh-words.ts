@@ -110,7 +110,7 @@ export const W = {
   aboutHeading: 'What a paired device can do',
   aboutBody: ['It can read your chats and files, type into chats on your other devices, and run commands there.', 'Only pair devices that are yours.'],
   // DRAFT: Linux without a password safe, the one start failure whose cause is known
-  noSafeExplainer: 'Set up a password manager (GNOME Keyring or KWallet), then restart YouCoded.',
+  noSafeExplainer: 'Set up a keyring (GNOME Keyring or KWallet), then restart YouCoded.',
   listJoin: 'Join an existing network',
 
   addTitle: 'Add a device',
@@ -316,6 +316,7 @@ export const problemWords = {
   // DRAFT: a repair of the project's history could not run right now (usually the disk is full); nothing was changed
   repairPostponed: 'This project may be behind. Check the free space on this device.',
   notSyncing: 'Files in this project aren’t syncing.',
+  notSyncingOne: 'A file in this project isn’t syncing.',
   fix: 'Fix',
   stopped: 'Files in this project aren’t syncing.',
   // DRAFT, one per reason
@@ -444,7 +445,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
   switch (f.reason) {
     case 'off': return { message: 'Devices is not switched on.' };
     case 'not-in-set': return { message: 'Pair this device first.' };
-    case 'relay-not-ready': return { message: 'Connect to the internet to get a code.' };
+    case 'relay-not-ready': return { message: 'Couldn’t get a code. Check your connection and try again.' };
     case 'joining-another': return { message: 'Finish joining first, then add a device.' };
     case 'hosting-invite': return { message: 'Close your code first, then join.' };
     case 'removed-device': return { message: 'The other devices removed this device earlier, so they cannot add it back this way.' };
@@ -494,7 +495,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'update-needed': return { message: watchWords.updateNeeded };
     case 'agy-notice': return { message: `Start a new Antigravity chat ${f.here ? 'here' : 'there'} once, to accept its notice.` };
     case 'cannot-start': return { message: `${deviceName ?? 'That device'} couldn’t start this chat.` };
-    case 'device-offline': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: 'That device is off. Turn it on and try again.' };
+    case 'device-offline': return reachNow() === 'offline' ? { message: watchWords.offlineHere } : reachNow() !== 'known' ? { general: true } : { message: 'That device isn’t connected. Try again when it’s on.' };
     case 'no-answer': return { message: 'That device didn’t answer. Try again.' };
     case 'project-missing': return { message: 'That device does not have this chat\'s project.' };
     // DRAFT: told to the device that lost when two devices tried to take one chat; names where it runs now
@@ -551,7 +552,7 @@ export const clockWords = {
   },
   line(c: { peerName: string | null; seconds: number; own?: boolean }): string {
     // DRAFT words, not yet approved.
-    if (c.own) return 'Automations are off here because this device’s clock is wrong.';
+    if (c.own) return `This device's clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead'}.`;
     const who = c.peerName ?? 'A paired device';
     return `${who}'s clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead of'} this device's, so direct connections at home are paused.`;
   },
