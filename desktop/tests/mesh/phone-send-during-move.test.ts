@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChatMover } from '../../src/main/mesh/move-chat';
 import { cc } from './support/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
@@ -19,7 +20,7 @@ import { openSession } from '../../src/main/session-open';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); bindSessionOps(null); setActiveMeshUi(null); await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); bindSessionOps(null); setActiveMeshUi(null); await W?.stopAll(); });
 
 const SESSION = '9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d';
 const CHAT = `claude-code:${SESSION}`;
@@ -65,7 +66,7 @@ async function rig(o: { fails?: boolean } = {}) {
   await W.until(async () => { const r = (await P.svc.chats()).find((x) => x.chatId === CHAT); version = r?.versions[0]?.version ?? ''; return !!r && r.hostDeviceName === 'A'; }, 'the phone lists the chat on A', 30_000);
   const proxy = P.svc.watchChat(hex.A, version);
   await W.until(() => proxy.state === 'live', `the phone watches A (state ${proxy.state})`, 30_000);
-  return { A, B, P, hex, proxy, delivered, release, start: (to: Dev) => { target = to; gating = true; const p = A.svc.moveChatTo(to.svc.status().deviceId, CHAT); return p; } };
+  return { A, B, P, hex, proxy, delivered, release, ran: () => runsOn?.name, start: (to: Dev) => { target = to; gating = true; const p = A.svc.moveChatTo(to.svc.status().deviceId, CHAT); return p; } };
 }
 /** What the phone's window shows: the call got through AND the host's handler took the message (a handler that answers "moving" is a refusal, the text stays in the box). */
 const landed = (r: { state: string; result?: unknown }): boolean => r.state === 'sent' && (r.result as { status?: string } | undefined)?.status === 'accepted';
@@ -119,5 +120,28 @@ describe('a message typed on a phone while the chat is moving', () => {
     expect((await x.A.svc.chats()).find((r) => r.chatId === CHAT)!.hostDeviceName, 'still A').toBe('A');
     expect(landed(await x.proxy.sendText('typed during the failing move', SEND_ID))).toBe(true);
     expect(x.delivered).toEqual([{ sid: 'sA', text: 'typed during the failing move', sendId: SEND_ID }]);
+  }, 400_000);
+
+  it('typed on the device whose "Continue here" loses to the other: its program never starts, and the text is kept and delivered once, to the winner', async () => {
+    const x = await rig();
+    const P = x.hex.P;
+    // the loser's own request only goes out once the winner has the chat
+    let go = (): void => {}; const bHasIt = new Promise<void>((done) => { go = done; });
+    const prepare = ChatMover.prototype.prepare;
+    vi.spyOn(ChatMover.prototype, 'prepare').mockImplementation(async function (this: ChatMover, target, chat, o) { const r = await prepare.call(this, target, chat, o); if (target === P) await bHasIt; return r; });
+    const moving = x.start(x.B);
+    const losing = x.P.svc.moveChatTo(P, CHAT);
+    await W.until(() => x.A.svc.sendHeld(CHAT) !== null, 'A holds sends for the move', 30_000, 100);
+    expect(landed(await x.proxy.sendText('typed while losing', SEND_ID)), 'refused, the loser keeps the text').toBe(false);
+    x.release();
+    expect(await finish(moving.finally(() => go()))).toMatchObject({ ok: true });
+    expect(await finish(losing)).toMatchObject({ ok: false, reason: 'stale' });
+    expect(x.ran()).toBe('B');
+    await W.until(async () => (await x.P.svc.chats()).find((r) => r.chatId === CHAT)?.hostDeviceName === 'B', 'the loser learns B hosts it', 60_000, 250);
+    const row = (await x.P.svc.chats()).find((r) => r.chatId === CHAT)!;
+    const proxyB = x.P.svc.watchChat(x.hex.B, row.versions.find((v) => v.version === row.mainVersion)!.version);
+    await W.until(() => proxyB.state === 'live', 'the loser watches B', 60_000, 100);
+    expect(landed(await proxyB.sendText('typed while losing', SEND_ID))).toBe(true);
+    expect(x.delivered).toEqual([{ sid: 'sB', text: 'typed while losing', sendId: SEND_ID }]);
   }, 400_000);
 });
