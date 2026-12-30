@@ -10,7 +10,7 @@ import type { MeshState } from '../../../shared/mesh-devices-types';
 const SEEN_WITHIN_MS = 60 * 24 * 3600_000;
 const list = (names: string[]): string => (names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 // DRAFT words, not yet approved.
-const sentence = (names: string[]): string => `Also update YouCoded on ${list(names)}. Chats and files sync again once ${names.length > 1 ? 'they are' : 'it is'} updated and paired.`;
+const sentence = (names: string[]): string => `Update and pair ${list(names)} to keep syncing.`;
 
 /** The sentence while it still applies, else null. `given`: a screen that already follows the state passes it on. */
 export function useStillToUpdate(given?: MeshState | null): string | null {
