@@ -26,7 +26,7 @@ describe('a view tab open at quit', () => {
     await reopenOpenChats(store, d);
     expect(vi.mocked(d.start).mock.calls.map(([o]) => o.resumeSessionId)).toEqual(['mine']);
     await vi.waitFor(() => expect(d.restoreView).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(d.restoreView!).mock.calls).toEqual([['claude-code:a', 'tab-a', 1], ['claude-code:b', 'tab-b', 2]]);
+    expect(vi.mocked(d.restoreView!).mock.calls).toEqual([['claude-code:a', 'tab-a', 1, 'open-a'], ['claude-code:b', 'tab-b', 2, 'open-b']]);
   });
   it('is not waited for: a computer that answers slowly holds up no other chat', async () => {
     const store = await launch(await quitWith('a'));
