@@ -1565,6 +1565,7 @@ export class MeshProject {
     this.state.asideWas = was; this.state.aside = aside;
     const out = new Set(aside); const folder = (p: string): string => p.slice(0, p.lastIndexOf('/') + 1);
     const kept = new Set(next.filter((e) => !out.has(e.path)).map((e) => folder(e.path)));
+    process.stdout.write(`DUMP apart aside=${aside.join(',')} next=${next.map((e) => e.path).join(',')} from=${!!from}\n`);
     this.state.twoFolders = aside.some((p) => !!folder(p) && !kept.has(folder(p)));
     if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }

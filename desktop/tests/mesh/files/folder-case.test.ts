@@ -46,6 +46,8 @@ describe.skipIf(!APART)('two folders that differ only in capitals, on a real dis
     (round % 2 ? lower : capital)(); await settle('the pair arrives');
     w.write('B', 'mine.txt', `mine ${round}\n`); await settle('B saves');
     w.write('A', 'theirs.txt', `theirs ${round}\n`); await settle('A saves');
+    if (steps.length) { const b = w.devs.get('B')!; const g = async (x: string[]) => (await (b.project as any).sgit.run(x, { workTree: b.root, ok: true })).out.replace(/[\n\0]/g, ' | ');
+      process.stdout.write(`DUMP state ${JSON.stringify({ aside: (b.project as any).state.aside, two: (b.project as any).state.twoFolders })}\nDUMP index ${await g(['ls-files', '-t'])}\nDUMP status ${await g(['status', '--porcelain', '-uall'])}\nDUMP git ${await g(['--version'])} ignorecase=${await g(['config', 'core.ignorecase'])}\n`); }
     expect({ steps, onA: w.read('A', 'mine.txt'), onB: w.read('B', 'theirs.txt'), B: w.files('B') }).toMatchObject({ steps: [], onA: `mine ${round}\n`, onB: `theirs ${round}\n` });
     // nothing of either folder was lost on the device that holds both
     expect([w.read('A', 'Docs/x.md'), w.read('A', 'docs/x.md'), w.read('A', 'docs/deep/y.md')]).toEqual([`capital ${round}\n`, `lower ${round}\n`, 'y\n']);

@@ -313,6 +313,7 @@ export class GitTransport implements SyncTransport {
     await this.ensureTrusted(space);
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
     const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, ...this.moreConfig(), ...args], baseEnv, token);
+    if (space.root.includes(`${require('path').sep}B${require('path').sep}`) && (args[0] === 'add' || args[0] === 'reset')) process.stdout.write(`DUMP git ${args.join(' ')} extra=${this.moreConfig().join(' ')}\n`);
     try {
       // maxBuffer: Node's 1MB default KILLS the child, silently breaking history() and file
       // listings on big spaces.
