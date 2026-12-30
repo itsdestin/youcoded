@@ -310,10 +310,8 @@ describe('copy a chat\'s project through two real services', () => {
     const moved = path.join(tmp('projects-'), 'kept'); fs.renameSync(old, moved); listed.push(moved);
     if (how === 'by itself at the next look') await B.svc.reconcileSyncedProjects();
     else {
-      // the once-a-minute look follows the folder too: whichever gets there first, it syncs from the new place (checked below)
-      const answer = await settle(B.svc.fetchProject(CHAT, 'combine'), 'the answer');
-      if (answer.ok) await live(() => ended().length === 2, 'the two are combined');
-      else expect(answer.failure.reason).toBe('already-here');
+      await settle(B.svc.fetchProject(CHAT, 'combine'), 'the answer');
+      await live(() => ended().length === 2, 'the two are combined');
       expect(events.find((e) => e.type === 'failed')).toBeUndefined();
     }
     expect([B.svc.projectShared(moved), await B.svc.localProjectFolder(folderA), await B.svc.localProjectFolder(old), fs.existsSync(old)]).toEqual([true, moved, moved, false]);
