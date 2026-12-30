@@ -526,13 +526,14 @@ export class MeshProjects {
     })(), 10_000, 'unreadable' as const);
   }
   /** One look at every running project, and at the ones that were told as absent. Never two at once (a second caller gets the run in progress, so nothing is reported twice). */
-  recheckAbsent(): Promise<void> {
+  /** `follow` false: a press is being handled (releaseGone). WHY: taking up a renamed folder first made Locate fail and "copy here" skip its "same project?" question. */
+  recheckAbsent(follow = true): Promise<void> {
     if (this.#absentRun) return this.#absentRun;
-    const run = this.recheckAbsentOnce().finally(() => { this.#absentRun = null; });
+    const run = this.recheckAbsentOnce(follow).finally(() => { this.#absentRun = null; });
     this.#absentRun = run; return run;
   }
   /** A registered project whose folder is back (the same one: mesh's marker and history, naming this project) is picked up again; a different folder at that path is never adopted and is said so, once. */
-  private async recheckAbsentOnce(): Promise<void> {
+  private async recheckAbsentOnce(follow: boolean): Promise<void> {
     // running projects first: one look each (all at once); a root that is gone or is not this project's is noted (said once) and stays registered
     // WHY here too: a prepared copy of a project is let go within a minute of the asking device having it (see FetchHolder.sweepHeld)
     // WHY not awaited (review S8): one busy project's queue must not hold up the absent-folder check for all the others
@@ -542,7 +543,8 @@ export class MeshProjects {
     for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r === 'missing' ? undefined : r);
     for (const [id, a] of [...this.#absent]) {
       const ids = this.#projectIds;
-      const now = ids ? await this.folderNow(ids, id) : null;
+      // WHY within: a hung drive must not end the minute look for good, and one bad record must not stop the others
+      const now = follow && ids ? await this.within(this.folderNow(ids, id).catch(() => null /* benign: the old place is still looked at below */), 10_000, null) : null;
       // WHY the mark is read again: only this project's own folder is taken up, wherever the record says it is
       if (now && path.resolve(now) !== path.resolve(a.folder) && (await this.lookAt(id, now)) === 'ok') {
         await this.shareFolder(now).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
@@ -568,7 +570,7 @@ export class MeshProjects {
   }
   /** Before a person's copy: a project whose folder is gone lets go of its running registration, which would otherwise hold its own old place against the copy. It stays on record, and is taken up again if the folder returns. */
   private async releaseGone(): Promise<void> {
-    await this.recheckAbsent();
+    await this.recheckAbsent(false);
     for (const a of [...this.#absent.values()]) if (a.told === 'missing' && this.heldAt(a.folder)) await this.unshareFolder(a.folder);
   }
   private async goneFolder(id: string): Promise<string | null> {
