@@ -55,7 +55,7 @@ describe('Earlier versions dialog', () => {
   it('offers Recreate for a file that is gone, and no button for a copy too large to keep', async () => {
     mount(vi.fn(), { ok: true, versions: [version, { ...version, id: 'v2', tooLarge: true, bytes: 30_000_000 }], missing: true, excluded: false });
     expect(await screen.findAllByRole('button', { name: 'Recreate' })).toHaveLength(1);
-    expect(screen.getByText(/Too large to keep/)).toBeTruthy();
+    expect(screen.getByText(/Too large/)).toBeTruthy();
   });
 });
 

@@ -1,14 +1,15 @@
 // What opens behind a project's sync pill: only what can be done in this state, and a line where the
 // pill's own words do not say enough. The pill already names the state, so nothing here repeats it.
-import { Button, Callout, ErrorState } from '../ui';
+import { copyWords } from '../mesh/mesh-words';
+import { Button, Callout, ErrorState, SettingRow } from '../ui';
 
 export type SyncBoxState =
-  | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null; detail?: string | null }
+  | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null; missing?: string[] }
   | { kind: 'failed'; detail: string | null; again: boolean; onRetry: (() => void) | null; onStop: (() => void) | null; onReport: () => void; onDiagnose: () => void }
   | { kind: 'off'; onOpenSettings: () => void }
   | { kind: 'not-synced'; onTurnOn: () => void }
   | { kind: 'stopped'; onTurnOn: () => void }
-  | { kind: 'waiting'; detail: string; onStop: (() => void) | null }
+  | { kind: 'waiting'; device?: string; detail: string; onStop: (() => void) | null }
   | { kind: 'note'; text: string }
   | { kind: 'problem'; message: string; setUp: { label: string; onClick: () => void } | null; onReport: (() => void) | null; onStop: (() => void) | null };
 
@@ -21,11 +22,17 @@ function Line({ text, action, onClick }: { text: string; action: string; onClick
   );
 }
 
-export function SyncBox({ state, notSynced }: { state: SyncBoxState; notSynced?: string[] }) {
+// A device or a file, drawn as the Devices screen draws its rows.
+function Row({ name, hint, off }: { name: string; hint: string; off?: boolean }) {
+  return <SettingRow variant="item" title={<span className="break-all">{name}</span>} description={hint}
+    icon={off ? <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0 bg-fg-faint" /> : undefined} />;
+}
+
+export function SyncBox({ state, notSynced }: { state: SyncBoxState; notSynced?: Array<{ name: string; hint: string }> }) {
   if (!notSynced?.length) return <SyncBoxBody state={state} />;
   return (
     <div className="flex flex-col gap-2">
-      <ul className="flex flex-col gap-1">{notSynced.map((line) => <li key={line} className="text-xs text-fg-2 break-words">{line}</li>)}</ul>
+      {notSynced.map((f) => <Row key={f.name} name={f.name} hint={f.hint} />)}
       <SyncBoxBody state={state} />
     </div>
   );
@@ -38,30 +45,34 @@ function SyncBoxBody({ state }: { state: SyncBoxState }) {
   if (state.kind === 'waiting') {
     return (
       <div className="flex flex-col gap-2">
-        {state.detail && <span className="text-xs text-fg-2">{state.detail}</span>}
+        {state.device ? <Row off name={state.device} hint={copyWords.waitingHint} />
+          : state.detail && <Callout compact tone="info">{state.detail}</Callout>}
         {state.onStop && <div className="flex justify-end"><Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button></div>}
       </div>
     );
   }
-  if (state.kind === 'note') return <p className="text-xs text-fg-2 leading-relaxed">{state.text}</p>;
+  if (state.kind === 'note') return <Callout compact tone="info">{state.text}</Callout>;
   if (state.kind === 'problem') {
+    const fix = state.setUp && <Button variant="primary" size="sm" onClick={state.setUp.onClick}>{state.setUp.label}</Button>;
     return (
       <div className="flex flex-col gap-2">
-        {/* an unknown cause offers help; a named one says what to do, with nothing to press inside */}
+        {/* an unknown cause offers help; a named one says what to do, with its way out inside the box */}
         {state.onReport
           ? <ErrorState variant="inline" message={state.message} onReportBug={state.onReport} />
-          : <Callout tone="danger" role="alert" compact>{state.message}</Callout>}
-        <div className="flex justify-end gap-2">
-          {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
-          {state.setUp && <Button variant="primary" size="sm" onClick={state.setUp.onClick}>{state.setUp.label}</Button>}
-        </div>
+          : <Callout tone="danger" role="alert" compact actions={fix || undefined}>{state.message}</Callout>}
+        {(state.onStop || (state.onReport && fix)) && (
+          <div className="flex justify-end gap-2">
+            {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
+            {state.onReport && fix}
+          </div>
+        )}
       </div>
     );
   }
   if (state.kind === 'synced') {
     return (
       <div className="flex flex-col gap-2">
-        {state.detail && <span className="text-xs text-fg-2">{state.detail}</span>}
+        {state.missing?.map((d) => <Row key={d} off name={d} hint={copyWords.missingHint} />)}
         <div className="flex justify-end gap-2">
           {state.onStop && <Button variant="danger-outline" size="sm" onClick={state.onStop}>Stop syncing</Button>}
           {state.onSyncNow && <Button variant="primary" size="sm" onClick={state.onSyncNow}>Sync now</Button>}

@@ -1,12 +1,9 @@
-// "Earlier versions" of a file the YouCoded assistant changed, with Restore. Laid out like Office's
-// Versions dialog (office/OfficeView.tsx).
+// "Earlier versions" of a file the YouCoded assistant changed, with Restore.
 import { useEffect, useState } from 'react';
-import { Button, CARD_LEVEL_1, Dialog, EmptyState, ErrorState, LoadingState } from '../ui';
+import { Callout, Dialog, EmptyState, ErrorState, LoadingState, VersionRow } from '../ui';
 import type { FileRestoreResult, FileVersion, FileVersionList } from '../../../shared/artifacts/file-versions-types';
 import { formatVersionTime } from '../../utils/format-time';
-import { formatBytes } from '../../../shared/format-bytes';
 import { confirmMessage } from './edit-permission';
-import { deviceNoun } from '../../platform';
 import { BugReportPopup } from '../development/BugReportPopup';
 
 const RESTORE_FAILED = "YouCoded couldn't restore this version.";
@@ -76,50 +73,23 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
       {/* The one message with no known cause also offers Report bug. */}
       {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)}
         onReportBug={failed.message === RESTORE_FAILED ? () => setReporting(true) : undefined} />}
-      <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-        <p className="text-xs text-fg-muted">
-          When YouCoded's assistant changes a file, or a change arrives from another of your devices, the old copy is kept on
-          this {deviceNoun()} for 30 days. Changes made by
-          Claude Code or other apps aren't kept, and from a command only the files it deletes. Restoring keeps your current
-          version too.
-        </p>
+      <div className="space-y-2">
+        {/* a notice, not a row: it is about the whole file */}
         {missing && list.versions.length > 0 && (
-          <p className="text-xs text-fg">
+          <Callout compact tone="warning">
             This file has been moved or deleted. {asDeleted ? 'Recreate puts it back where it was.'
               : 'Recreate brings back an older version, from before the last change.'}
-          </p>
+          </Callout>
         )}
         {listFailed && <ErrorState message="Couldn't load the earlier versions of this file." onRetry={() => setAsked((n) => n + 1)} />}
         {list === null && !listFailed && <LoadingState what="versions" />}
         {list && list.versions.length === 0 && (
           <EmptyState message={list.excluded ? 'Copies are never kept of files that hold passwords or keys.' : 'No earlier versions yet.'} />
         )}
-        {list && list.versions.length > 0 && (
-          <div className="flex flex-col">
-            {!missing && (
-              <div className="flex items-center gap-3 h-11 px-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm text-fg">Now</div>
-                  <div className="text-2xs text-fg-muted">The file as it is</div>
-                </div>
-              </div>
-            )}
-            {list.versions.map((v) => (
-              <div key={v.id} className="flex items-center gap-3 min-h-11 py-1 px-2 rounded-md hover:bg-inset">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm text-fg">{formatVersionTime(v.at)}</div>
-                  <div className="text-2xs text-fg-muted line-clamp-2 break-words">{why(v)}</div>
-                  {v.tooLarge && <div className="text-2xs text-fg-muted">Too large to keep ({formatBytes(v.bytes)})</div>}
-                </div>
-                {!v.tooLarge && (
-                  <Button variant="secondary" size="sm" onClick={() => void restore(v)} disabled={restoring !== null}>
-                    {restoring === v.id ? 'Restoring…' : verb}
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        {list?.versions.map((v) => (
+          <VersionRow key={v.id} title={formatVersionTime(v.at)} description={why(v)} action={verb} busy={restoring === v.id}
+            disabled={restoring !== null} unavailable={v.tooLarge ? 'Too large' : undefined} onAction={() => void restore(v)} />
+        ))}
       </div>
     </Dialog>
     </>

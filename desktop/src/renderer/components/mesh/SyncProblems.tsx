@@ -2,7 +2,7 @@
 // Built from the app's shared pieces (Dialog, Button, CARD_LEVEL_1, ErrorState) so it looks like the rest of the app. Sentences live in mesh-words.ts (problemWords).
 import { useCallback, useMemo, useState } from 'react';
 import { useScreenOpen } from '../../shoot-mode';
-import { Button, CARD_LEVEL_1, Dialog, ErrorState } from '../ui';
+import { Button, CARD_LEVEL_1, Dialog, ErrorState, SettingRow } from '../ui';
 import { StatusStrip } from '../ui/StatusStrip';
 import { SameProjectCard } from './SameProjectCard';
 import { copyWords, QUIET_PROBLEMS, problemLine, problemWords as W, sameProjectWords as SW } from './mesh-words';
@@ -80,17 +80,16 @@ export function RenameNamesDialog({ project, onClose }: { project: MeshSyncProbl
     } catch (cause) { console.warn('[sync-problems] rename failed', cause); setProblem(W.renameFailed); }
     setBusy(false);
   };
+  const [shown, setShown] = useState(PROBLEM_CHUNK);
   return (
-    <Dialog open onClose={onClose} busy={busy} layer={3} size="panel" title={W.renameTitle(changes.length)} screen="projects"
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button onClick={() => void go()} disabled={busy}>{W.renameTitle(changes.length)}</Button></div>}>
-      {problem && <div className="mb-2"><ErrorState variant="inline" message={problem} onRetry={() => void go()} busy={busy} /></div>}
-      <div className="text-xs text-fg-2 leading-relaxed">{W.renameBody}</div>
-      <div className="mt-3 grid grid-cols-2 gap-x-3 text-3xs font-bold uppercase text-fg-muted"><span>{W.renameNow}</span><span>{W.renameNew}</span></div>
-      {changes.map((c) => (
-        <div key={c.path} className="grid grid-cols-2 gap-x-3 py-2 text-xs border-b border-edge-dim last:border-b-0">
-          <span className="text-fg-muted break-all">{c.path}</span><span className="text-fg break-all">{c.to}</span>
-        </div>
-      ))}
+    <Dialog open onClose={onClose} busy={busy} layer={3} size="panel" title={W.renameTitle(changes.length)} subtitle={W.renameBody} screen="projects"
+      // a failure's notice carries Try again, so there is never a second button for the same press
+      footer={problem ? undefined : <Button className="w-full" onClick={() => void go()} disabled={busy}>{W.renameTitle(changes.length)}</Button>}>
+      <div className="space-y-2">
+        {problem && <ErrorState variant="inline" message={problem} onRetry={() => void go()} busy={busy} />}
+        {changes.slice(0, shown).map((c) => <SettingRow key={c.path} variant="item" title={<span className="break-all">{c.path}</span>} description={<span className="break-all">{W.renameNewName(c.to)}</span>} />)}
+        {changes.length > shown && <Button className="w-full" variant="secondary" onClick={() => setShown((n) => n + PROBLEM_CHUNK)}>Show more</Button>}
+      </div>
     </Dialog>
   );
 }
