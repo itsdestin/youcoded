@@ -132,6 +132,60 @@ describe('moving a chat to another device', () => {
     expect(await settle(c.move(C, CHAT, false, { press: 'press-c' }))).toEqual({ ok: true });
     expect(w.host).toBe(C);
   });
+  // The computer that has the chat presses "Move to" while it is already giving the chat to another: it answers for this chat once the first move has ended
+  const whileGiving = async (first: 'goes through' | 'fails', secondBy: 'the holder' | 'another', meanwhile: (w: World, c: ChatMover) => Promise<void> = async () => undefined, holdMs = 30_000) => {
+    const w = new World(); const a = w.add(A); const b = w.add(B); const c = w.add(C);
+    let end = (): void => {}; const held = new Promise<void>((done) => { end = done; });
+    // (the question with the chat's lines in it: the earlier one only asks whether it could)
+    w.ready[B] = async (f) => { if (!f) return null; await held; return first === 'fails' ? 'project-missing' : null; };
+    const one = b.move(B, CHAT, false, { press: 'press-b' });
+    await vi.advanceTimersByTimeAsync(100);
+    let second: unknown;
+    void (secondBy === 'the holder' ? a.move(C, CHAT, false, { press: 'press-c' }) : c.move(C, CHAT, false, { press: 'press-c' })).then((r) => { second = r; });
+    await vi.advanceTimersByTimeAsync(holdMs);
+    expect(second, 'no answer yet: who gets the chat is not decided').toBeUndefined();
+    await meanwhile(w, c);
+    end();
+    const won = await settle(one);
+    await vi.advanceTimersByTimeAsync(10_000);
+    return { w, won, second };
+  };
+  for (const by of ['the holder', 'another'] as const) {
+    it(`a second press (by ${by}) during a move that takes long: told it moved, once the move has ended, and the chat is given once`, async () => {
+      const { w, won, second } = await whileGiving('goes through', by);
+      expect(won).toEqual({ ok: true });
+      expect(second).toEqual({ ok: false, reason: 'stale' });
+      expect(w.host).toBe(B);
+      expect(w.events.filter((e) => e.startsWith('hand-over'))).toHaveLength(1);
+    });
+    it(`a second press (by ${by}) during a move that then fails still gets the chat`, async () => {
+      const { w, won, second } = await whileGiving('fails', by);
+      expect(won).toMatchObject({ ok: false, reason: 'project-missing' });
+      expect(second).toEqual({ ok: true });
+      expect(w.host).toBe(C);
+    });
+    it(`a second press (by ${by}) cancelled while it waits takes nothing after the first move fails`, async () => {
+      const { w, second } = await whileGiving('fails', by, async (w2) => { const by2 = w2.movers.get(by === 'the holder' ? A : C)!; await settle(by2.cancel(C, CHAT, 'press-c'), 1_000); });
+      expect(second).toEqual({ ok: false, reason: 'cancelled' });
+      expect(w.host).toBe(A);
+      expect(w.events.filter((e) => e.startsWith('hand-over'))).toEqual([]);
+    });
+  }
+  it('three presses for three destinations at once: one gets the chat, the other two are each told it moved, and it is handed over once', async () => {
+    const D = 'dd'.repeat(16);
+    const w = new World(); w.members.add(D); const a = w.add(A); const b = w.add(B); const c = w.add(C); w.add(D);
+    await Promise.all([a.pressedOn(CHAT, 'press-a'), b.pressedOn(CHAT, 'press-b'), c.pressedOn(CHAT, 'press-c')]);
+    const all = await settle(Promise.all([b.move(B, CHAT, false, { press: 'press-b' }), c.move(C, CHAT, false, { press: 'press-c' }), a.move(D, CHAT, false, { press: 'press-a' })]));
+    expect(all.filter((r: { ok: boolean }) => r.ok)).toHaveLength(1);
+    expect(all.filter((r: { ok: boolean }) => !r.ok)).toEqual([{ ok: false, reason: 'stale' }, { ok: false, reason: 'stale' }]);
+    expect(w.events.filter((e) => e.startsWith('hand-over'))).toHaveLength(1);
+    expect(w.events.filter((e) => e === 'started')).toHaveLength(1);
+  });
+  it('a second device that disappears while it waits is not given the chat after the first move fails', async () => {
+    const { w } = await whileGiving('fails', 'another', async (w2) => { w2.movers.delete(C); });
+    expect(w.host).toBe(A);
+    expect(w.events.filter((e) => e.startsWith('hand-over'))).toEqual([]);
+  });
   it('asked by a third device', async () => {
     const { w } = two(); const c = w.add(C);
     expect(await settle(c.move(B, CHAT))).toEqual({ ok: true });
