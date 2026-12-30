@@ -96,11 +96,12 @@ export interface InfoBody {
   approx?: boolean;
   /** The project is already shared on that device (a device that has it shared is preferred when several have it). */
   shared?: boolean;
+  /** Claude Code on the answering device trusts the project's folder (absent from an older app). */ trusted?: boolean;
 }
 const MAX_STAYS = 100;
 export const infoBody = (b: InfoBody): CborValue => ({
   id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.why ? { why: b.why } : {}),
-  ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, ...(b.largeBytes ? { largeBytes: b.largeBytes } : {}), historyBytes: b.historyBytes!, stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true, ...(b.approx ? { approx: true } : {}), ...(b.shared ? { shared: true } : {}) } : {}),
+  ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, ...(b.largeBytes ? { largeBytes: b.largeBytes } : {}), historyBytes: b.historyBytes!, stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true, ...(b.approx ? { approx: true } : {}), ...(b.shared ? { shared: true } : {}), ...(b.trusted ? { trusted: true } : {}) } : {}),
 });
 export function parseInfoBody(body: unknown): InfoBody {
   return guard(() => {
@@ -115,7 +116,7 @@ export function parseInfoBody(body: unknown): InfoBody {
     });
     return {
       id, ok: true, project: text(m.project, 'project', PROJECT, 64), name: asText(m.name, 'name', 255), folder: asText(m.folder, 'folder', 4096), home: asText(m.home, 'home', 4096), tip: text(m.tip, 'tip', SHA1, 40),
-      files: asUint(m.files, 'files', 1 << 30), bytes: asUint(m.bytes, 'bytes'), ...(m.largeBytes !== undefined ? { largeBytes: asUint(m.largeBytes, 'largeBytes') } : {}), historyBytes: asUint(m.historyBytes, 'historyBytes'), stays, staysTotal: asUint(m.staysTotal, 'staysTotal', 1 << 30), staysCut: m.staysCut === true, approx: m.approx === true, shared: m.shared === true,
+      files: asUint(m.files, 'files', 1 << 30), bytes: asUint(m.bytes, 'bytes'), ...(m.largeBytes !== undefined ? { largeBytes: asUint(m.largeBytes, 'largeBytes') } : {}), historyBytes: asUint(m.historyBytes, 'historyBytes'), stays, staysTotal: asUint(m.staysTotal, 'staysTotal', 1 << 30), staysCut: m.staysCut === true, approx: m.approx === true, shared: m.shared === true, ...(m.trusted === true ? { trusted: true as const } : {}),
     };
   }) as InfoBody;
 }

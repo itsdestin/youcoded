@@ -147,6 +147,8 @@ export interface MeshServiceOptions {
   managedProjects?: () => string[];
   /** When the person last used a folder (ms), for the project list on their other devices. */
   folderUsedAt?: (folder: string) => number | undefined;
+  /** Claude Code's "Trust this folder?" answers on this device: `says` for another device that is about to copy the folder, `record` for a copy just made here. Absent: the question is asked. */
+  folderTrust?: { says(folder: string): Promise<boolean>; record(folder: string): Promise<void> };
   /** The name this device's project list shows for a folder, and the way to change it. */
   projectNickname?: { get(folder: string): string | undefined; set(folder: string, name: string): void };
   /** The file and chat numbers on a folder's row, to tell the other devices. */

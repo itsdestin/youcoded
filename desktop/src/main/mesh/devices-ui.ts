@@ -846,9 +846,9 @@ export class MeshDevicesUi {
     try { return { ok: true, ...(await this.#svc.renameForWindows(String(req.project ?? ''), changes)) }; } catch (cause) { reportFailure({ what: 'rename files Windows cannot save', cause, where: 'mesh.renameForWindows' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Answers a job id at once; the rest arrives as events (boot-hook.ts pushes them to the windows). */
-  async fetchProject(chatId: string, existing?: 'combine' | 'apart'): Promise<MeshFetchStartResult> {
+  async fetchProject(chatId: string, existing?: 'combine' | 'apart', moving?: boolean): Promise<MeshFetchStartResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
-    return this.#svc.fetchProject(chatId, existing);
+    return this.#svc.fetchProject(chatId, existing, ...(moving ? [true] : []));
   }
   /** The same copy, run on the device a chat is about to move to: `status` answers how far it has got. */
   async fetchProjectOn(to: string, chatId: string, step: 'start' | 'combine' | 'apart' | 'status' | 'stop'): Promise<MeshFetchStartResult> {

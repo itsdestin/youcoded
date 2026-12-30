@@ -32,6 +32,9 @@ describe('the copy channels', () => {
     // the person's answer to "Is this the same project?" is one of two words, or nothing
     await ch('mesh:fetch-project').handler({ chatId: 'c1', existing: 'combine' } as never, {} as never); await ch('mesh:fetch-project').handler({ chatId: 'c2', existing: 'yes' } as never, {} as never);
     expect(fetchProject).toHaveBeenCalledWith('c1', 'combine'); expect(fetchProject).toHaveBeenLastCalledWith('c2');
+    // only the press that moves a chat says so, and only as `true`
+    await ch('mesh:fetch-project').handler({ chatId: 'c3', moving: true } as never, {} as never); expect(fetchProject).toHaveBeenLastCalledWith('c3', undefined, true);
+    await ch('mesh:fetch-project').handler({ chatId: 'c4', moving: 'yes' } as never, {} as never); expect(fetchProject).toHaveBeenLastCalledWith('c4');
   });
   it('the Devices layer says off when this device is in no set, and otherwise hands over to the service', async () => {
     const off = new MeshDevicesUi({ inSet: () => false } as never);

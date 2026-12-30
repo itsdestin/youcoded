@@ -172,6 +172,29 @@ export async function trustAppOwnedFolder(dir: string): Promise<boolean> {
   }).catch(() => false); // benign: not written means Claude Code asks its trust question, as it did before
 }
 
+/** A folder as Claude Code writes it as a key in ~/.claude.json: its real path, with forward slashes on Windows. */
+function claudeProjectKey(dir: string, platform: NodeJS.Platform): string { return platform === 'win32' ? dir.replace(/\\/g, '/') : dir; }
+
+/** Would Claude Code run in `dir` without asking "Trust this folder?": the folder or one above it is recorded as trusted. The home folder's trust is never counted (Claude Code holds it for one
+ *  session only). Anything unreadable or missing answers no. */
+export async function claudeTrustsFolder(dir: string, o: { file?: string; home?: string; platform?: NodeJS.Platform } = {}): Promise<boolean> {
+  try {
+    const projects = (await readClaudeJsonFrom(o.file ?? CLAUDE_JSON) as { projects?: Record<string, { hasTrustDialogAccepted?: unknown } | undefined> } | null)?.projects;
+    if (!projects) return false;
+    const home = await fs.promises.realpath(o.home ?? os.homedir());
+    for (let at = await fs.promises.realpath(dir); at !== path.dirname(at); at = path.dirname(at)) {
+      if (at !== home && projects[claudeProjectKey(at, o.platform ?? process.platform)]?.hasTrustDialogAccepted === true) return true;
+    }
+    return false;
+  } catch { return false; /* benign: not known to be trusted: Claude Code asks, as always */ }
+}
+
+/** Record the same yes for a project folder this app has just made by copying a project that is trusted on the device it came from. Only that folder. */
+export async function trustCopiedProject(dir: string): Promise<void> {
+  const real = await fs.promises.realpath(dir).catch(() => null); // benign: no such folder, so nothing is recorded
+  if (real) await trustAppOwnedFolder(claudeProjectKey(real, process.platform));
+}
+
 /** Convert a manifest entry to the shape Claude Code expects in .claude.json. */
 function buildServerConfig(
   entry: McpManifestEntry,
