@@ -303,7 +303,8 @@ export interface MeshChatFact {
 }
 
 /** Opening a chat that runs on another device that is on: the chat is shown in this window (the app then selects it). */
-export type MeshOpenChatResult = { ok: true; sessionId: string } | { ok: false; reason: string };
+/** `alreadyShown`: a tab of the chat was open before this press; the screen that pressed switches to it. */
+export type MeshOpenChatResult = { ok: true; sessionId: string; alreadyShown?: true } | { ok: false; reason: string };
 /**
  * "Continue here": make this device run a chat another device runs. ONE request for both callers: the Resume list names the chat (`chatId`), the chat view's strip
  * names the version it is watching (`version`, hex). `sessionId` on success is the id to resume the chat under on this device (a fresh one when its file was

@@ -459,6 +459,8 @@ export class MeshDevicesUi {
     const proxy = look || stillWanted ? svc.watchChat(f.device, version, false) : svc.watchChat(f.device, version);
     const r = await app.show(proxy, o);
     if (!r.ok && proxy.chatClosed) return { ok: false, reason: 'closed' };
+    // WHY a success for a person's press only: the chat is on screen already, so the press shows that tab. The app's own opens keep `id-clash` and move nobody.
+    if (!r.ok && r.sessionId && !look && !stillWanted) { app.front?.(r.sessionId, windowId); return { ok: true, sessionId: r.sessionId, alreadyShown: true }; }
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };

@@ -1046,7 +1046,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
       if (r === 'stopped') return true;
     }
     const step = meshOpenStep(r);
-    if (step === 'close-list') { keepModelPick(f.chatId, null); onClose(); return true; }   // opened to watch: that resume is over
+    if (step === 'close-list') { if (r.alreadyShown) onSwitch?.(r.sessionId); keepModelPick(f.chatId, null); onClose(); return true; }   // opened to watch: that resume is over
     // the device went off after the list was drawn: say so with the same popup rather than a failure
     if (step === 'offline-popup') { setMeshPrompt({ kind: 'offline', fact: { ...f, deviceOnline: false } }); return true; }
     if (step === 'checking') { const w = failureWords({ reason: 'chat-checking' }); if ('message' in w) announce(w.message); return true; }
