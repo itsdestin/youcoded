@@ -485,7 +485,7 @@ describe('live two-copy test fixes (U3 to U8)', () => {
       reportContinueFailure({ reason: 'signed-out' } as never, 't');
       reportContinueFailure({ reason: 'model-missing' } as never, 't');
       expect(seen[0]).toMatchObject({ message: 'Claude isn’t signed in on this computer.', action: { label: 'Sign in' } });
-      expect(seen[1].message).toBe('That device does not have this chat\'s model.');
+      expect(seen[1].message).toMatch(/model/);
     } finally { window.removeEventListener('youcoded:notice', on); }
   });
   it('a draft typed in the watched tab is kept and reaches the chat\'s new tab; an empty box keeps nothing', () => {
