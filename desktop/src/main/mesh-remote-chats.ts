@@ -14,7 +14,7 @@
 // SWITCHED OFF BY DEFAULT: nothing here runs until the mesh test-control route (or a later screen) calls `show()`. Electron-free: every outward delivery is injected.
 import type { MeshWatchTerminalResult } from '../shared/mesh-watch-types';
 import { IPC } from '../shared/backend-contract';
-import type { SessionInfo } from '../shared/types';
+import type { SessionInfo, TranscriptPageResult } from '../shared/types';
 import type { OpenReply, Push } from '../shared/session-open-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
 import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
@@ -82,6 +82,9 @@ export interface RemoteChatsDeps {
   log?(line: string): void;
   /** Bring this window forward, on this tab. */
   focusTab?(windowId: number, sessionId: string): void;
+  /** A tab shows a chat, or has stopped: the list of chats to reopen at the next launch (welcome-back-store.ts) follows. Quitting closes nothing, so those stay listed. */
+  viewOpened?(sessionId: string, chatId: string, provider: 'claude' | 'native' | 'antigravity', instance?: string): void;
+  viewClosed?(sessionId: string): void;
 }
 
 export type ShowResult =
@@ -216,7 +219,7 @@ export class RemoteChats {
    * Show a chat that runs on another device in a window: waits for the host's first fill, then announces the chat to the window as an ordinary new session. Fails by name
    * when the host will not serve it (not hosted, gone, too old, unreachable) and closes the proxy so nothing keeps listening.
    */
-  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean } = {}): Promise<ShowResult> {
+  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean; /** a tab open at quit: with its computer off it is put back under `tab`, filled from the copy stored here */ restored?: { tab: string; place: number; page: () => Promise<TranscriptPageResult | null> } } = {}): Promise<ShowResult> {
     const windowId = o.windowId ?? this.#d.defaultWindowId();
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
     // WHY first (one tab per chat): the watching client hands out the SAME proxy for a version it already watches. A second show of it ("Open chat" and the automatic open of a moved chat racing) would wait for a fill that never comes again, and must never announce a second tab.
@@ -235,10 +238,18 @@ export class RemoteChats {
     // WHY looked at again after the wait: a second open of the same watch (the automatic one and the person's own) may have announced its tab meanwhile; the shared proxy is that tab's now and is not closed
     const first = [...this.#by.values()].find((e) => e.proxy === proxy);
     if (first) return { ok: false, reason: 'id-clash', sessionId: first.sessionId };
-    if ('reason' in filled) { proxy.close(); return { ok: false, reason: filled.reason }; }
+    // a chat closed there is over; a computer that is off or not running it yet is waited for by the tab itself, as for any open view
+    let reply = 'reply' in filled ? filled.reply : null;
+    let stored = false;
+    if (!reply && o.restored && 'reason' in filled && (filled.reason === 'host-offline' || filled.reason === 'not-hosted') && !proxy.chatClosed) {
+      const page = await o.restored.page().catch(() => null /* benign: the tab is shown with its state and fills when the computer is back */);
+      reply = { ok: true, epoch: '', headSeq: 0, facts: { working: false }, resume: 'page', before: [], page, after: [], hostSessionId: o.restored.tab } as unknown as Extract<OpenReply, { ok: true }>;
+      stored = true;
+    }
+    if (!reply) { proxy.close(); return { ok: false, reason: (filled as { reason: string }).reason }; }
     // WHY here: the fill can take many seconds, in which the person may close the old tab or take the chat back; a tab announced then would appear out of nowhere
     if (o.stillWanted && !o.stillWanted()) { proxy.close(); return { ok: false, reason: 'not-wanted' }; }
-    const sessionId = filled.reply.hostSessionId;
+    const sessionId = reply.hostSessionId;
     if (!sessionId) { proxy.close(); return { ok: false, reason: 'host-did-not-name-the-session' }; }
     const chatId = this.#d.chatOfVersion?.(proxy.version) ?? undefined;
     const tab = this.#by.get(sessionId);
@@ -251,8 +262,8 @@ export class RemoteChats {
       ...(o.replacesTab ? { replacesTab: o.replacesTab } : {}),
       ...(chatId ? { chatId } : {}),
     };
-    const e: Entry = { proxy, sessionId, hostSessionId: sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId, ...(this.#d.phoneView !== undefined ? [this.#d.phoneView] : [])]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
-    this.trackFill(e, filled.reply);
+    const e: Entry = { proxy, sessionId, hostSessionId: sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: reply, since: [], windows: new Set([windowId, ...(this.#d.phoneView !== undefined ? [this.#d.phoneView] : [])]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
+    this.trackFill(e, reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
       onOpen: (reply) => { if (reply.ok) this.onRefill(e, reply); },
@@ -262,8 +273,11 @@ export class RemoteChats {
       onStatus: (s) => this.onStatus(e, s),
     });
     this.#by.set(sessionId, e);
-    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_CREATED, [info]);
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_CREATED, [o.restored ? { ...info, restored: { place: o.restored.place } } : info]);
     this.sendState(e);
+    this.noteView(e, reply.hostInstance);
+    // the state it was restored in is not a change the listener above will be told about
+    if (stored) this.afterState(e, proxy.state);
     return { ok: true, sessionId, windowId, info };
   }
 
@@ -367,6 +381,7 @@ export class RemoteChats {
     // the numbers shown were the OLD conversation's (context %, branch, stats): drop them until the host sends this one's
     e.status = null;
     e.repointFailed = false; e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
+    this.noteView(e, reply.hostInstance);
     this.trackFill(e, reply);
     e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: (s) => { this.sendState(e); this.afterState(e, s); }, onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
@@ -621,6 +636,7 @@ if (r.state === 'sent') {
     const e = this.#by.get(sessionId);
     if (!e) return;
     this.#by.delete(sessionId);
+    this.#d.viewClosed?.(sessionId);
     // WHY: while a session of this id runs here the tab is that session's: ending the view must never take it off the screen
     if (focusSessionId === undefined && this.#d.isLocalSession(sessionId)) focusSessionId = sessionId;
     e.ended?.abort();
@@ -712,6 +728,10 @@ if (r.state === 'sent') {
   }
   waitingOf(chatId: string): MeshUnsentRow[] { return [...this.#by.values()].filter((e) => this.#d.chatOfVersion?.(e.version) === chatId).flatMap((e) => e.waiting); }
 
+  private noteView(e: Entry, instance: string | undefined): void {
+    const chat = this.#d.chatOfVersion?.(e.version);
+    if (chat) this.#d.viewOpened?.(e.sessionId, chat, (e.info.provider ?? 'claude') as 'claude' | 'native' | 'antigravity', instance);
+  }
   private onRefill(e: Entry, reply: Extract<OpenReply, { ok: true }>): void {
     // WHY no "first fill" swallow any more (Mesh test rig): the entry used to skip the FIRST refill it heard, on the idea that it was the fill show() had already taken. show() takes its fill BEFORE this listener
     // exists, so that first refill was really the host coming back; skipping it left the window without the lines it missed while the host was away. Every fill this listener hears is a refill.
@@ -720,6 +740,7 @@ if (r.state === 'sent') {
     reply = asTab(reply, e.hostSessionId, e.sessionId);
     e.latest = reply; e.since = [];
     this.trackFill(e, reply);
+    this.noteView(e, reply.hostInstance);
     // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
   }

@@ -138,6 +138,8 @@ export interface SessionInfo {
   awaitingStart?: boolean;
   /** A watch tab opened because a chat moved away from THIS window: the id of the old tab it replaces. Named by the main process at creation, the only thing that ties the two tabs (and their message-box words) together (renderer/state/chat-draft.ts). */
   replacesTab?: string;
+  /** A view tab put back at launch: it goes to this place among the tabs and does not take the screen from the chat already on it. */
+  restored?: { place: number };
   /** A watch tab: the Mesh's id for the chat it shows (`runtime:id`), when known. Lets a draft kept from a closed leftover tab of the same chat be claimed by this tab. */
   chatId?: string;
   /** The chat's own id, when it runs under another one (a chat that moved back). */
