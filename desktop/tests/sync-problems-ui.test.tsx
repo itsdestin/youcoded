@@ -8,7 +8,7 @@ import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
 import { setActiveMeshUi } from '../src/main/mesh/active';
 import { SyncProblemNotice, SetUpQuestion } from '../src/renderer/components/mesh/SyncProblems';
 import { SHOW_PROJECT_EVENT, takeRequestedProject, takeSyncBoxRequest } from '../src/renderer/state/show-project';
-import { problemLine, problemWords, sameProjectWords } from '../src/renderer/components/mesh/mesh-words';
+import { problemLine, problemWords } from '../src/renderer/components/mesh/mesh-words';
 import { resetSyncProblems, refreshSyncProblems, RETRY_AFTER_MS } from '../src/renderer/state/sync-problems';
 import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
 
