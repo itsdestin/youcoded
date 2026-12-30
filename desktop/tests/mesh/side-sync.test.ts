@@ -96,6 +96,7 @@ describe('when side files are asked for', () => {
     await expect.poll(() => asked).toBeGreaterThan(0);
     const t0 = Date.now();
     expect((await B.fetchSideFiles(CC_CHAT, C_HEX)).ok).toBe(true);
+    console.log('MSVAL move', Date.now() - t0);
     expect(Date.now() - t0).toBeLessThan(4_000);
   }, 60_000);
 

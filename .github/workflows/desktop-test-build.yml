@@ -143,15 +143,20 @@ jobs:
           YC_OFFICE_ADDON_REQUIRED: "1"
         run: |
           set -f
-          [ "$TEST_ARGS" = all ] && TEST_ARGS=
-          rc=0; SKIP=
-          # WHY: newest.test's disk-heavy case passes its limit only beside other files on Windows, so in a sharded run it goes first, alone.
-          if [ "$RUNNER_OS" = Windows ] && [ "${SHARD#*/}" -gt 1 ] && [[ " $TEST_ARGS " == *" tests/mesh "* || -z "$TEST_ARGS" ]]; then
-            SKIP=1
-            if [ "${SHARD%/*}" = 1 ]; then npx vitest run tests/mesh/newest.test.ts --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs || rc=1; fi
-          fi
-          MESH_SKIP_NEWEST=$SKIP npx vitest run $TEST_ARGS --shard="$SHARD" --reporter=default --reporter=./scripts/mesh-ci-reporter.mjs || rc=1
-          exit $rc
+          case "${SHARD%/*}" in
+            1) F=tests/mesh/side-sync.test; T=does.not.wait.behind.an.attached ;;
+            2) F=tests/mesh/replicator-review.test; T=stream.of.tiny.sum.frames ;;
+            3) F=tests/mesh/files-fetch-service.test; T=restore.from.a.device.that.is.behind ;;
+            4) F=tests/mesh/quit-stop.test; T=relay.allowance.used.up.in.the.middle.of.a.project.copy.*computer.sending ;;
+          esac
+          for i in $(seq 1 10); do
+            npx vitest run $F -t "$T" --maxWorkers=1 --reporter=verbose --disableConsoleIntercept > one.log 2>&1 || true
+            sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' one.log > clean.log
+            if grep -qE "^ *Tests +1 passed" clean.log; then echo "ITER $i PASS"
+            elif grep -qE "^ *Tests +.*failed" clean.log; then echo "ITER $i FAIL"; cat clean.log
+            else echo "ITER $i NOTRUN"; tail -60 clean.log; fi
+            grep -E "^ *(✓|×) |MSVAL" clean.log | sed "s/^/T$i /"
+          done
       - name: Failures and totals
         if: always()
         run: node scripts/mesh-ci-summary.mjs

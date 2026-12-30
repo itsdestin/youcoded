@@ -52,6 +52,7 @@ async function quit(d: SDev, state: string, limitMs: number): Promise<boolean> {
   await d.svc.stop();
   const done = performance.now();
   if (process.env.QUIT_TABLE) fs.appendFileSync(process.env.QUIT_TABLE, `${state} | wait ${Math.round(waited - from)} | stop ${Math.round(done - waited)} | ${sent ? 'sent' : 'not sent'}\n`);
+  console.log('MSVAL wait', Math.round(waited - from), 'stop', Math.round(done - waited), 'limit', limitMs);
   expect(done - from, `${state}: wait ${Math.round(waited - from)} ms, stop ${Math.round(done - waited)} ms`).toBeLessThan(limitMs);
   return sent;
 }
