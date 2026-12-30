@@ -74,8 +74,12 @@ const ROWS: Table = {
   'mesh:watch-terminal': { full: { sessionId: 'w', on: true, since: 5, cols: 48 }, other: { sessionId: 'w2', on: false, since: 7, cols: 60 } },
   'mesh:watch-call': { full: { sessionId: 'w', name: 'n', payload: { a: 1 } }, other: { sessionId: 'w2', name: 'n2', payload: { a: 2 } } },
   'mesh:fetch-project-facts': { full: { chatId: 'c', version: 'v', to: 'd' }, other: { chatId: 'c2', version: 'v2', to: 'd2' } },
-  // `to`, `status` and `stop` are about a copy running on the other device
-  'mesh:fetch-project': { full: { chatId: 'c', existing: 'combine', to: 'd', status: false, stop: false }, other: { chatId: 'c2', existing: 'apart', to: 'd2', status: true, stop: true } },
+  // `to`, `status` and `stop` are about a copy running on the other device; `moving` is about one made here
+  'mesh:fetch-project': {
+    full: { chatId: 'c', existing: 'combine', moving: true, to: 'd', status: false, stop: false },
+    other: { chatId: 'c2', existing: 'apart', moving: false as never, to: 'd2', status: true, stop: true },
+    given: { moving: { to: undefined } },
+  },
   'mesh:fetch-project-cancel': { full: { job: 'j' }, other: { job: 'j2' } },
   'mesh:resetup-project': { full: { project: 'p' }, other: { project: 'q' } },
   'mesh:rename-for-windows': { full: { project: 'p', changes: [{ path: 'a?', to: 'a' }] }, other: { project: 'q', changes: [] } },
