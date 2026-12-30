@@ -315,7 +315,9 @@ export const problemWords = {
   neverArrivedFrom: (name: string) => `An update from ${name} has not arrived yet. It will carry on by itself.`,
   // DRAFT: a repair of the project's history could not run right now (usually the disk is full); nothing was changed
   repairPostponed: 'Sync for this project needs a repair that could not run right now, often because the disk is full. Nothing was changed, and it will be tried again later.',
-  stopped: 'Sync stopped for this project and cannot start by itself.',
+  notSyncing: 'Files in this project aren’t syncing.',
+  fix: 'Fix',
+  stopped: 'Files in this project aren’t syncing.',
   // DRAFT, one per reason
   rootMissing: "This project's location is missing on this device. Sync carries on by itself when it is back.",
   rootUnreadable: "This project's location cannot be read right now. Sync carries on by itself when it can.",
