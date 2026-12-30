@@ -48,7 +48,7 @@ function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<strin
     }
     const line = problemLine(it.reason, it.device ? deviceNames.get(it.device) : undefined, it);
     if (!seen.has(line)) { seen.add(line); out.push({ key: line, line, stopped: it.reason === STOPPED }); }
-    const there = it.reason === 'capitals-name' && it.device ? deviceNames.get(it.device) : undefined;
+    const there = (it.reason === 'capitals-name' || it.reason === 'capitals-folders') && it.device ? deviceNames.get(it.device) : undefined;
     if (there && !seen.has('rename-there')) { seen.add('rename-there'); out.push({ key: 'rename-there', line: W.renameThere(2, there), stopped: false }); }
   }
   return out;

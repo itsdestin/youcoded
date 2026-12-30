@@ -2,6 +2,7 @@
 // SyncTransport over a HIDDEN git repo. NOT `git init --separate-git-dir`: that writes a
 // `.git` file into the worktree, which collides with the project's own .git. Every call
 // instead sets GIT_DIR=<root>/.youcoded/sync.git and GIT_WORK_TREE=<root>.
+import { renameReplacing } from '../artifacts/cas-write';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -407,20 +408,34 @@ export class GitTransport implements SyncTransport {
     if (!fs.existsSync(path.join(gd, 'HEAD'))) {
       fs.mkdirSync(gd, { recursive: true });
       await this.git(space, ['init', '--initial-branch=main']);
-      await this.git(space, ['config', 'user.name', `YouCoded Sync (${this.deviceName})`]);
-      await this.git(space, ['config', 'user.email', 'sync@youcoded.local']);
       // `* -text` in info/attributes: no EOL conversion, so bytes round-trip on every platform.
       // NOT `text=auto`, which overrides core.autocrlf=false and rewrites line endings.
-      await this.git(space, ['config', 'core.autocrlf', 'false']);
       // The phone's git has an empty template folder, so `git init` makes no info/ there.
       await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
       await fs.promises.writeFile(path.join(gd, 'info', 'attributes'), '* -text\n');
     }
+    // WHY outside the block above: HEAD is there before the settings, so a write that failed once must be tried again
+    await this.writeOwnSettings(gd);
     await this.forgetWorkFolder(space);
     // info/exclude is OURS, rewritten on every init so ignore updates roll out.
     // Async: init runs on the main process (main-blocking-calls.test.ts).
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
     await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), this.baseIgnores(space).join('\n') + '\n');
+  }
+
+  /** WHY written here and not with `git config`: each of those is a program start, and each changes the file, so the next call inspects it again (Windows: most of a
+   *  second on a first copy). The `worktree` line `git init` wrote is left out (forgetWorkFolder). */
+  private async writeOwnSettings(gd: string): Promise<void> {
+    const file = path.join(gd, 'config');
+    const now = await fs.promises.readFile(file, 'utf8').catch(() => '' /* benign: no config, nothing of git's to add to */);
+    // (a config git did not finish is left alone, for the damage check to find)
+    if (now.includes('sync@youcoded.local') || !now.includes('repositoryformatversion')) return;
+    const made = now.replace(/^[ \t]*worktree[ \t]*=.*\r?\n/gim, '');
+    const quoted = (v: string): string => `"${v.replace(/[\x00-\x1f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    const mine = `[user]\n\tname = ${quoted(`YouCoded Sync (${this.deviceName})`)}\n\temail = sync@youcoded.local\n[core]\n\tautocrlf = false\n`;
+    await fs.promises.writeFile(`${file}.yc-new`, made + mine);
+    // (not a bare rename: on Windows a scanner holding the file for a moment refuses it)
+    await renameReplacing(`${file}.yc-new`, file);
   }
 
   /** WHY the hidden history never names its folder: `git init` writes it (core.worktree), and the history moves with the folder (a downloaded copy is built under a temporary
