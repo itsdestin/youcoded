@@ -393,6 +393,16 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       onCopying={({ name }) => { picked.current = binding ?? undefined; const move = attempt(model ?? undefined); onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void moveWhenCopied(chat, sessionId, move, giveUp); }); }} />;
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
+  // our server's room is nothing the person can act on: only turning the other device on helps, so that is all the popup says
+  if (toHere && step.kind === 'failed' && step.failure.reason === 'server-full') {
+    return (
+      <Dialog open onClose={onClose} size="panel" title={title} screen="chat/mesh-move-confirm">
+        <OneJobCard actions={<Button variant="primary" onClick={onClose}>{M.ok}</Button>}>
+          <OneJobText><p>{watchWords.storedOffline(fromName)}</p></OneJobText>
+        </OneJobCard>
+      </Dialog>
+    );
+  }
   return (
     <Dialog open onClose={() => { stopWaiting.current.stopped = true; onClose(); }} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={refuses && !pickModel ? (

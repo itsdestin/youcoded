@@ -2,7 +2,7 @@
 // the device it ran on was removed), and for one opened from another screen whose computer is off (resume-elsewhere.ts).
 import { useEffect, useRef, useState } from 'react';
 import { getWatchState, useWatchState } from '../../state/watch-state';
-import { MeshPromptDialog, continueFailure, resumeRoute, type MeshPrompt } from '../MeshChatBits';
+import { MeshPromptDialog, promptAfterFailure, resumeRoute, type MeshPrompt } from '../MeshChatBits';
 import { setElsewhereAsker, type ElsewhereQuestion } from './resume-elsewhere';
 import { resumeHere, SignInHere } from './MoveChat';
 import { refusedHere } from './refused-here';
@@ -115,7 +115,7 @@ export default function ContinueAsk() {
   const go = async (at: Asked) => {
     const { sessionId, prompt } = at, chat = { chatId: prompt.fact.chatId };
     const { quiet } = at;
-    const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, quiet, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
+    const fail = (failure: Parameters<typeof promptAfterFailure>[1]) => setAsked({ sessionId, quiet, prompt: promptAfterFailure(prompt, failure) });
     const mine = press.current = stopFlag();
     setAsked({ sessionId, quiet, prompt: { ...prompt, busy: true, failure: undefined } });
     // WHY only without a tab: such a chat must not be taken over by a computer that then cannot run it (the Resume list asks the same)

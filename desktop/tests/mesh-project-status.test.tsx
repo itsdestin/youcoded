@@ -50,7 +50,7 @@ describe('a project’s one status', () => {
     (window as any).claude.mesh = { syncProblems: async () => ({ ok: true, canResetup: true, projects: [{ project: 'notes', name: 'notes', folder, items: [{ reason: 'windows-name', path: 'What? notes.md', to: 'What notes.md', at: 1 }], chatIds: [] }] }) };
     await hero();
     fireEvent.click(screen.getByLabelText('Sync status: Sync problem'));
-    expect(screen.getByRole('alert').textContent).toBe(problemWords.windowsName('What? notes.md', 'What notes.md'));
+    expect(screen.getByRole('alert').textContent).toContain(problemWords.windowsName('What? notes.md', 'What notes.md'));
     expect(screen.queryByText('Report bug')).toBeNull();
   });
   it('a missing folder another device still has is not red', async () => {

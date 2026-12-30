@@ -26,10 +26,16 @@ const rowLabel = (f: MeshChatFact, known: boolean): string => deviceLabel({ name
 
 export function DeviceChip({ fact }: { fact: MeshChatFact }) {
   const known = useReach() === 'known';
+  const label = rowLabel(fact, known);
+  // WHY two spans: on a narrow row the NAME shortens and "(offline)" never does, like "(Not Available)" beside it (ProjectName)
+  const off = !fact.isThisDevice && !fact.deviceOnline && known && label.startsWith(fact.deviceName);
+  const name = off ? fact.deviceName : label;
   return (
-    <span className="flex items-center gap-1 min-w-0 shrink-0 max-w-full">
-      <MonitorIcon />
-      <span className="truncate">{rowLabel(fact, known)}</span>
+    // WHY a grid: the row may squeeze the name down to the track's floor, and the icon and "(offline)" are never cut
+    <span className="grid items-center" /* WHY inline: a ch width has no scale token */ style={{ gridTemplateColumns: `max-content ${name.length <= 5 ? 'max-content' : 'minmax(5ch, max-content)'} max-content` }}>
+      <span className="mr-1 flex"><MonitorIcon /></span>
+      <span className="truncate">{name}</span>
+      {off && <span className="whitespace-pre">{label.slice(fact.deviceName.length)}</span>}
     </span>
   );
 }
@@ -146,6 +152,13 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
       </OneJobCard>
     </Dialog>
   );
+}
+
+/** The popup after a refused "Continue here". A full server leaves one thing to do, turn the other device on: the popup becomes the one that says so, with OK. */
+export function promptAfterFailure(prompt: MeshPrompt, failure: MeshFailure): MeshPrompt {
+  // a removed device will never be on
+  if (failure.reason === 'server-full' && !prompt.fact.needsContinue) return { kind: 'away', fact: prompt.fact };
+  return { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) };
 }
 
 export { continueFailure };

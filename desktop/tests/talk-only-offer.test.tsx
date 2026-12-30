@@ -117,16 +117,16 @@ describe('the "(Not Available)" mark', () => {
     // styling-hook: what gives way on a narrow row is only visible as these classes here
     expect(screen.getByText('MyProject').className).not.toContain('truncate');
     // styling-hook: what gives way on a narrow row is only visible as these classes here
-    expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);  // the mark never does
+    expect(screen.getByText('(Not Available)', { exact: false }).className).toContain('whitespace-pre');  // the mark never does
   });
   it('a long project name is what gives way on a narrow row, never below 12 characters, and the mark stays whole', () => {
     render(<SessionCardMeta session={past({ missingProject: true, projectPath: '/home/x/a-rather-long-project-name' })} showProject />);
     const name = screen.getByText('a-rather-long-project-name');
     // styling-hook: what gives way on a narrow row is only visible as these classes here
     expect(name.className).toContain('truncate');
-    expect(name.style.minWidth).toBe('12ch'); // inline: 12ch has no scale class (design lint)
+    expect(name.parentElement!.style.gridTemplateColumns).toContain('minmax(12ch'); // the floor the row cannot squeeze past
     // styling-hook: what gives way on a narrow row is only visible as these classes here
-    expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);
+    expect(screen.getByText('(Not Available)', { exact: false }).className).toContain('whitespace-pre');
   });
   it('a card whose project is here has no mark', () => {
     render(<SessionCardMeta session={past({})} showProject />);
