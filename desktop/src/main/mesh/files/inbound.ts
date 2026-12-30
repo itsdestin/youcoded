@@ -61,6 +61,22 @@ export function windowsCannotWrite(p: string): boolean {
   return p.split('/').some((c) => /[<>:"|?*\x00-\x1f]/.test(c) || /[. ]$/.test(c) || WINDOWS_DEVICE.test(c));
 }
 
+/** Two folders that differ only in capitals and hold a file of the same name: the two spellings, and what is under the second. Null when there is none. */
+export function folderClash(paths: readonly string[]): { here: string; there: string; files: string[] } | null {
+  const first = new Map<string, string>();
+  for (const p of paths) {
+    const key = p.split('/').map(foldComponent).join('/');
+    const prior = first.get(key);
+    if (prior === undefined) { first.set(key, p); continue; }
+    const mine = p.split('/'); const theirs = prior.split('/');
+    const i = mine.findIndex((part, n) => part !== theirs[n]);
+    if (i < 0 || i === mine.length - 1) continue;   // two files in one folder: one stays out, the rest syncs
+    const here = mine.slice(0, i + 1).join('/');
+    return { here, there: theirs.slice(0, i + 1).join('/'), files: paths.filter((f) => f.startsWith(`${here}/`)) };
+  }
+  return null;
+}
+
 /** A name Windows can write, as close to `p` as can be and not taken by another of `all` (Windows compares names without capitals). */
 export function windowsName(p: string, all: Iterable<string>): string {
   const clean = p.split('/').map((c) => {

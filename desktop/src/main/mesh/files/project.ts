@@ -39,7 +39,7 @@ import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { commentsToSave } from './comments';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, foldComponent, isCommentsSidecar, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, folderClash, scanTree, windowsCannotWrite, windowsName, foldComponent, isCommentsSidecar, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID, THEMES_ID, themeExcludeLines } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -1158,13 +1158,29 @@ export class MeshProject {
     const t = this.now();
     return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
   }
+  /** An update this disk cannot hold (two folders, one name to it): nothing of it is written, and nothing is merged, until one is renamed elsewhere. */
+  private tipClash: MeshProject['folderHeld'] = null;
+  private folderHeld: (NonNullable<ReturnType<typeof folderClash>> & { names: string[] }) | null = null;
+  private async clashIn(commit: string): Promise<MeshProject['folderHeld']> {
+    if (!(this.o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin'))) return null;
+    const names = [...(await this.entriesOf(commit)).keys()].filter((p) => !this.neverHere(p));
+    const clash = folderClash(names);
+    return clash && { ...clash, names };
+  }
+  private async holdFolders(clash: MeshProject['folderHeld'], head: string | null): Promise<void> {
+    if (clash?.here === this.folderHeld?.here && clash?.files.length === this.folderHeld?.files.length) return;
+    this.folderHeld = clash;
+    if (head) await this.observeHere(head);
+    for (const p of this.o.peers()) if (this.state.peerHeads[p]) this.owe.add(p);   // they hear what this device cannot have
+  }
   /** What this device can never have, by its own reading of the current version; kept in the left-out list (saveLeft) and said to the others with every tip. */
   private cant: LeftOut[] | null = null;
   private async noteCant(head: string, names: string[]): Promise<void> {
     const scan = await this.ownScanOf(head); const aside = new Set(scan.aside);
     this.cant = scan.unwritable.map((p) => ({ path: p, why: aside.has(p) ? 'capitals' as const : 'name' as const }));
+    this.cant.push(...(this.folderHeld?.files ?? []).map((p) => ({ path: p, why: 'capitals' as const })));
     await this.saveHeld(this.state.held ?? {});
-    await this.noteNames(names);
+    await this.noteNames(this.folderHeld ? [...new Set([...names, ...this.folderHeld.names])] : names);
   }
   get cantHave(): LeftOut[] { return (this.state.leftOut ?? []).filter(isCant); }
   /** The files a Windows device cannot save: here, this device's own list (named with a device that has them), else each other device's list, with a name to give the file. */
@@ -1231,10 +1247,12 @@ export class MeshProject {
     for (const a of [...this.attention.values()]) {
       if (!a.path) continue;
       const line = lines.get(a.path);
-      if (a.reason === 'capitals-name' && (line?.to !== a.to || line?.device !== a.device)) this.clearAttention('capitals-name', a.path);
+      const held = this.folderHeld?.here === a.path || this.folderHeld?.there === a.path;
+      if ((a.reason === 'capitals-name' || a.reason === 'capitals-folders') && (line?.to !== a.to || line?.device !== a.device || held !== (a.reason === 'capitals-folders'))) this.clearAttention(a.reason, a.path);
       if (a.reason === 'capitals-rename' && renames.get(a.path) !== a.to) this.clearAttention('capitals-rename', a.path);
     }
-    for (const [p, l] of lines) this.noteAttention('capitals-name', p, l.device, l.to);
+    // (on the device that holds the whole update back, the words are different: nothing of the project is arriving)
+    for (const [p, l] of lines) this.noteAttention(this.folderHeld?.here === p || this.folderHeld?.there === p ? 'capitals-folders' : 'capitals-name', p, l.device, l.to);
     for (const [p, to] of renames) this.noteAttention('capitals-rename', p, undefined, to);
   }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
@@ -1951,6 +1969,7 @@ export class MeshProject {
       if (head && (await this.hist.has(tip)) && (await this.hist.isAnc(head, tip))) await this.sgit.run(['update-ref', `refs/mesh/${peer}/${tip}`, tip]);
     }
     const refs = (await this.sgit.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/mesh/'])).out.split('\n').filter(Boolean);
+    let clash: MeshProject['folderHeld'] = null;
     const cands: string[] = [];
     for (const line of refs) {
       const [ref, tip] = line.split(' ');
@@ -1973,6 +1992,8 @@ export class MeshProject {
         await drop();
         continue;
       }
+      const two = await this.clashIn(tip);
+      if (two) { clash = two; continue; }   // (the reference stays: it is looked at again, and the next tip replaces it)
       // 4. unrelated history is never merged, except after a re-setup (rejoin): then it is joined against an EMPTY base, which can only add files, never delete or replace one
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
       // after a Stop both histories are new: joined here without asking only when nothing on the other side would be lost
@@ -2001,6 +2022,7 @@ export class MeshProject {
       cands.push(take);   // (`rejoined` is set by integrateLocked only after the merge itself succeeded: a refused or failed merge must not let our unrelated history go out)
     }
     await this.endRejoinIfRelated(head);
+    this.tipClash = clash;
     return cands;
   }
 
@@ -2109,9 +2131,11 @@ export class MeshProject {
     await this.loadState();
     const head = await this.head();
     const cands = await this.candidates(head);
-    if (cands.length === 0) return { updated: false, copies: [] };
-    const r = await this.hist.chooseHead(head, cands);
-    if (!r.head || r.head === head) return { updated: false, copies: [] };
+    const r = cands.length ? await this.hist.chooseHead(head, cands) : null;
+    // (each side fine by itself, the two together not: both devices made the folder)
+    const two = r?.head && r.head !== head ? await this.clashIn(r.head) : null;
+    await this.holdFolders(two ?? this.tipClash, head);   // once a pass, so a standing clash is not said again and again
+    if (two || !r?.head || r.head === head) return { updated: false, copies: [] };
     // WHY a merge that would change a file still being written here waits for it (review of S3): the other device's version of that file would be written over, or kept out by, an edit that is not in the history yet; when the local file
     // then settled and was committed on top of the merged head, the other device's edit to the same file was lost with no conflict copy. Waiting makes the settled local file a head of its own, so the ordinary merge keeps BOTH versions
     // (or lets an edit beat a deletion), the same on every device. Nothing needs saving across a restart: a restarted device holds nothing back and commits the file as it is before it merges. The wait is bounded (the folder
@@ -2681,6 +2705,7 @@ export class MeshProject {
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const dirty = head ? await this.dirtyFiles() : [];
+      if (this.folderHeld) return { head, refused: 'folders', dirty };
       // WHY no-room by itself: the caller tells the person why the copy failed, and "out of room" must not read as "unsafe files"
       return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type === 'blocked' && refused.noRoom ? 'no-room' : refused.type) : null, dirty };
     });
