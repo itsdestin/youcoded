@@ -31,7 +31,7 @@ describe.each(['Stop syncing', 'Remove from the list', 'the Mesh stopping'])('%s
   it('ends the save at once, leaves the history whole and lets the folder go', async () => {
     W = serviceWorld(['A'], { files: true });
     const home = tmp('homeA-'); const folder = path.join(home, 'proj'); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'a.txt'), 'one\n');
-    const A = await W.boot('A', { homeFolder: home, projectWatch: { debounceMs: 50, settleMs: 0 } });
+    const A = await W.boot('A', { homeFolder: home, projectWatch: { debounceMs: 50, settleMs: 0 } as never });
     await A.svc.createSet();
     await A.svc.shareFolder(folder);
     const gitDir = path.join(folder, '.youcoded', 'sync.git');
