@@ -44,7 +44,7 @@ import { GROUP_MOVE, isMoveKind } from './move-chat';
 import { CONTROL_KINDS } from './control';
 import { type BecomeHostResult, type BesideInfo } from './become-host';
 import { type Fs } from './store/fsio';
-import { chatGroup, realClock, type Clock } from './replicator/ctx';
+import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type SecretSealer } from './keystore';
 import { RosterStore } from './roster-store';
 import { ensureDir } from './fs-durable';
@@ -202,7 +202,6 @@ const carriesData = (v: unknown): boolean => (typeof v === 'string' || v instanc
 /** The failures a service that is finishing for good is expected to see (a store or link that was closed under it): not the others, which stay reported. */
 export const endOfService = (cause: unknown): boolean => /\b(closed|stopped|not connected)\b/i.test(cause instanceof Error ? cause.message : String(cause ?? ''));
 
-const NOT_SENT_AFTER_MS = 10_000;
 
 export class MeshService {
   readonly dir: string;
@@ -317,11 +316,6 @@ export class MeshService {
     const carrier = (): Carrier | null => this.deviceOwner.pathCarrier ?? this.deviceOwner.base;
     return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => { this.projectOwner.flushFiles(); return this.chatFeedPoke(); }, waiting: () => (this.link?.unsentLines() ?? 0) + this.projectOwner.filesUnsent(), filesLeft: () => this.projectOwner.filesUnsent() > 0, connected: () => carrier()?.connected === true,
       nobodyToReach: async () => (!this.o.relayUrl || !(await this.cloudCaching())) && this.keepers().length === 0 && !carrier()?.peersOn?.().length };
-  }
-  /** Are this chat's newest lines still only on this computer? WHY not at once: a line just written is always on its way for a moment. */
-  chatNotSent(chatId: string): boolean {
-    const setId = this.deviceOwner.k.setId as Buffer | undefined;
-    return !!setId && !!this.link?.unsentFor(chatGroup(setId, chatId), NOT_SENT_AFTER_MS);
   }
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.link?.outboxSize() ?? 0; }
@@ -556,7 +550,6 @@ export class MeshService {
   localIdsOf(...a: Parameters<MeshChats['localIdsOf']>) { return this.chatOwner.localIdsOf(...a); }
   leftoverSessionsOf(...a: Parameters<MeshChats['leftoverSessionsOf']>) { return this.chatOwner.leftoverSessionsOf(...a); }
   hideableLeftoversOf(...a: Parameters<MeshChats['hideableLeftoversOf']>) { return this.chatOwner.hideableLeftoversOf(...a); }
-  unreadableLeftoversOf(...a: Parameters<MeshChats['unreadableLeftoversOf']>) { return this.chatOwner.unreadableLeftoversOf(...a); }
   placedSessionOf(...a: Parameters<MeshChats['placedSessionOf']>) { return this.chatOwner.placedSessionOf(...a); }
   chatOfVersion(...a: Parameters<MeshChats['chatOfVersion']>) { return this.chatOwner.chatOfVersion(...a); }
   oldChatsBytes(...a: Parameters<MeshChats['oldChatsBytes']>) { return this.chatOwner.oldChatsBytes(...a); }

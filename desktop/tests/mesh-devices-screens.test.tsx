@@ -368,7 +368,7 @@ describe('the list (plain rows)', () => {
     current = state([], { inSet: false });
     await openDevices();
     expect(screen.queryByRole('button', { name: 'Add a device' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Join your devices' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join an existing network' })).toBeInTheDocument();
   });
 });
 
@@ -423,17 +423,17 @@ describe('Add a device (code and QR together)', () => {
   });
 });
 
-describe('Join your devices', () => {
+describe('Join an existing network', () => {
   it('a computer with no camera opens on the typing screen; the code is sent as typed; the back arrow returns to the list', async () => {
     current = state([], { inSet: false });
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Join your devices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join an existing network' }));
     const box = await screen.findByLabelText('Code');
     fireEvent.change(box, { target: { value: 'K7M2-X9QD-4TPA-W6RB-3HN' } });
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(calls).toContainEqual(['join', 'K7M2-X9QD-4TPA-W6RB-3HN']));
     fireEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(await screen.findByRole('button', { name: 'Join your devices' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Join an existing network' })).toBeInTheDocument();
   });
   it('a device that already has companions types the code and joins; its one confirmation is the combine question', async () => {
     current = state([DESKTOP, PHONE]);
@@ -448,7 +448,7 @@ describe('Join your devices', () => {
     answers.join = { ok: false, failure: { reason: 'bad-code' } };
     current = state([], { inSet: false });
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Join your devices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join an existing network' }));
     const box = await screen.findByLabelText('Code');
     fireEvent.change(box, { target: { value: 'K7QD4M' } });
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
@@ -458,7 +458,7 @@ describe('Join your devices', () => {
   it('a pasted QR string loses its prefix', async () => {
     current = state([], { inSet: false });
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Join your devices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join an existing network' }));
     fireEvent.change(await screen.findByLabelText('Code'), { target: { value: `youcoded-pair:${CODE}` } });
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(calls).toContainEqual(['join', CODE]));
