@@ -76,6 +76,11 @@ describe('the notice in the chat', () => {
     expect(screen.queryByText(problemWords.notSyncing)).toBeNull();
     warn.mockRestore();
   });
+  it('says one file only when the app knows it is one', async () => {
+    install([proj('a', 'notes', 'windows-name', 'What?.md')]);
+    render(<SyncProblemNotice projectPath="/home/x/notes" />);
+    expect(await screen.findByText(problemWords.notSyncingOne)).toBeInTheDocument();
+  });
   it('one sentence whatever the cause, and Fix asks for that project with its sync box open', async () => {
     install([proj('a', 'notes', 'project-root-gone:history-gone')]);
     const asked = vi.fn(); window.addEventListener(SHOW_PROJECT_EVENT, asked);
