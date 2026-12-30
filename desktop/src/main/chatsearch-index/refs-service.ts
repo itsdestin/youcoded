@@ -7,6 +7,7 @@ import { chatsearchDir, metaPath } from './index-store';
 import { asMetaFile, resolveShortIds } from './meta-reader';
 import { readTranscriptSlice, isNativeSpecialist, SESSION_UUID_RE, type SliceCacheEntry } from './transcript-reader';
 import { activeMeshUi } from '../mesh/active';
+import { notHereYet } from '../../shared/chat-identity';
 import { meshKindOf } from '../../shared/mesh-chat-kind';
 import { COPY, previewSessionKey } from '../../shared/chatsearch-refs';
 import type { ChatsearchMetaFile } from './index-format';
@@ -92,14 +93,26 @@ export async function resolveConversations(shortIds: unknown): Promise<{ ok: tru
   const resolveLocal = buildLocalProjectResolver();
   return {
     ok: true,
-    results: await resolveShortIds(shortIds.map(String), {
+    results: await askTheMesh(await resolveShortIds(shortIds.map(String), {
       dir: chatsearchDir(os.homedir()),
       resolveLocal,
       // Async: a blocking stat per card froze main.
       transcriptExistsLocally: (p, local, id) => fs.promises.access(localTranscriptPath(p, local, id)).then(() => true, () => false),
       slugFor: (p, local) => (p === 'claude' ? ccProjectSlug(local) : nativeStoreSlug(local)),
-    }),
+    })),
   };
+}
+
+// A chat with no file here may still be wholly here: the Mesh says (the Resume list asks the same way, browse-rows.ts).
+async function askTheMesh(results: ResolvedConversation[]): Promise<ResolvedConversation[]> {
+  const ui = activeMeshUi();
+  if (!ui) return results;
+  return Promise.all(results.map(async (r) => {
+    if (r.status !== 'ok' || !r.notSyncedYet) return r;
+    const chat = ui.chatKeyFor(meshKindOf(r.provider), r.id);
+    const fact = (await ui.chatFacts(chat).catch(() => null /* benign: trouble in the Mesh leaves the file's answer */))?.find((f) => f.chatId === chat);
+    return fact ? { ...r, notSyncedYet: notHereYet(fact) } : r;
+  }));
 }
 
 /**

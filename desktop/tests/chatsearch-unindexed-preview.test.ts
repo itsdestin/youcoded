@@ -16,7 +16,9 @@ vi.mock('os', async (importOriginal) => {
 });
 // Both reach for app state this test has no business touching.
 vi.mock('../src/main/sync-spaces/service', () => ({ getManagedRoots: () => null }));
-vi.mock('../src/main/conversations/service', () => ({ buildLocalProjectResolver: () => () => null }));
+vi.mock('../src/main/conversations/service', () => ({ buildLocalProjectResolver: () => () => '/home/alice/project' }));
+const mesh = vi.hoisted(() => ({ ui: null as unknown }));
+vi.mock('../src/main/mesh/active', () => ({ activeMeshUi: () => mesh.ui }));
 
 const ID = 'a3f2aaaa-1111-4111-8111-111111111111';
 const SLUG = '-home-alice-project';
@@ -48,5 +50,25 @@ describe('previewing a conversation the index has not reached', () => {
     const { readConversation } = await import('../src/main/chatsearch-index/refs-service');
     const res = await readConversation({ provider: 'claude', id: '9c14bbbb-2222-4222-8222-222222222222' });
     expect(res.ok).toBe(false);
+  });
+});
+
+describe('a search card for a chat with no file here', () => {
+  const HELD = 'b7c1cccc-3333-4333-8333-333333333333';
+  it('says “not synced” only when the Mesh does not have it here either', async () => {
+    const dir = path.join(HOME, '.youcoded', 'chatsearch');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'claude-meta.json'), JSON.stringify({ v: 1, provider: 'claude', conversations: { [HELD]: { id: HELD, title: 'held', originalPath: '/home/alice/project' } } }));
+    const { resolveConversations } = await import('../src/main/chatsearch-index/refs-service');
+    const card = async (contents: string) => {
+      mesh.ui = { chatKeyFor: (k: string, id: string) => `${k}:${id}`, chatFacts: async (c: string) => [{ chatId: c, isThisDevice: true, contents }] };
+      const r = await resolveConversations([HELD]);
+      return r.ok && r.results[0].status === 'ok' && r.results[0].notSyncedYet;
+    };
+    expect(await card('here')).toBe(false);
+    expect(await card('arriving')).toBe(true);
+    mesh.ui = null;
+    const off = await resolveConversations([HELD]);
+    expect(off.ok && off.results[0].status === 'ok' && off.results[0].notSyncedYet).toBe(true);
   });
 });

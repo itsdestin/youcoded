@@ -10,6 +10,7 @@ import { DevicesTab, type DeviceRow } from './SyncDevicesTab';
 import type { SyncStatus } from './sync-backup-types';
 import type { FailAction } from './use-sync-action-failure';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, SectionLabel, Toggle } from './ui';
+import { rowForChat } from '../../shared/chat-identity';
 
 // Survives popup openings so the Conversations count does not flash 0.
 let conversationsCache: PastSession[] | null = null;
@@ -347,7 +348,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   const conflictNames = [...new Set(visibleSpaceEvents.flatMap((e: any) => (e.type === 'conflict' ? (e.copies ?? []) as string[] : [])))]
     .map(rel => {
       const chat = (rel.replace(/\\/g, '/').split('/').pop() ?? '').match(/^(.*?)( \(from .*\))\.jsonl?$/);
-      const title = chat && conversations?.find(c => c.sessionId === chat[1])?.name;
+      const title = chat && rowForChat(conversations ?? [], chat[1])?.name;
       return title ? `${title}${chat[2]}` : rel;
     });
   const notice = enabled ? [...visibleSpaceEvents].reverse().find((e: any) => e.type === 'notice') : null;
@@ -357,7 +358,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     .flatMap(o => o.files)
     .map(f => {
       const id = f.replace(/\\/g, '/').split('/').pop()?.replace(/\.jsonl?$/, '');
-      return conversations?.find(c => c.sessionId === id)?.name ?? f;
+      return rowForChat(conversations ?? [], id)?.name ?? f;
     });
 
   // A level-1 card like the others.
