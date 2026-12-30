@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatMover } from '../../src/main/mesh/move-chat';
 import { SideFiles } from '../../src/main/mesh/side-files/sync';
 import { cc } from './support/store/fixtures';
-import { serviceWorld } from './service-world';
+import { FetchClient } from '../../src/main/mesh/files/fetch';
+import { moveAsAsked, serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
@@ -104,6 +105,29 @@ describe('a move over a link that leaves questions unanswered', () => {
     await W.until(there, 'the files arrived after all', 120_000);
   }, 180_000);
 
+  it('files that have not changed since they were fetched are not asked for again after the hand-over', async () => {
+    const { A, B, there, to } = await world();
+    const after = sinceHandOver(A.svc.status().deviceId, to);
+    expect(await moveAsAsked(W, B, to, CHAT, 'p1', 'the move answered', { start: false })).toEqual({ ok: true });
+    await W.until(there, 'the helper file is on B', 60_000);
+    expect(after()).not.toContain('file list');
+  }, 180_000);
+
+  it('a file whose content changed is asked about again, though its size and time did not', async () => {
+    const { A, B, to } = await world();
+    const file = path.join(A.claudeDir, '-synthetic-project', ID, 'subagents', 'agent-a1.jsonl');
+    const after = sinceHandOver(A.svc.status().deviceId, to);
+    const real = ChatMover.prototype.prepare;
+    // changed once B has its copy, before A closes the chat
+    vi.spyOn(ChatMover.prototype, 'prepare').mockImplementation(async function (this: ChatMover, ...a) {
+      const said = await real.apply(this, a);
+      if (said === null) { const was = fs.statSync(file); fs.writeFileSync(file, '{"a":2}\n'); fs.utimesSync(file, was.atime, was.mtime); }
+      return said;
+    });
+    expect(await moveAsAsked(W, B, to, CHAT, 'p1', 'the move answered', { start: false })).toEqual({ ok: true });
+    await W.until(() => after().includes('file list'), 'B asked A what it has now', 60_000);
+  }, 180_000);
+
   it('asks the computer that has the chat while the files are still coming, not after them', async () => {
     const { A, B, to, runsOn } = await world();
     let release!: () => void; const gate = new Promise<void>((done) => { release = done; });
@@ -118,6 +142,21 @@ describe('a move over a link that leaves questions unanswered', () => {
     expect(await W.during(pressed, 'the move answered')).toEqual({ ok: true });
   }, 180_000);
 });
+
+/** B's helper file, wherever Claude keeps it there. */
+const helperOn = (dir: string): string => String(fs.readdirSync(dir, { recursive: true }).find((f) => String(f).endsWith(path.join(ID, 'subagents', 'agent-a1.jsonl'))) ?? '');
+
+/** What B hears from A and asks of A about the files, in order. */
+function sinceHandOver(a: string, b: string) {
+  const seen: string[] = heardBy(b);
+  const proto = FetchClient.prototype as unknown as { prepare(to: string, kind: string, ...rest: unknown[]): Promise<unknown> };
+  const real = proto.prepare;
+  vi.spyOn(proto, 'prepare').mockImplementation(function (this: unknown, to, kind, ...rest) {
+    if (to === a && kind === 'fetch.side') seen.push('file list');
+    return real.call(this, to, kind, ...rest);
+  });
+  return () => { expect(seen).toContain('yours'); return seen.slice(seen.indexOf('yours') + 1); };
+}
 
 /** The requests the device `id` hears, by role. */
 function heardBy(id: string): string[] {
