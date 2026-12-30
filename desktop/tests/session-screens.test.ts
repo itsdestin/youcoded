@@ -43,6 +43,9 @@ function referenceHook(startedAt: number) {
 // A usage-limit menu as Claude Code draws it: the parser titles it from the body's "limit to reset" sentence.
 const USAGE_LIMIT = '\x1b[2J\x1b[HYou have hit your usage limit. Wait for the limit to reset, or upgrade.\r\nWhat do you want to do?\r\n\r\n❯ 1. Stop and wait\r\n  2. Upgrade your plan\r\n\r\nEnter to confirm · Esc to cancel';
 
+// Claude Code's empty message box, as it draws it once started.
+const MESSAGE_BOX = '────────────────────\r\n❯ \r\n────────────────────\r\n  ? for shortcuts';
+
 const open: FixtureTerminal[] = [];
 afterEach(() => { while (open.length) open.pop()!.dispose(); });
 
@@ -394,6 +397,33 @@ describe('cards: the computer reads the same menus the window did, from real cap
     const r = await replay(undefined, file, true, 0, true);
     expect(r.seen).toEqual(r.expected);
   });
+
+  // The card of a question comes down a moment AFTER the screen has changed, with no further output to say so:
+  // a message refused in between would wait for the queue's slow retry.
+  it('every start question: nothing may be typed while it is up, and the queue is told as soon as its card is gone', async () => {
+    const titles = new Set<string>();
+    for (const file of startups) {
+      const fx = loadPlanFixture(file, STARTUP_FIXTURE_DIR) as Startup;
+      const rig = makeRig({ started: false });
+      rig.screens.noteResize(S, fx.cols, fx.rows);
+      for (let i = 0; i < fx.chunks.length; i++) {
+        rig.output(decode(fx, i));
+        await rig.settle(); await rig.advance(1_200);
+        if (rig.records.openPrompts(S).length) break;
+      }
+      const up = rig.records.openPrompts(S);
+      if (!up.length) continue;
+      titles.add(up[0].title);
+      expect(rig.screens.queueInputSafe(S), file).toBe(false);
+      const before = rig.safeWakes();
+      expect(before, file).toBe(0);
+      rig.output('\x1b[2J\x1b[H\x1b[3J' + MESSAGE_BOX);
+      await rig.advance(10_000);
+      expect(rig.screens.queueInputSafe(S), file).toBe(true);
+      expect(rig.safeWakes(), `${file}: ${up[0].title}`).toBeGreaterThan(0);
+    }
+    expect([...titles].sort()).toEqual(['Choose a Theme', 'Skip Permissions Warning', 'Trust This Folder?']);   // the start questions the captures hold that get a card
+  }, 120_000);
 
   it('a menu a permission ask owns is left alone, and a numbered list in a reply is not a card once the session has started', async () => {
     const rig = makeRig({ started: true });

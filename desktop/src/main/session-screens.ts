@@ -312,7 +312,9 @@ export class SessionScreens {
       askClearedAt: () => s.lastAskClearedAt,
       isAnswered: (id) => s.answeredId === id,
       show: (card) => this.deps.live.showPrompt(sessionId, card),
-      dismiss: (id) => { s.answeredId = null; this.deps.live.dismissPrompt(sessionId, id); },
+      // WHY the queue is told here: a card comes down a moment after the screen changed, so the wake that screen's own
+      // output gave found the card still up, and nothing more may be printed to give another.
+      dismiss: (id) => { s.answeredId = null; this.deps.live.dismissPrompt(sessionId, id); this.deps.onQueueInputReady?.(sessionId); },
       now: this.now,
       setTimer: (fn, ms) => this.setTimer(fn, ms),
       clearTimer: (h) => this.clearTimer(h),
