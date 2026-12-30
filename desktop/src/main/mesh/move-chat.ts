@@ -231,8 +231,6 @@ export class ChatMover {
   readonly #done = new Map<string, AnswerBody>();
   /** Request ids being worked on here. */
   readonly #working = new Set<string>();
-  /** Chats a give or a take is under way for here. */
-  readonly #busy = new Set<string>();
   /** Gives under way, by chat. */
   readonly #giving = new Map<string, Giving>();
   /** The numbers this device made up for moves of its chats. */
@@ -262,7 +260,7 @@ export class ChatMover {
   private lease(chat: string): void {
     const held = this.#paused.get(chat); if (!held) return;
     held.timer?.cancel();
-    held.timer = this.#o.setTimeout(() => { if (this.#busy.has(chat)) this.lease(chat); else void this.letGo(chat); }, PAUSE_LEASE_MS);
+    held.timer = this.#o.setTimeout(() => { if (this.#giving.has(chat)) this.lease(chat); else void this.letGo(chat); }, PAUSE_LEASE_MS);
   }
   private forgetPause(chat: string): void { this.#paused.get(chat)?.timer?.cancel(); this.#paused.delete(chat); }
   private async letGo(chat: string): Promise<void> {
@@ -447,17 +445,20 @@ export class ChatMover {
     if (check) return this.giving(id, chat, check, wish, oneGive(to, wish, asker));
     // WHY joined and not refused: two presses for one destination are one move, and both are answered when it is done
     let g = this.#giving.get(chat);
-    if (g?.to === to && g.over) { await g.done; return this.give(id, chat, to, check, wish, asker); }
-    if (g?.to === to) g.joined.push({ press: wish.press, asker, wish });
+    // WHY another destination is waited for, never refused: who has the chat is undecided until the move under way ends; then this press is told it moved, or, if that move failed, moves it
+    if (g && (g.to !== to || g.over)) {
+      await g.done;
+      const off = this.#presses.refusal(wish.press); if (off) return no(id, off);
+      return this.give(id, chat, to, check, wish, asker);
+    }
+    if (g) g.joined.push({ press: wish.press, asker, wish });
     else {
-      if (this.#busy.has(chat)) return no(id, 'busy');
-      this.#busy.add(chat);
       g = oneGive(to, wish, asker);
       this.#giving.set(chat, g);
       g.done = this.giving(id, chat, check, wish, g).then(async (a) => {
         if (a.ok) this.forgetPause(chat); else if (!WAITS.includes(a.reason ?? '')) await this.letGo(chat);
         return a;
-      }).finally(() => { this.#busy.delete(chat); this.#giving.delete(chat); this.#leaving.delete(chat); });
+      }).finally(() => { this.#giving.delete(chat); this.#leaving.delete(chat); });
     }
     return { ...(await this.answerFor(g, wish.press)), id };
   }
@@ -680,7 +681,7 @@ export class ChatMover {
     const seen = (state: 'new' | 'working' | 'answered'): void => { this.#o.log?.('move-ask-heard', { chat: a.chat.slice(-8), role: a.role, state }); };
     if (said) { seen('answered'); this.reply(from, said); return; }
     // WHY a chat with another request under way also answers "working" (and it is not remembered): two presses at once then end with one winner, and the other is told where it went
-    if (this.#working.has(key) || (a.role === 'give' && !a.check && this.#busy.has(a.chat) && this.#giving.get(a.chat)?.to !== a.to)) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
+    if (this.#working.has(key) || (a.role === 'give' && !a.check && (this.#giving.get(a.chat)?.to ?? a.to) !== a.to)) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
     this.#working.add(key);
     seen('new'); const heard = this.now();
     let answer: AnswerBody;
