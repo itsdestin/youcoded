@@ -25,9 +25,9 @@ import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
 import { useReach } from './reach';
 import { followMeshState } from './mesh-state';
-import { useSessionChat } from './session-chat';
+import { useSessionChat, useSessionTab } from './session-chat';
 import { useSyncProblems } from '../../state/sync-problems';
-import { ChatTroubleChip } from './ChatTrouble';
+import { SyncProblemNotice } from './SyncProblems';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -52,7 +52,6 @@ const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && ro
  */
 export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; runtime?: string }) {
   const watch = useWatchState(sessionId);
-  const ownChat = useSessionChat(sessionId ?? '');
   const [open, setOpen] = useState(false);
   const rows = useDevices(`${watch?.state ?? ''}|${open}`); // WHY `open`: opening the menu asks again, so a device that came on or went off since the chip was drawn is shown as it is now
   const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
@@ -77,7 +76,6 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   const paired = rows!.filter((d) => !d.pending && !d.updateNeeded && (d.id === host?.id || !phoneCannotRun(d.platform, meshKindOf(runtime))));
   return (
     <>
-      <ChatTroubleChip chatId={watch?.chatId ?? ownChat} />
       <Menu open={open} onOpenChange={setOpen} side="up" label={M.menuLabel} className="min-w-56"
         trigger={(
           <button type="button" data-device-chip="" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}
@@ -148,8 +146,14 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
   if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
-  if (watch) return sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /> : null;
-  return sessionId ? <NewerFilesElsewhere sessionId={sessionId} /> : null;
+  if (watch) return sessionId ? <><ProjectProblem sessionId={sessionId} /><WatchStripBody sessionId={sessionId} watch={watch} behindBy={fact?.behindBy} /></> : null;
+  return sessionId ? <><ProjectProblem sessionId={sessionId} /><NewerFilesElsewhere sessionId={sessionId} /></> : null;
+}
+
+function ProjectProblem({ sessionId }: { sessionId: string }) {
+  const tab = useSessionTab(sessionId);
+  const chatId = useSessionChat(sessionId);
+  return <SyncProblemNotice projectPath={tab?.cwd ?? ''} chatId={chatId ?? undefined} />;
 }
 
 /** This chat's project has newer files on a device that is off (owner q10#Q-2). Not a fault: nothing to do but turn that device on. */

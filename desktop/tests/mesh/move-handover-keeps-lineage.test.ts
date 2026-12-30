@@ -216,12 +216,10 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     // run 19c: a file made by a move ends right at its reply, with no line confirming it; a turn only that file holds must still keep its row
     fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([...lines.slice(0, 3), prompt(SESSION, 'only here'), reply(SESSION, 'only-here')]));
     expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover holding a finished, unconfirmed turn the chat lacks is not hidden').toEqual([]);
-    // an older file that cannot be read may hold anything: it keeps its row, and the chat says which one cannot be read
+    // an older file that cannot be read may hold anything: it keeps its row
     if (process.platform !== 'win32') {
       const stray = path.join(dir, `${STRAY_A}.jsonl`); fs.writeFileSync(stray, Buffer.concat(lines.slice(0, 3))); fs.chmodSync(stray, 0);
       expect(await A.svc.hideableLeftoversOf(CHAT), 'not hidden').toEqual([]);
-      expect(await A.svc.unreadableLeftoversOf(CHAT)).toEqual([STRAY_A]);
-      expect((await new MeshDevicesUi(A.svc).chatFacts())?.find((f) => f.chatId === CHAT)?.unreadable).toEqual([STRAY_A]);
       fs.chmodSync(stray, 0o600);
     }
     for (const D of [A, B]) {

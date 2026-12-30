@@ -654,9 +654,3 @@ export const sameProjectWords = {
   no: 'No or not sure, keep both',
 };
 
-/** DRAFT words, not yet approved. */
-export const chatTroubleWords = {
-  waiting: { line: 'Waiting', chip: 'Waiting' },
-  stopped: { line: 'This chat has stopped syncing.', chip: 'Stopped syncing' },
-  unreadable: { get line() { return `An older copy of this chat on this ${deviceNoun()} can't be read.`; }, chip: "Part can't be read" },
-} as const;

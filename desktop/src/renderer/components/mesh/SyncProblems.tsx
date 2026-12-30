@@ -1,8 +1,9 @@
-// SyncProblems.tsx — the quiet "Sync problem" mark under a project on a Resume row, and the list it opens (a project's own page says it on its sync label instead) (owner deck project-copy-3 Q-1: "a quiet mark under the project, and a list"; drawing q1a).
+// SyncProblems.tsx — a project's sync problem as a notice in the open chat, and the list it opens (a project's own page says it on its sync label instead). Never on a Resume card: cards carry no warning lines.
 // Built from the app's shared pieces (Dialog, Button, CARD_LEVEL_1, ErrorState) so it looks like the rest of the app. Sentences live in mesh-words.ts (problemWords).
 import { useCallback, useMemo, useState } from 'react';
 import { useScreenOpen } from '../../shoot-mode';
 import { Button, CARD_LEVEL_1, Dialog, ErrorState } from '../ui';
+import { StatusStrip } from '../ui/StatusStrip';
 import { SameProjectCard } from './SameProjectCard';
 import { copyWords, QUIET_PROBLEMS, problemLine, problemWords as W, sameProjectWords as SW } from './mesh-words';
 import { pathKey, refreshSyncProblems, useSyncProblems } from '../../state/sync-problems';
@@ -159,25 +160,28 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
   );
 };
 
-/** The quiet mark: a small amber dot and two words under the project, pressed to open the list. Draws nothing unless this project has a problem. */
-export function SyncProblemMark({ projectPath, chatId }: { projectPath: string; /** the row's chat id: a row from another device is marked when ITS chat belongs to a local project with a problem (exact id, never a name) */ chatId?: string }) {
-  const { folders, chatIds, projects } = useSyncProblems();
+/** Only what the person alone can put right is said in a chat; what the app retries by itself stays on the project's own page. */
+const needsPerson = (reason: string): boolean => reason === 'windows-name' || reason === 'capitals-name' || reason === DIVERGED
+  || (reason.startsWith('project-root-gone') && reason !== 'project-root-gone:unreadable');
+
+/** In the open chat: the sentence, and a button to the list with its fixes. Draws nothing otherwise. */
+export function SyncProblemNotice({ projectPath, chatId }: { projectPath: string; /** the tab's chat id: a chat that belongs to a local project with a problem (exact id, never a name) */ chatId?: string }) {
+  const { projects, deviceNames } = useSyncProblems();
   const name = pathKey(projectPath);
   const [open, setOpen] = useState<false | 'list' | 'confirm'>(false);
+  const troubled = projects.filter((p) => p.items.some((i) => needsPerson(i.reason)));
+  const project = troubled.find((p) => !!chatId && p.chatIds?.includes(chatId)) ?? troubled.find((p) => pathKey(p.folder) === name);
+  const item = project?.items.find((i) => needsPerson(i.reason));
   // WHY two screen openers (photo-only build, no-ops otherwise): `shoot` opens the list and its set-up-again question by name
-  // (only the rows that draw a mark register, or the last row in the list would take the name and draw nothing)
-  const byChat = !!chatId && chatIds.has(chatId);
-  const has = byChat || folders.has(name);
-  useScreenOpen('chat/resume/sync-problems', () => setOpen('list'), undefined, has);
-  useScreenOpen('chat/resume/sync-problems-confirm', () => setOpen('confirm'), undefined, has);
-  if (!has) return null;
+  useScreenOpen('chat/resume/sync-problems', () => setOpen('list'), undefined, !!item);
+  useScreenOpen('chat/resume/sync-problems-confirm', () => setOpen('confirm'), undefined, !!item);
+  if (!project || !item) return null;
   return (
-    <>
-      <button type="button" className="flex items-center gap-1.5 text-2xs text-fg-muted mt-0.5 hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-accent rounded-sm"
-        data-sync-problem-mark onClick={(e) => { e.stopPropagation(); setOpen('list'); }}>
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-700" aria-hidden />{W.mark}
-      </button>
-      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={byChat ? pathKey(projects.find((p) => p.chatIds?.includes(chatId!))?.folder ?? projectPath) : name} startConfirm={open === 'confirm'} />}
-    </>
+    <div className="px-2 sm:px-3 pb-1.5" data-sync-problem-notice="">
+      <StatusStrip tone="warn" action={<Button variant="secondary" size="sm" className="shrink-0" onClick={() => setOpen('list')}>{W.mark}</Button>}>
+        {problemLine(item.reason, item.device ? deviceNames.get(item.device) : undefined, item)}
+      </StatusStrip>
+      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={pathKey(project.folder)} startConfirm={open === 'confirm'} />}
+    </div>
   );
 }

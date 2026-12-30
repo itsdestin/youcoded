@@ -13,7 +13,7 @@ import { defaultChainSeeds, type RuntimeKind } from './store/chain';
 import { legacySetIds, readFeedBase, writeFeedBase } from './join-sets';
 import { Link } from './link';
 import { ChatFeed, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, STOPPED_FLAG, isWhole, restComing } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG, isWhole, restComing } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
@@ -343,8 +343,7 @@ export class MeshChats {
       const feedBase = (await readFeedBase(this.mesh.dir)) ?? setId;
       await writeFeedBase(this.mesh.dir, feedBase);
       const eraser = this.makeEraser(store); await eraser.load(); this.#eraser = eraser;
-      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.mesh.dir, 'feed'), roots: this.mesh.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.mesh.clock, log: this.mesh.o.log, scanMs: this.mesh.o.feedScanMs, watch: this.mesh.o.feedWatch, compareMaxBytes: this.mesh.o.feedCompareMaxBytes, compareMaxLines: this.mesh.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onStopped: (chat) => this.#sayStopped(chat, true), onAppended: async (chat) => {
-          await this.#sayStopped(chat, false).catch((cause) => reportFailure({ what: 'tell the other devices a chat is followed again (tried again after the next lines)', cause, where: 'mesh.service' }));
+      const feed = new ChatFeed({ ignore: (f) => eraser.ignores(f), placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.mesh.dir, 'feed'), roots: this.mesh.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.mesh.clock, log: this.mesh.o.log, scanMs: this.mesh.o.feedScanMs, watch: this.mesh.o.feedWatch, compareMaxBytes: this.mesh.o.feedCompareMaxBytes, compareMaxLines: this.mesh.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChatAndTell(c), onAppended: async (chat) => {
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the move (a stray write, a slow exit); the duty pass keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
           // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
           await this.customTitleBaseline(chat);
@@ -1742,6 +1741,7 @@ export class MeshChats {
   readonly #foldedStrays = new Set<string>();
   /** leftover-file chat id -> the chat it was placed for (this device's placement journals); the feed stamps those copies (chat-fold.ts) */
   readonly #aliasOf = new Map<string, string>();
+  readonly #saidUnreadable = new Set<string>();
   readonly #leftoverCache = new Map<string, { size: number; mtimeMs: number; v: { found: Array<{ uuid: string; n: number; ts: number }>; end: number } }>();
   readonly #placedAt = new Map<string, number>();   // a placed file's session id -> when it was placed (a later placement is when it stopped being the chat's file)
   readonly #aliasFile = new Map<string, string>();   // a placed file's session id -> its path (so a leftover can be read)
@@ -1790,12 +1790,6 @@ export class MeshChats {
     }
     return out;
   }
-  /** The older placed files of `chat` that are there and cannot be read: listed, and said. */
-  async unreadableLeftoversOf(chat: string): Promise<string[]> {
-    const out: string[] = [];
-    for (const id of this.leftoverSessionsOf(chat)) { const f = this.#aliasFile.get(id); if (f && (await this.#messageLinesOfFile(f)).unreadable) out.push(id); }
-    return out;
-  }
   /** The message lines of one transcript file (uuid, position, time) and where its last finished reply ends. WHY cached by size and modified time (review round 2): the Resume list asks on every refresh, for every chat, and a file that did not change is not read again. */
   async #messageLinesOfFile(f: string): Promise<{ found: Array<{ uuid: string; n: number; ts: number }>; end: number; unreadable?: true }> {
     let st: fs.Stats; try { st = await fs.promises.stat(f); } catch (e) { return { found: [], end: -1, ...((e as NodeJS.ErrnoException).code === 'ENOENT' ? {} : { unreadable: true as const }) }; /* benign: the answer says which: gone, or there and unreadable */ }
@@ -1810,7 +1804,11 @@ export class MeshChats {
         if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
         try { const j = JSON.parse(l) as { uuid?: string; timestamp?: string | number }; if (j.uuid) found.push({ uuid: j.uuid, n: at, ts: j.timestamp === undefined ? 0 : typeof j.timestamp === 'number' ? j.timestamp : Date.parse(j.timestamp) || 0 }); } catch { /* benign: a half-written last line holds no message yet */ }
       }
-    } catch { return { found: [], end: -1, unreadable: true }; /* benign: said by the caller; not cached, so it is tried again */ }
+    } catch (cause) {
+      // said once per file and run; the Resume list asks on every refresh, and the read is tried again each time
+      if (!this.#saidUnreadable.has(f)) { this.#saidUnreadable.add(f); this.mesh.o.log?.('chat-older-file-unreadable', { file: path.basename(f), why: (cause as NodeJS.ErrnoException).code ?? String(cause) }); }
+      return { found: [], end: -1, unreadable: true };
+    }
     const v = { found, end }; this.#leftoverCache.set(f, { size: st.size, mtimeMs: st.mtimeMs, v }); return v;
   }
   placedSessionOf(chat: string): string | null { return this.#chatFile.resumeId(chat); }
@@ -1883,12 +1881,6 @@ export class MeshChats {
   }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
-  /** Says on every device that this one stopped (or again follows) the chat's file; nothing is written when the log already says it. */
-  async #sayStopped(chat: string, on: boolean): Promise<void> {
-    const name = STOPPED_FLAG + toHex(this.mesh.id.deviceId);
-    const said = !!(await this.#hostChange?.decision(chat))?.control.flags[name];
-    if (said !== on) await this.flagChat(chat, name, on);
-  }
   async flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on, at); }
   /** The signed time of the entry behind each flag (see ChatControl.flagsAt). */
   flagTimesOf(chat: string): Promise<Record<string, number>> { return this.steady(async () => (this.#ctl ? { ...(await this.#ctl.row(chat)).flagsAt } : {})); }

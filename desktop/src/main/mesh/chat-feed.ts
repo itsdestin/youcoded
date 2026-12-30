@@ -72,8 +72,6 @@ export interface ChatFeedOptions {
   watch?: boolean;
   /** Called once per chat per run, after the chat's first lines are in the store on THIS device (the writing device): the service writes the chat's claim and summary here. A throw is reported and the call is made again at the next look. Never given chat lines. */
   onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
-  /** The chat's file was rewritten more often than is followed (`maxGenerations`): the service says so to every device. */
-  onStopped?: (chatId: string) => Promise<void>;
   /** A file left on disk that still holds deleted lines: not read while it is unchanged. */
   ignore?: (file: string, size: number, mtimeMs: number) => boolean;
   /** Test seam: the size and line count above which two files of one chat are not compared line by line (they are then both kept). Defaults: 256 MiB, 2,000,000 lines. */
@@ -585,7 +583,7 @@ export class ChatFeed {
     const max = this.#o.maxGenerations ?? 16;
     if (c.gen + 1 >= max) {
       c.fault = `stuck: this chat was rewritten ${max} times and is no longer followed`;
-      if (!c.lane) await this.#o.onStopped?.(c.chatId).catch((cause) => reportFailure({ what: 'tell the other devices a chat is no longer followed (tried again at the next look)', cause, where: 'mesh.chat-feed' }));
+      if (!c.lane) this.#o.log?.('chat-no-longer-followed', { chat: c.chatId.slice(-8), rewrites: max });
       return false;
     }
     this.#o.log?.('chat-rewritten', { reason: why, generation: c.gen + 1, runtime: c.runtime });
